@@ -75,6 +75,9 @@ object OngoingTaskManager {
             is AppEvent.ExtractionError -> {
                 errorTask(TaskType.EXTRACTION, event.errorMessage)
             }
+            is AppEvent.ExtractionLimitExceeded -> {
+                errorTask(TaskType.EXTRACTION, event.errorMessage)
+            }
             is AppEvent.ArchiveError -> {
                 errorTask(TaskType.ARCHIVE, event.errorMessage)
             }

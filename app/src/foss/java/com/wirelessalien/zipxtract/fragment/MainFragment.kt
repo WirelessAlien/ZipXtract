@@ -97,6 +97,7 @@ import com.wirelessalien.zipxtract.helper.OngoingTask
 import com.wirelessalien.zipxtract.helper.OngoingTaskManager
 import com.wirelessalien.zipxtract.helper.TaskStatus
 import com.wirelessalien.zipxtract.helper.TaskType
+import com.wirelessalien.zipxtract.helper.ZipLimitOverrideHelper
 import androidx.lifecycle.repeatOnLifecycle
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_DESTINATION_PATH
@@ -354,6 +355,23 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                         eProgressDialog.dismiss()
                         eProgressBar.isIndeterminate = false
                         Toast.makeText(requireContext(), event.errorMessage, Toast.LENGTH_SHORT).show()
+                    }
+                    is AppEvent.ExtractionLimitExceeded -> {
+                        binding.progressBar.visibility = View.GONE
+                        unselectAllFiles()
+                        eProgressDialog.dismiss()
+                        eProgressBar.isIndeterminate = false
+                        ZipLimitOverrideHelper.showOverrideDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event,
+                            onRetryStarted = {
+                                eProgressBar.isIndeterminate = false
+                                eProgressBar.progress = 0
+                                eProgressText.text = getString(R.string.extracting_progress, 0)
+                                eProgressDialog.show()
+                            }
+                        )
                     }
                     is AppEvent.ExtractionProgress -> {
                         val progress = event.progress

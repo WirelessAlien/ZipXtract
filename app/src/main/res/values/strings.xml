@@ -334,4 +334,7 @@
     <string name="multi_rename_error_regex">Invalid regular expression</string>
     <string name="multi_rename_result_summary">Renamed %1$d item(s)</string>
     <string name="multi_rename_result_partial">Renamed %1$d, failed %2$d</string>
+    <string name="zip_limit_exceeded_title">Archive Limit Exceeded</string>
+    <string name="zip_limit_exceeded_message">%1$s\n\nExtracting this archive may consume excessive storage or resources. Do you want to extract anyway?</string>
+    <string name="extract_anyway">Extract Anyway</string>
 </resources>

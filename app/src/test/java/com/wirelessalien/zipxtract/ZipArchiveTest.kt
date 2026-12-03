@@ -17,9 +17,12 @@
 
 package com.wirelessalien.zipxtract
 
+import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
+import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
 import com.wirelessalien.zipxtract.service.ExtractArchiveService
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.model.FileHeader
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.AesKeyStrength
 import net.lingala.zip4j.model.enums.CompressionLevel
@@ -419,5 +422,226 @@ class ZipArchiveTest {
         assertFalse("Escaped file must not exist in parent", File(extractDir.parentFile, "evil.txt").exists())
         assertFalse("Escaped file must not exist in grandparent", File(parentDir, "evil.txt").exists())
         assertFalse("Escaped file must not exist in extractDir", File(extractDir, "evil.txt").exists())
+    }
+
+    @Test
+    fun testSafeUnzipParametersDisablesSymbolicLinks() {
+        val params = ZipSecurityHelper.createSafeUnzipParameters()
+        assertFalse("Symbolic link extraction must be disabled", params.isExtractSymbolicLinks)
+    }
+
+    @Test
+    fun testSymbolicLinkEntryRejected() {
+        val extractDir = tempFolder.newFolder("symlink_extract")
+        val symlinkHeader = FileHeader().apply {
+            fileName = "link_entry"
+            // Unix S_IFLNK (0120000 = 0xA000) in upper 16 bits of external file attributes (little-endian)
+            externalFileAttributes = byteArrayOf(0x00, 0x00, 0xFF.toByte(), 0xA1.toByte())
+        }
+        assertTrue("Header should be recognized as symbolic link", ZipSecurityHelper.isSymbolicLink(symlinkHeader))
+
+        try {
+            ZipSecurityHelper.validateZipEntries(listOf(symlinkHeader), extractDir, availableBytes = null)
+            fail("Expected ZipException when validating symbolic link entry")
+        } catch (e: ZipException) {
+            assertTrue(e.message?.contains("Symbolic links", ignoreCase = true) == true)
+        }
+    }
+
+    @Test
+    fun testZipBombEntryCountProtection() {
+        val extractDir = tempFolder.newFolder("bomb_count_extract")
+        val headers = (1..6).map { i ->
+            FileHeader().apply {
+                fileName = "file_$i.txt"
+                uncompressedSize = 10L
+                compressedSize = 10L
+            }
+        }
+
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = headers,
+                destinationDir = extractDir,
+                maxEntryCount = 5,
+                availableBytes = null
+            )
+            fail("Expected ZipException when entry count exceeds limit")
+        } catch (e: ZipException) {
+            assertTrue(e.message?.contains("entry count", ignoreCase = true) == true)
+        }
+    }
+
+    @Test
+    fun testZipBombCompressionRatioProtection() {
+        val extractDir = tempFolder.newFolder("bomb_ratio_extract")
+        val bombHeader = FileHeader().apply {
+            fileName = "bomb.bin"
+            uncompressedSize = 50L * 1024 * 1024 // 50 MB
+            compressedSize = 1024L // 1 KB -> 51,200:1 ratio
+        }
+
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = listOf(bombHeader),
+                destinationDir = extractDir,
+                availableBytes = null
+            )
+            fail("Expected ZipException when compression ratio exceeds limit")
+        } catch (e: ZipException) {
+            assertTrue(e.message?.contains("compression ratio", ignoreCase = true) == true)
+        }
+
+        val zeroCompressedBombHeader = FileHeader().apply {
+            fileName = "zero_compressed_bomb.bin"
+            uncompressedSize = 50L * 1024 * 1024
+            compressedSize = 0L
+        }
+
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = listOf(zeroCompressedBombHeader),
+                destinationDir = extractDir,
+                availableBytes = null
+            )
+            fail("Expected ZipLimitExceededException when compressedSize is 0 for large entry")
+        } catch (e: ZipLimitExceededException) {
+            assertTrue(e.message?.contains("compression ratio", ignoreCase = true) == true)
+        }
+    }
+
+    @Test
+    fun testZipBombTotalUncompressedSizeAndStorageProtection() {
+        val extractDir = tempFolder.newFolder("bomb_size_extract")
+        val largeHeader = FileHeader().apply {
+            fileName = "large.bin"
+            uncompressedSize = 1000L
+            compressedSize = 500L
+        }
+
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = listOf(largeHeader),
+                destinationDir = extractDir,
+                maxTotalUncompressedSize = 500L,
+                availableBytes = null
+            )
+            fail("Expected ZipException when uncompressed size exceeds maxTotalUncompressedSize")
+        } catch (e: ZipException) {
+            assertTrue(e.message?.contains("uncompressed size", ignoreCase = true) == true)
+        }
+
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = listOf(largeHeader),
+                destinationDir = extractDir,
+                maxTotalUncompressedSize = 10_000L,
+                availableBytes = 1000L // 90% = 900L < 1000L
+            )
+            fail("Expected ZipException when uncompressed size exceeds available storage")
+        } catch (e: ZipException) {
+            assertTrue(e.message?.contains("storage space", ignoreCase = true) == true)
+        }
+    }
+
+    @Test
+    fun testSmallHighlyCompressibleFileAllowed() {
+        val workDir = tempFolder.newFolder("small_compressible")
+        val sampleFile = File(workDir, "repeated.txt").apply {
+            writeText("A".repeat(50_000))
+        }
+        val zipFileLocation = File(workDir, "repeated.zip")
+        val zipParams = createZipParameters(
+            compressionMethod = CompressionMethod.DEFLATE,
+            compressionLevel = CompressionLevel.ULTRA
+        )
+        ZipFile(zipFileLocation).use { zip ->
+            zip.addFile(sampleFile, zipParams)
+        }
+
+        val extractDir = tempFolder.newFolder("small_compressible_extract")
+        ZipFile(zipFileLocation).use { zip ->
+            ExtractArchiveService.extractZipToDirectory(zip, extractDir)
+        }
+        val extracted = File(extractDir, "repeated.txt")
+        assertTrue("Small highly compressible file should extract normally", extracted.exists())
+        assertEquals(50_000, extracted.readText().length)
+    }
+
+    @Test
+    fun testLimitBypassAllowsOverridableLimitsButStillBlocksSymlinksAndZipSlip() {
+        val extractDir = tempFolder.newFolder("bypass_test")
+        val largeHeader = FileHeader().apply {
+            fileName = "large.bin"
+            uncompressedSize = 50L * 1024 * 1024
+            compressedSize = 1024L
+        }
+
+        // Without bypass, ZipLimitExceededException is thrown
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = listOf(largeHeader),
+                destinationDir = extractDir,
+                maxTotalUncompressedSize = 1024L,
+                availableBytes = 100L,
+                bypassLimits = false
+            )
+            fail("Expected ZipLimitExceededException without bypass")
+        } catch (_: ZipLimitExceededException) {
+            // Expected
+        }
+
+        // With bypassLimits = true, resource limits are overridden
+        ZipSecurityHelper.validateZipEntries(
+            headers = listOf(largeHeader),
+            destinationDir = extractDir,
+            maxTotalUncompressedSize = 1024L,
+            availableBytes = 100L,
+            bypassLimits = true
+        )
+
+        // Runtime limit check is also bypassed when bypassLimits = true
+        assertEquals(
+            null,
+            ZipSecurityHelper.checkRuntimeLimits(
+                bytesWritten = 10_000L,
+                destinationDir = extractDir,
+                maxTotalUncompressedSize = 1024L,
+                initialAvailableBytes = 100L,
+                bypassLimits = true
+            )
+        )
+
+        // Symlinks and Zip Slip must still be blocked even when bypassLimits = true
+        val symlinkHeader = FileHeader().apply {
+            fileName = "evil_link"
+            externalFileAttributes = byteArrayOf(0x00, 0x00, 0xFF.toByte(), 0xA1.toByte())
+        }
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = listOf(symlinkHeader),
+                destinationDir = extractDir,
+                availableBytes = null,
+                bypassLimits = true
+            )
+            fail("Expected ZipException for symlink even with bypassLimits = true")
+        } catch (e: ZipException) {
+            assertFalse(e is ZipLimitExceededException)
+        }
+
+        val zipSlipHeader = FileHeader().apply {
+            fileName = "../../evil.txt"
+        }
+        try {
+            ZipSecurityHelper.validateZipEntries(
+                headers = listOf(zipSlipHeader),
+                destinationDir = extractDir,
+                availableBytes = null,
+                bypassLimits = true
+            )
+            fail("Expected ZipException for Zip Slip even with bypassLimits = true")
+        } catch (e: ZipException) {
+            assertFalse(e is ZipLimitExceededException)
+        }
     }
 }

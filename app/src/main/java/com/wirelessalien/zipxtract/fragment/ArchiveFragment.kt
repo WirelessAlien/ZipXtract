@@ -85,6 +85,7 @@ import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.PathUtils
 import com.wirelessalien.zipxtract.helper.Searchable
 import com.wirelessalien.zipxtract.helper.StorageHelper
+import com.wirelessalien.zipxtract.helper.ZipLimitOverrideHelper
 import com.wirelessalien.zipxtract.model.FileItem
 import com.wirelessalien.zipxtract.service.DeleteFilesService
 import com.wirelessalien.zipxtract.service.ExtractArchiveService
@@ -239,6 +240,20 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                         binding.linearProgressBar.visibility = View.GONE
                         eProgressDialog.dismiss()
                         Toast.makeText(requireContext(), event.errorMessage, Toast.LENGTH_SHORT).show()
+                    }
+                    is AppEvent.ExtractionLimitExceeded -> {
+                        binding.linearProgressBar.visibility = View.GONE
+                        eProgressDialog.dismiss()
+                        ZipLimitOverrideHelper.showOverrideDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event,
+                            onRetryStarted = {
+                                eProgressBar.progress = 0
+                                progressText.text = getString(R.string.extracting_progress, 0)
+                                eProgressDialog.show()
+                            }
+                        )
                     }
                     is AppEvent.ExtractionProgress -> {
                         val progress = event.progress

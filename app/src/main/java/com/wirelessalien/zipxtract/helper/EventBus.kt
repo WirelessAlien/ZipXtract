@@ -26,6 +26,15 @@ sealed class AppEvent {
     data class ExtractionProgress(val progress: Int) : AppEvent()
     data class ExtractionComplete(val dirPath: String) : AppEvent()
     data class ExtractionError(val errorMessage: String) : AppEvent()
+    data class ExtractionLimitExceeded(
+        val errorMessage: String,
+        val filePath: String,
+        val password: String?,
+        val destinationPath: String?,
+        val itemsToExtract: ArrayList<String>?,
+        val isMultipartZip: Boolean,
+        val useAppNameDir: Boolean
+    ) : AppEvent()
     data class ArchiveProgress(val progress: Int) : AppEvent()
     data class ArchiveComplete(val dirPath: String?) : AppEvent()
     data class ArchiveError(val errorMessage: String?) : AppEvent()

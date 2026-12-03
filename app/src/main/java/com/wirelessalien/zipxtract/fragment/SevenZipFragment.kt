@@ -44,6 +44,7 @@ import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.flowWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -63,7 +64,10 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileIconHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.HapticHelper
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
 import com.wirelessalien.zipxtract.helper.PathUtils
+import com.wirelessalien.zipxtract.helper.TaskType
+import com.wirelessalien.zipxtract.helper.ZipLimitOverrideHelper
 import com.wirelessalien.zipxtract.service.ExtractArchiveService
 import com.wirelessalien.zipxtract.service.Update7zService
 import kotlinx.coroutines.Dispatchers
@@ -195,7 +199,9 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         openArchiveAndLoad()
 
         viewLifecycleOwner.lifecycleScope.launch {
-            EventBus.events.collect { event ->
+            EventBus.events
+                .flowWithLifecycle(viewLifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+                .collect { event ->
                 when (event) {
                     is AppEvent.ArchiveProgress -> {
                         binding.progressBar.progress = event.progress
@@ -211,6 +217,13 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                         binding.progressBar.visibility = View.GONE
                         Toast.makeText(requireContext(),
                             getString(R.string.error_updating_archive), Toast.LENGTH_SHORT).show()
+                    }
+                    is AppEvent.ExtractionLimitExceeded -> {
+                        ZipLimitOverrideHelper.showOverrideDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event
+                        )
                     }
                     else -> {}
                 }
@@ -711,6 +724,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
     private fun startExtractionService(items: List<ArchiveItem>, password: String?, destinationPath: String) {
         val path = archivePath ?: return
+        if (!OngoingTaskManager.startTask(TaskType.EXTRACTION, File(path).name, destinationPath)) return
         lifecycleScope.launch {
             val jobId = withContext(Dispatchers.IO) {
                 fileOperationsDao.addFilesForJob(listOf(path))

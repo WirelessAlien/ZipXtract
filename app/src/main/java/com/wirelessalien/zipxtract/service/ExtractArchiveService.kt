@@ -47,6 +47,8 @@ import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
+import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,16 +101,12 @@ class ExtractArchiveService : Service() {
     companion object {
         const val NOTIFICATION_ID = 18
 
-        internal fun validateZipEntries(headers: List<FileHeader>, destinationDir: File) {
-            val canonicalDstPath = destinationDir.canonicalPath
-            val safeDstPath = if (canonicalDstPath.endsWith(File.separator)) canonicalDstPath else canonicalDstPath + File.separator
-            for (header in headers) {
-                val destFile = File(destinationDir, header.fileName)
-                val canonicalTarget = destFile.canonicalPath
-                if (!canonicalTarget.startsWith(safeDstPath) && canonicalTarget != canonicalDstPath) {
-                    throw ZipException("Zip Slip detected: ${header.fileName}")
-                }
-            }
+        internal fun validateZipEntries(
+            headers: List<FileHeader>,
+            destinationDir: File,
+            bypassLimits: Boolean = false
+        ) {
+            ZipSecurityHelper.validateZipEntries(headers, destinationDir, bypassLimits = bypassLimits)
         }
 
         internal fun extractZipToDirectory(
@@ -117,6 +115,7 @@ class ExtractArchiveService : Service() {
             itemsToExtract: List<String>? = null
         ) {
             destinationDir.mkdirs()
+            val unzipParameters = ZipSecurityHelper.createSafeUnzipParameters()
             if (!itemsToExtract.isNullOrEmpty()) {
                 val itemsSet = itemsToExtract.map { it.removeSuffix("/") }.toSet()
                 val headersToExtract = zipFile.fileHeaders.filter { header ->
@@ -125,11 +124,11 @@ class ExtractArchiveService : Service() {
                 }
                 validateZipEntries(headersToExtract, destinationDir)
                 for (header in headersToExtract) {
-                    zipFile.extractFile(header, destinationDir.absolutePath)
+                    zipFile.extractFile(header, destinationDir.absolutePath, unzipParameters)
                 }
             } else {
                 validateZipEntries(zipFile.fileHeaders, destinationDir)
-                zipFile.extractAll(destinationDir.absolutePath)
+                zipFile.extractAll(destinationDir.absolutePath, unzipParameters)
             }
         }
     }
@@ -159,15 +158,20 @@ class ExtractArchiveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+        val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
         val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val itemsToExtract = intent?.getStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT)
+        val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
 
-        if (jobId == null) {
+        if (jobId == null && directFilePath.isNullOrEmpty()) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.cancel(NOTIFICATION_ID + 2)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -180,18 +184,24 @@ class ExtractArchiveService : Service() {
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:ExtractArchiveWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
-                val filesToExtract = fileOperationsDao.getFilesForJob(jobId)
-                if (filesToExtract.isEmpty()) {
-                    fileOperationsDao.deleteFilesForJob(jobId)
-                    return@launch
+                val filePath = if (jobId != null) {
+                    val filesToExtract = fileOperationsDao.getFilesForJob(jobId)
+                    if (filesToExtract.isEmpty()) {
+                        fileOperationsDao.deleteFilesForJob(jobId)
+                        return@launch
+                    }
+                    if (filesToExtract.size > 1) {
+                        Log.w("ExtractArchiveService", "This service only supports single file extraction. Only the first file will be extracted.")
+                    }
+                    filesToExtract[0]
+                } else {
+                    directFilePath!!
                 }
-                if (filesToExtract.size > 1) {
-                    Log.w("ExtractArchiveService", "This service only supports single file extraction. Only the first file will be extracted.")
-                }
-                val filePath = filesToExtract[0]
 
-                extractArchive(filePath, password, useAppNameDir, destinationPath, itemsToExtract)
-                fileOperationsDao.deleteFilesForJob(jobId)
+                extractArchive(filePath, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits)
+                if (jobId != null) {
+                    fileOperationsDao.deleteFilesForJob(jobId)
+                }
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
@@ -239,7 +249,14 @@ class ExtractArchiveService : Service() {
         return builder.build()
     }
 
-    private suspend fun extractArchive(filePath: String, password: String?, useAppNameDir: Boolean, destinationPath: String?, itemsToExtract: ArrayList<String>?) {
+    private suspend fun extractArchive(
+        filePath: String,
+        password: String?,
+        useAppNameDir: Boolean,
+        destinationPath: String?,
+        itemsToExtract: ArrayList<String>?,
+        bypassZipLimits: Boolean = false
+    ) {
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
@@ -251,7 +268,7 @@ class ExtractArchiveService : Service() {
         val file = File(filePath)
         when {
             file.extension.equals("zip", ignoreCase = true) -> {
-                extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract)
+                extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits)
                 return
             }
             file.extension.equals("tar", ignoreCase = true) -> {
@@ -740,7 +757,14 @@ class ExtractArchiveService : Service() {
         }
     }
 
-    private suspend fun extractZipArchive(file: File, password: String?, useAppNameDir: Boolean, destinationPath: String?, itemsToExtract: ArrayList<String>?) {
+    private suspend fun extractZipArchive(
+        file: File,
+        password: String?,
+        useAppNameDir: Boolean,
+        destinationPath: String?,
+        itemsToExtract: ArrayList<String>?,
+        bypassZipLimits: Boolean = false
+    ) {
         var destinationDir: File? = null
         try {
             val zipFile = ZipFile(file)
@@ -791,10 +815,10 @@ class ExtractArchiveService : Service() {
             }
             destinationDir = finalDestinationDir
 
-            finalDestinationDir.mkdirs()
-
             zipFile.isRunInThread = true
             val directories = mutableListOf<DirectoryInfo>()
+            val unzipParameters = ZipSecurityHelper.createSafeUnzipParameters()
+            val initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(finalDestinationDir)
 
             if (itemsToExtract != null && itemsToExtract.isNotEmpty()) {
                 val itemsSet = itemsToExtract.map { it.removeSuffix("/") }.toSet()
@@ -802,13 +826,23 @@ class ExtractArchiveService : Service() {
                     val normalized = header.fileName.replace("\\", "/").removeSuffix("/")
                     itemsSet.contains(normalized) || itemsSet.any { selected -> normalized.startsWith("$selected/") }
                 }
-                validateZipEntries(headersToExtract, finalDestinationDir)
+                validateZipEntries(headersToExtract, finalDestinationDir, bypassLimits = bypassZipLimits)
+                finalDestinationDir.mkdirs()
+                var cumulativeBytesWritten = 0L
                 for (header in headersToExtract) {
-                    zipFile.extractFile(header, finalDestinationDir.absolutePath)
+                    zipFile.extractFile(header, finalDestinationDir.absolutePath, unzipParameters)
 
                     progressMonitor = zipFile.progressMonitor
                     var lastProgress = -1
                     while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
+                        ZipSecurityHelper.checkRuntimeLimits(
+                            cumulativeBytesWritten + progressMonitor!!.workCompleted,
+                            finalDestinationDir,
+                            initialAvailableBytes = initialAvailableBytes,
+                            bypassLimits = bypassZipLimits
+                        )?.let { limitError ->
+                            abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError)
+                        }
                         if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
                             val percentDone = (progressMonitor!!.percentDone)
                             if (percentDone > lastProgress) {
@@ -818,6 +852,7 @@ class ExtractArchiveService : Service() {
                         }
                         kotlinx.coroutines.delay(100)
                     }
+                    cumulativeBytesWritten += progressMonitor!!.workCompleted
                     if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
                         break
                     } else if (progressMonitor!!.result == ProgressMonitor.Result.ERROR) {
@@ -825,7 +860,8 @@ class ExtractArchiveService : Service() {
                     }
                 }
             } else {
-                validateZipEntries(zipFile.fileHeaders, finalDestinationDir)
+                validateZipEntries(zipFile.fileHeaders, finalDestinationDir, bypassLimits = bypassZipLimits)
+                finalDestinationDir.mkdirs()
                 for (fileHeader in zipFile.fileHeaders) {
                     if (fileHeader.isDirectory) {
                         val destFile = File(finalDestinationDir, fileHeader.fileName)
@@ -834,11 +870,19 @@ class ExtractArchiveService : Service() {
                         directories.add(DirectoryInfo(directoryPath, lastModified))
                     }
                 }
-                zipFile.extractAll(finalDestinationDir.absolutePath)
+                zipFile.extractAll(finalDestinationDir.absolutePath, unzipParameters)
 
                 progressMonitor = zipFile.progressMonitor
                 var lastProgress = -1
                 while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
+                    ZipSecurityHelper.checkRuntimeLimits(
+                        progressMonitor!!.workCompleted,
+                        finalDestinationDir,
+                        initialAvailableBytes = initialAvailableBytes,
+                        bypassLimits = bypassZipLimits
+                    )?.let { limitError ->
+                        abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError)
+                    }
                     if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
                         val percentDone = (progressMonitor!!.percentDone)
                         if (percentDone > lastProgress) {
@@ -872,6 +916,24 @@ class ExtractArchiveService : Service() {
                 EventBus.emit(AppEvent.ExtractionError(errorMessage))
             }
 
+        } catch (e: ZipLimitExceededException) {
+            destinationDir?.let { dir ->
+                if (dir.exists() && dir.listFiles().isNullOrEmpty()) {
+                    dir.delete()
+                }
+            }
+            val errorMessage = e.message ?: getString(R.string.general_error_msg)
+            val event = AppEvent.ExtractionLimitExceeded(
+                errorMessage = errorMessage,
+                filePath = file.absolutePath,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                isMultipartZip = false,
+                useAppNameDir = useAppNameDir
+            )
+            showLimitExceededNotification(event)
+            EventBus.emit(event)
         } catch (e: ZipException) {
             e.printStackTrace()
             if (e.type == ZipException.Type.UNKNOWN_COMPRESSION_METHOD && destinationDir != null) {
@@ -1133,6 +1195,52 @@ class ExtractArchiveService : Service() {
 
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.notify(NOTIFICATION_ID + 1, notification)
+    }
+
+    private suspend fun abortZipExtractionForLimit(
+        monitor: ProgressMonitor,
+        destinationDir: File,
+        limitError: String
+    ): Nothing {
+        monitor.isCancelAllTasks = true
+        val deadline = System.currentTimeMillis() + 5000L
+        while (monitor.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(25)
+        }
+        destinationDir.deleteRecursively()
+        throw ZipLimitExceededException(limitError)
+    }
+
+    private fun showLimitExceededNotification(event: AppEvent.ExtractionLimitExceeded) {
+        stopForegroundService()
+        val retryIntent = Intent(this, ExtractArchiveService::class.java).apply {
+            putExtra(ServiceConstants.EXTRA_FILE_PATH, event.filePath)
+            putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
+            putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
+            putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
+            if (!event.itemsToExtract.isNullOrEmpty()) {
+                putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, event.itemsToExtract)
+            }
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val retryPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, 101, retryIntent, flags)
+        } else {
+            PendingIntent.getService(this, 101, retryIntent, flags)
+        }
+
+        val notification = NotificationCompat.Builder(this, EXTRACTION_NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(getString(R.string.zip_limit_exceeded_title))
+            .setContentText(event.errorMessage)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(event.errorMessage))
+            .setSmallIcon(R.drawable.ic_notification_icon)
+            .setAutoCancel(true)
+            .addAction(0, getString(R.string.extract_anyway), retryPendingIntent)
+            .build()
+
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.notify(NOTIFICATION_ID + 2, notification)
     }
 
     private fun showErrorNotification(error: String) {
