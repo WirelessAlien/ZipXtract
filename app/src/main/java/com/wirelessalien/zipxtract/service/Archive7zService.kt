@@ -100,7 +100,9 @@ class Archive7zService : Service() {
         val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val compressionLevel = intent.getIntExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, 1)
         val solid = intent.getBooleanExtra(ServiceConstants.EXTRA_SOLID, false)
+        val encryptFileNames = intent.getBooleanExtra(ServiceConstants.EXTRA_ENCRYPT_FILE_NAMES, true)
         val threadCount = intent.getIntExtra(ServiceConstants.EXTRA_THREAD_COUNT, -1)
+        val volumeSize = intent.getLongExtra(ServiceConstants.EXTRA_VOLUME_SIZE_BYTES, 0L)
         val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
 
@@ -122,7 +124,7 @@ class Archive7zService : Service() {
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
                 val filesToArchive = fileOperationsDao.getFilesForJob(jobId)
-                create7zFile(archiveName, password, compressionLevel, solid, threadCount, filesToArchive, destinationPath)
+                create7zFile(archiveName, password, compressionLevel, solid, encryptFileNames, threadCount, filesToArchive, destinationPath, volumeSize)
                 fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
@@ -175,9 +177,11 @@ class Archive7zService : Service() {
         password: String?,
         compressionLevel: Int,
         solid: Boolean,
+        encryptFileNames: Boolean,
         threadCount: Int,
         filesToArchive: List<String>,
-        destinationPath: String?
+        destinationPath: String?,
+        volumeSize: Long
     ) {
 
         if (filesToArchive.isEmpty()) {
@@ -215,10 +219,17 @@ class Archive7zService : Service() {
                 }
             }
 
+            // A stored archive (level 0, solid, names readable) is about as large as its input, so the volume
+            // limit can be checked before compressing. Other settings are checked after compression.
+            val storedOnly = compressionLevel == 0 && solid && !(!password.isNullOrEmpty() && encryptFileNames)
+            if (volumeSize > 0 && storedOnly) {
+                val count = SevenZVolumeSplitter.volumeCount(filesToArchive.sumOf { File(it).length() }, volumeSize)
+                if (count > SevenZVolumeSplitter.MAX_VOLUMES) throw TooManyVolumesException(count, SevenZVolumeSplitter.MAX_VOLUMES)
+            }
             var sevenZFile = File(parentDir, "$archiveName.7z")
             var counter = 1
 
-            while (sevenZFile.exists()) {
+            while (sevenZFile.exists() || SevenZVolumeSplitter.volumeFile(sevenZFile, 1).exists()) {
                 sevenZFile = File(parentDir, "$archiveName ($counter).7z")
                 counter++
             }
@@ -226,12 +237,23 @@ class Archive7zService : Service() {
             RandomAccessFile(sevenZFile, "rw").use { raf ->
                 val outArchive = SevenZip.openOutArchive7z()
 
-                outArchive.setHeaderEncryption(true)
-                outArchive.setLevel(compressionLevel)
-                outArchive.setSolid(solid)
-                outArchive.setSolidSize(8192)
-                outArchive.setThreadCount(threadCount)
-
+                // 7-Zip-JBinding 16.02 sends each setting to 7-Zip in a separate SetProperties call,
+                // and 7-Zip resets all 7z properties on every call, so only the last native call survives
+                // (native order: level, header encryption, threads, solid spec; the Kotlin call order does not matter).
+                // So only one group can be effective:
+                //  - encrypted names: header encryption (7-Zip defaults otherwise),
+                //  - solid: level (solid is the 7-Zip default),
+                //  - non-solid: the solid spec (level and threads are lost).
+                // The thread count cannot be applied at all without losing the level.
+                val encryptHeaders = !password.isNullOrEmpty() && encryptFileNames
+                if (encryptHeaders) {
+                    outArchive.setLevel(compressionLevel)
+                    outArchive.setHeaderEncryption(true)
+                } else if (solid) {
+                    outArchive.setLevel(compressionLevel)
+                } else {
+                    outArchive.setSolid(false)
+                }
                 val totalSize = filesToArchive.sumOf { File(it).length() }
                 var lastProgress = -1
 
@@ -282,11 +304,17 @@ class Archive7zService : Service() {
                     })
 
                 outArchive.close()
-                stopForegroundService()
-                showCompletionNotification(sevenZFile)
-                scanForNewFile(sevenZFile)
-                EventBus.emit(AppEvent.ArchiveComplete(sevenZFile.parent))
             }
+            var resultFile = sevenZFile
+            if (volumeSize > 0) {
+                val volumes = SevenZVolumeSplitter.split(sevenZFile, volumeSize) { archiveJob?.isActive == false }
+                volumes.forEach { scanForNewFile(it) }
+                resultFile = volumes.first()
+            }
+            stopForegroundService()
+            showCompletionNotification(resultFile)
+            scanForNewFile(resultFile)
+            EventBus.emit(AppEvent.ArchiveComplete(resultFile.parent))
         } catch (e: SevenZipException) {
             if (e.message == "Cancelled") {
                 // Cancelled by user, do nothing
@@ -295,7 +323,12 @@ class Archive7zService : Service() {
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
                 EventBus.emit(AppEvent.ArchiveError(e.message))
             }
+        } catch (e: TooManyVolumesException) {
+            val message = getString(R.string.seven_z_too_many_volumes, e.count, e.limit)
+            showErrorNotification(message)
+            EventBus.emit(AppEvent.ArchiveError(message))
         } catch (e: IOException) {
+            if (e.message == "Cancelled") return
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message))

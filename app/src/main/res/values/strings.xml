@@ -235,7 +235,25 @@
     <string name="extract_archive_notification_name">Extract Archive</string>
     <string name="compress_archive_notification_name">Compress Archive</string>
     <string name="update_archive_service">Update Archive</string>
+    <string name="encrypt_file_names">Encrypt file names</string>
+    <string name="encrypt_file_names_subtitle">Requires a password. Hides file names until the password is entered</string>
+    <string name="update_mode">Update mode</string>
+    <string name="update_mode_add_replace">Add and replace files</string>
+    <string name="update_mode_update_add">Update and add files</string>
+    <string name="update_mode_freshen">Freshen existing files</string>
+    <string name="update_mode_synchronize">Synchronize files</string>
+    <string name="update_mode_add_replace_desc">Adds new files and replaces files with the same path</string>
+    <string name="update_mode_update_add_desc">Adds new files and replaces only older files in the archive</string>
+    <string name="update_mode_freshen_desc">Replaces only older files that already exist in the archive</string>
+    <string name="update_mode_synchronize_desc">Same as update and add, and removes archive files missing from the added folders</string>
 
+    <string name="encrypted_names_settings_note">With encrypted file names, compression level, solid and thread settings are not applied</string>
+    <string name="seven_z_ignored_settings_note">The compression level applies only to solid archives. The thread count is not applied by the 7z library.</string>
+    <string name="split_to_volumes">Split to volumes (optional)</string>
+    <string name="split_to_volumes_helper">Size in bytes, or with k, m or g, for example 100m or 4g</string>
+    <string name="seven_z_too_many_volumes">Too many volumes (%1$d). The limit is %2$d. Use a larger volume size.</string>
+    <string name="password_cannot_be_empty">Enter a password</string>
+    <string name="invalid_volume_size">Enter a size like 100m, 4g, 500k or a number of bytes</string>
     <!-- non-translatable strings -->
     <string name="zip" translatable="false">ZIP</string>
     <string name="_7z" translatable="false">7z</string>

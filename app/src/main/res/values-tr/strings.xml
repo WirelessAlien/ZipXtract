@@ -185,4 +185,22 @@
         <item quantity="one">%d öğe</item>
         <item quantity="other">%d öğe</item>
     </plurals>
-</resources>
+    <string name="encrypt_file_names">Dosya adlarını şifrele</string>
+    <string name="encrypt_file_names_subtitle">Parola gerektirir.
+Parola girilene kadar dosya adlarını gizler</string>
+    <string name="update_mode">Güncelleme modu</string>
+    <string name="update_mode_add_replace">Dosyaları ekle ve değiştir</string>
+    <string name="update_mode_update_add">Dosyaları güncelle ve ekle</string>
+    <string name="update_mode_freshen">Mevcut dosyaları yenile</string>
+    <string name="update_mode_synchronize">Dosyaları eşitle</string>
+    <string name="update_mode_add_replace_desc">Yeni dosyaları ekler ve aynı yola sahip dosyaları değiştirir</string>
+    <string name="update_mode_update_add_desc">Yeni dosyaları ekler ve arşivdeki yalnızca daha eski dosyaları değiştirir</string>
+    <string name="update_mode_freshen_desc">Arşivde zaten bulunan yalnızca daha eski dosyaları değiştirir</string>
+    <string name="update_mode_synchronize_desc">Güncelle ve ekle ile aynıdır, ayrıca eklenen klasörlerde bulunmayan arşiv dosyalarını siler</string>
+    <string name="encrypted_names_settings_note">Dosya adları şifrelendiğinde sıkıştırma düzeyi, katı arşiv ve iş parçacığı ayarları uygulanmaz</string>
+    <string name="seven_z_ignored_settings_note">Sıkıştırma düzeyi yalnızca katı arşivlerde geçerlidir. İş parçacığı sayısı 7z kitaplığı tarafından uygulanmaz.</string>
+    <string name="split_to_volumes">Ciltlere böl (isteğe bağlı)</string>
+    <string name="split_to_volumes_helper">Bayt cinsinden boyut veya k, m ya da g ile, örneğin 100m veya 4g</string>
+    <string name="password_cannot_be_empty">Bir parola girin</string>
+    <string name="invalid_volume_size">100m, 4g, 500k gibi bir boyut veya bayt sayısı girin</string>
+    <string name="seven_z_too_many_volumes">Çok fazla cilt (%1$d). Sınır %2$d. Daha büyük bir cilt boyutu kullanın.</string></resources>

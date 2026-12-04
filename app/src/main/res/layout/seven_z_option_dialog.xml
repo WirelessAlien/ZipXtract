@@ -263,6 +263,26 @@
                         android:text="@string/solid_compression_subtitle"
                         android:textSize="12sp"
                         android:layout_marginTop="-5dp"/>
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/volumeSizeInputLayout"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:hint="@string/split_to_volumes"
+                        app:helperText="@string/split_to_volumes_helper"
+                        app:boxCornerRadiusTopStart="10dp"
+                        app:boxCornerRadiusTopEnd="10dp"
+                        app:boxCornerRadiusBottomStart="10dp"
+                        app:boxCornerRadiusBottomEnd="10dp"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/volumeSizeEditText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textNoSuggestions"/>
+                    </com.google.android.material.textfield.TextInputLayout>
+
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -326,6 +346,28 @@
                             android:hint="@string/confirm_password"
                             android:inputType="textPassword"/>
                     </com.google.android.material.textfield.TextInputLayout>
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/encryptFileNamesSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:checked="true"
+                        android:enabled="false"
+                        android:text="@string/encrypt_file_names"/>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/encrypt_file_names_subtitle"
+                        android:textSize="12sp"
+                        android:layout_marginTop="-5dp"/>
+                    <TextView
+                        android:id="@+id/encryptedNamesSettingsNote"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/encrypted_names_settings_note"
+                        android:textSize="12sp"
+                        android:visibility="gone"
+                        android:layout_marginTop="8dp"/>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

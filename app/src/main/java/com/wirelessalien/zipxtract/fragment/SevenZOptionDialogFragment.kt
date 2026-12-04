@@ -44,6 +44,7 @@ import com.wirelessalien.zipxtract.databinding.SevenZOptionDialogBinding
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.PathUtils
+import com.wirelessalien.zipxtract.service.SevenZVolumeSplitter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -166,6 +167,21 @@ class SevenZOptionDialogFragment : DialogFragment() {
         }
     }
 
+    // Mirrors Archive7zService: with a password and encrypted file names only header encryption is
+    // applied, otherwise the level applies only to solid archives. The thread count is never applied.
+    private fun updateEncryptedNamesState() {
+        val namesEncrypted = !binding.passwordEditText.text.isNullOrEmpty() &&
+                binding.encryptFileNamesSwitch.isChecked
+        binding.compressionLevelSlider.isEnabled = !namesEncrypted && binding.solidCheckBox.isChecked
+        binding.solidCheckBox.isEnabled = !namesEncrypted
+        binding.automaticThreadsSwitch.isEnabled = false
+        binding.threadCountInputLayout.isEnabled = false
+        binding.threadCountEditText.isEnabled = false
+        binding.encryptedNamesSettingsNote.setText(
+            if (namesEncrypted) R.string.encrypted_names_settings_note else R.string.seven_z_ignored_settings_note
+        )
+        binding.encryptedNamesSettingsNote.visibility = View.VISIBLE
+    }
     private fun initializeUI() {
         if (!::selectedFilePaths.isInitialized || selectedFilePaths.isEmpty()) {
             Toast.makeText(requireContext(), R.string.no_files_to_archive, Toast.LENGTH_SHORT)
@@ -300,6 +316,18 @@ class SevenZOptionDialogFragment : DialogFragment() {
             binding.compressionLevelDescription.text = "Level ${compressionValues[initialIndex]} (${compressionLevelNames[initialIndex]})"
         }
 
+        // Encrypting file names needs a password, so the switch follows the password field.
+        binding.passwordEditText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                binding.encryptFileNamesSwitch.isEnabled = !s.isNullOrEmpty()
+                updateEncryptedNamesState()
+            }
+        })
+        binding.encryptFileNamesSwitch.setOnCheckedChangeListener { _, _ -> updateEncryptedNamesState() }
+        binding.solidCheckBox.setOnCheckedChangeListener { _, _ -> updateEncryptedNamesState() }
+        updateEncryptedNamesState()
         binding.automaticThreadsSwitch.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
                 binding.threadCountInputLayout.visibility = View.GONE
@@ -341,6 +369,16 @@ class SevenZOptionDialogFragment : DialogFragment() {
 
             val destinationPath = binding.outputPathInput.text.toString()
 
+            val volumeSizeText = binding.volumeSizeEditText.text.toString().trim()
+            var volumeSizeBytes = 0L
+            if (volumeSizeText.isNotEmpty()) {
+                volumeSizeBytes = SevenZVolumeSplitter.parseSize(volumeSizeText) ?: run {
+                    binding.volumeSizeInputLayout.error = getString(R.string.invalid_volume_size)
+                    return@setOnClickListener
+                }
+            }
+            binding.volumeSizeInputLayout.error = null
+
             mainFragment?.startSevenZService(
                 password.ifBlank { null },
                 archiveName,
@@ -348,7 +386,9 @@ class SevenZOptionDialogFragment : DialogFragment() {
                 solid,
                 threadCount,
                 selectedFilePaths,
-                destinationPath
+                destinationPath,
+                binding.encryptFileNamesSwitch.isChecked,
+                volumeSizeBytes
             )
             dismiss()
         }
