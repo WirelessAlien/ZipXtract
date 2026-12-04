@@ -56,10 +56,14 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.PathUtils
 import com.wirelessalien.zipxtract.service.ExtractArchiveService
+import com.wirelessalien.zipxtract.service.SevenZUpdateMode
+import com.wirelessalien.zipxtract.service.SevenZUpdateSupport
 import com.wirelessalien.zipxtract.service.Update7zService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.sf.sevenzipjbinding.IArchiveOpenCallback
+import net.sf.sevenzipjbinding.ICryptoGetTextPassword
 import net.sf.sevenzipjbinding.IInArchive
 import net.sf.sevenzipjbinding.PropID
 import net.sf.sevenzipjbinding.SevenZip
@@ -85,6 +89,8 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
     private var archivePath: String? = null
     private lateinit var adapter: ArchiveItemAdapter
     private var inArchive: IInArchive? = null
+    private var archivePassword: String? = null
+    private var passwordPromptedForUpdate = false
     private var currentPath: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -145,15 +151,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             windowInsets
         }
 
-        try {
-            val randomAccessFile = RandomAccessFile(archivePath, "r")
-            inArchive = SevenZip.openInArchive(null, RandomAccessFileInStream(randomAccessFile))
-            loadArchiveItems(currentPath)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(requireContext(),
-                getString(R.string.error_opening_archive, e.message), Toast.LENGTH_LONG).show()
-        }
+        openArchive(askPasswordOnFailure = true)
 
         viewLifecycleOwner.lifecycleScope.launch {
             EventBus.events.collect { event ->
@@ -162,19 +160,18 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                         binding.progressBar.progress = event.progress
                     }
                     is AppEvent.ArchiveComplete -> {
+                        passwordPromptedForUpdate = false
                         binding.progressBar.visibility = View.GONE
                         Toast.makeText(requireContext(),
                             getString(R.string.archive_updated_successfully), Toast.LENGTH_SHORT).show()
-                        try {
-                            inArchive?.close()
-                            val randomAccessFile = RandomAccessFile(archivePath, "r")
-                            inArchive = SevenZip.openInArchive(null, RandomAccessFileInStream(randomAccessFile))
-                            loadArchiveItems(currentPath)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
+                        inArchive?.close()
+                        openArchive(askPasswordOnFailure = false)
                     }
                     is AppEvent.ArchiveError -> {
+                        if (passwordPromptedForUpdate) {
+                            archivePassword = null
+                            passwordPromptedForUpdate = false
+                        }
                         binding.progressBar.visibility = View.GONE
                         Toast.makeText(requireContext(),
                             getString(R.string.error_updating_archive), Toast.LENGTH_SHORT).show()
@@ -335,16 +332,19 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                             dialog.dismiss()
                         }
                         .setPositiveButton(resources.getString(R.string.delete)) { _, _ ->
-                            binding.progressBar.visibility = View.VISIBLE
                             val selectedItems = adapter.getSelectedItems()
                             val pathsToRemove = selectedItems.map { it.path }
-                            val jobId = fileOperationsDao.addFilesForJob(pathsToRemove)
-                            val intent = Intent(requireContext(), Update7zService::class.java).apply {
-                                putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
-                                putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
+                            ensureUpdatePassword {
+                                binding.progressBar.visibility = View.VISIBLE
+                                val jobId = fileOperationsDao.addFilesForJob(pathsToRemove)
+                                val intent = Intent(requireContext(), Update7zService::class.java).apply {
+                                    putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
+                                    putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
+                                    putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
+                                }
+                                requireContext().startService(intent)
+                                mode?.finish()
                             }
-                            requireContext().startService(intent)
-                            mode?.finish()
                         }
                         .show()
                     true
@@ -359,7 +359,94 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         }
     }
 
+    // The open callback supplies the password, needed when file names (headers) are encrypted.
+    private fun openArchive(askPasswordOnFailure: Boolean) {
+        try {
+            val randomAccessFile = RandomAccessFile(archivePath, "r")
+            val openCallback = object : IArchiveOpenCallback, ICryptoGetTextPassword {
+                override fun setTotal(files: Long?, bytes: Long?) {}
+                override fun setCompleted(files: Long?, bytes: Long?) {}
+                override fun cryptoGetTextPassword(): String = archivePassword.orEmpty()
+            }
+            inArchive = SevenZip.openInArchive(null, RandomAccessFileInStream(randomAccessFile), openCallback)
+            loadArchiveItems(currentPath)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            if (askPasswordOnFailure) {
+                showArchivePasswordDialog(e.message)
+            } else {
+                Toast.makeText(requireContext(),
+                    getString(R.string.error_opening_archive, e.message), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    private fun showArchivePasswordDialog(openError: String?) {
+        val dialogBinding = PasswordInputDialogBinding.inflate(layoutInflater)
+        MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
+            .setTitle(getString(R.string.enter_password))
+            .setView(dialogBinding.root)
+            .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                archivePassword = dialogBinding.passwordInput.text.toString().ifEmpty { null }
+                openArchive(askPasswordOnFailure = false)
+            }
+            .setNegativeButton(getString(R.string.cancel)) { _, _ ->
+                Toast.makeText(requireContext(),
+                    getString(R.string.error_opening_archive, openError), Toast.LENGTH_LONG).show()
+            }
+            .show()
+    }
     override fun onFilesSelected(files: List<File>) {
+        val modes = SevenZUpdateMode.entries
+        val labels = arrayOf(
+            "${getString(R.string.update_mode_add_replace)}\n${getString(R.string.update_mode_add_replace_desc)}",
+            "${getString(R.string.update_mode_update_add)}\n${getString(R.string.update_mode_update_add_desc)}",
+            "${getString(R.string.update_mode_freshen)}\n${getString(R.string.update_mode_freshen_desc)}",
+            "${getString(R.string.update_mode_synchronize)}\n${getString(R.string.update_mode_synchronize_desc)}"
+        )
+        var selected = 0
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.update_mode))
+            .setSingleChoiceItems(labels, selected) { _, which -> selected = which }
+            .setNegativeButton(resources.getString(R.string.cancel)) { dialog, _ ->
+                dialog.dismiss()
+            }
+            .setPositiveButton(resources.getString(R.string.add)) { _, _ ->
+                addFilesToArchive(files, modes[selected])
+            }
+            .show()
+    }
+    private fun addFilesToArchive(files: List<File>, updateMode: SevenZUpdateMode) {
+        ensureUpdatePassword { startAddFiles(files, updateMode) }
+    }
+    // An archive with encrypted data needs its password to be updated; names alone may not have prompted for it.
+    private fun ensureUpdatePassword(onReady: () -> Unit) {
+        val needsPassword = archivePassword == null &&
+            inArchive?.let { SevenZUpdateSupport.hasEncryptedItems(it) } == true
+        if (!needsPassword) {
+            onReady()
+            return
+        }
+        val dialogBinding = PasswordInputDialogBinding.inflate(layoutInflater)
+        val dialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
+            .setTitle(getString(R.string.enter_password))
+            .setView(dialogBinding.root)
+            .setPositiveButton(getString(R.string.ok), null)
+            .setNegativeButton(getString(R.string.cancel), null)
+            .show()
+        // Set after show() so an empty password keeps the dialog open.
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val entered = dialogBinding.passwordInput.text.toString()
+            if (entered.isEmpty()) {
+                dialogBinding.passwordInput.error = getString(R.string.password_cannot_be_empty)
+            } else {
+                archivePassword = entered
+                passwordPromptedForUpdate = true
+                dialog.dismiss()
+                onReady()
+            }
+        }
+    }
+    private fun startAddFiles(files: List<File>, updateMode: SevenZUpdateMode) {
         lifecycleScope.launch {
             val loadingDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
                 .setMessage(getString(R.string.please_wait))
@@ -381,6 +468,8 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                 val intent = Intent(requireContext(), Update7zService::class.java).apply {
                     putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
                     putExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID, jobId)
+                    putExtra(ServiceConstants.EXTRA_UPDATE_MODE, updateMode.name)
+                    putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
                 }
                 requireContext().startService(intent)
             } catch (e: Exception) {
