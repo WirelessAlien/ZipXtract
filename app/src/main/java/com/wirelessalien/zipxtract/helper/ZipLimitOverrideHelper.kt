@@ -43,14 +43,11 @@ object ZipLimitOverrideHelper {
             .setTitle(R.string.zip_limit_exceeded_title)
             .setMessage(context.getString(R.string.zip_limit_exceeded_message, event.errorMessage))
             .setPositiveButton(R.string.extract_anyway) { _, _ ->
-                if (!OngoingTaskManager.startTask(
-                        TaskType.EXTRACTION,
-                        File(event.filePath).name,
-                        event.destinationPath
-                    )
-                ) {
-                    return@setPositiveButton
-                }
+                val taskId = OngoingTaskManager.startTaskWithId(
+                    TaskType.EXTRACTION,
+                    File(event.filePath).name,
+                    event.destinationPath
+                ) ?: return@setPositiveButton
                 onRetryStarted()
                 val jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
                 val targetService = if (event.isMultipartZip) {
@@ -64,6 +61,7 @@ object ZipLimitOverrideHelper {
                     putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
                     putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
                     putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
+                    putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
                     if (!event.itemsToExtract.isNullOrEmpty() && !event.isMultipartZip) {
                         putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, event.itemsToExtract)
                     }

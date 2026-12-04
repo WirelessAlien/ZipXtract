@@ -77,11 +77,13 @@ class ExtractCsArchiveService : Service() {
     }
 
     private var extractionJob: Job? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 extractionJob?.cancel()
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -100,6 +102,8 @@ class ExtractCsArchiveService : Service() {
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null) {
             stopSelf(startId)
@@ -181,7 +185,7 @@ class ExtractCsArchiveService : Service() {
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ExtractionError(errorMessage))
+            EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -249,7 +253,7 @@ class ExtractCsArchiveService : Service() {
                         CompressorStreamFactory().createCompressorInputStream(bi)
                     } catch (e: CompressorException) {
                         showErrorNotification(getString(R.string.unsupported_compression_format))
-                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.unsupported_compression_format)))
+                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.unsupported_compression_format), currentTaskId))
                         return
                     }
                 }
@@ -300,19 +304,19 @@ class ExtractCsArchiveService : Service() {
             FileUtils.setLastModifiedTime(directories)
             scanForNewFiles(destinationDir)
             showCompletionNotification(destinationDir)
-            EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath))
+            EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
         } catch (e: CompressorException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } catch (e: Exception) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } catch (e: IOException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
             stopForegroundService()
             if (useAppNameDir) {
@@ -332,7 +336,7 @@ class ExtractCsArchiveService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ExtractionProgress(progress))
+            EventBus.emit(AppEvent.ExtractionProgress(progress, currentTaskId))
         }
     }
 

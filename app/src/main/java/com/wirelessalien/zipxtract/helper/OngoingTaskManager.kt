@@ -31,7 +31,7 @@ enum class TaskType {
 }
 
 enum class TaskStatus {
-    RUNNING, COMPLETED, ERROR
+    RUNNING, COMPLETED, ERROR, CANCELLED
 }
 
 data class OngoingTask(
@@ -61,58 +61,70 @@ object OngoingTaskManager {
     internal fun handleEvent(event: AppEvent) {
         when (event) {
             is AppEvent.ExtractionProgress -> {
-                updateProgress(TaskType.EXTRACTION, event.progress)
+                updateProgress(TaskType.EXTRACTION, event.progress, event.taskId)
             }
             is AppEvent.ArchiveProgress -> {
-                updateProgress(TaskType.ARCHIVE, event.progress)
+                updateProgress(TaskType.ARCHIVE, event.progress, event.taskId)
             }
             is AppEvent.ExtractionComplete -> {
-                completeTask(TaskType.EXTRACTION, event.dirPath)
+                completeTask(TaskType.EXTRACTION, event.dirPath, event.taskId)
             }
             is AppEvent.ArchiveComplete -> {
-                completeTask(TaskType.ARCHIVE, event.dirPath)
+                completeTask(TaskType.ARCHIVE, event.dirPath, event.taskId)
             }
             is AppEvent.ExtractionError -> {
-                errorTask(TaskType.EXTRACTION, event.errorMessage)
+                errorTask(TaskType.EXTRACTION, event.errorMessage, event.taskId)
             }
             is AppEvent.ExtractionLimitExceeded -> {
-                errorTask(TaskType.EXTRACTION, event.errorMessage)
+                errorTask(TaskType.EXTRACTION, event.errorMessage, event.taskId)
             }
             is AppEvent.ArchiveError -> {
-                errorTask(TaskType.ARCHIVE, event.errorMessage)
+                errorTask(TaskType.ARCHIVE, event.errorMessage, event.taskId)
+            }
+            is AppEvent.ExtractionCancelled -> {
+                cancelTask(TaskType.EXTRACTION, event.taskId)
+            }
+            is AppEvent.ArchiveCancelled -> {
+                cancelTask(TaskType.ARCHIVE, event.taskId)
             }
         }
     }
 
     @Synchronized
-    fun startTask(type: TaskType, name: String, outputDir: String? = null): Boolean {
+    fun startTaskWithId(type: TaskType, name: String, outputDir: String? = null): Long? {
         val current = _currentTask.value
         if (current != null && current.status == TaskStatus.RUNNING) {
-            return false
+            return null
         }
+        val id = nextTaskId.incrementAndGet()
         _currentTask.value = OngoingTask(
             type = type,
             name = name,
             progress = 0,
             status = TaskStatus.RUNNING,
             outputDir = outputDir,
-            id = nextTaskId.incrementAndGet()
+            id = id
         )
-        return true
+        return id
     }
 
     @Synchronized
-    private fun updateProgress(type: TaskType, progress: Int) {
+    fun startTask(type: TaskType, name: String, outputDir: String? = null): Boolean {
+        return startTaskWithId(type, name, outputDir) != null
+    }
+
+    @Synchronized
+    private fun updateProgress(type: TaskType, progress: Int, taskId: Long?) {
         val current = _currentTask.value ?: return
-        if (current.status == TaskStatus.RUNNING && current.type == type) {
+        if (current.status == TaskStatus.RUNNING && current.type == type && taskId == current.id) {
             _currentTask.value = current.copy(progress = progress)
         }
     }
 
     @Synchronized
-    private fun completeTask(type: TaskType, outputDir: String?) {
+    private fun completeTask(type: TaskType, outputDir: String?, taskId: Long?) {
         val current = _currentTask.value ?: return
-        if (current.status == TaskStatus.RUNNING && current.type == type) {
+        if (current.status == TaskStatus.RUNNING && current.type == type && taskId == current.id) {
             _currentTask.value = current.copy(
                 progress = 100,
                 status = TaskStatus.COMPLETED,
@@ -122,12 +134,22 @@ object OngoingTaskManager {
     }
 
     @Synchronized
-    private fun errorTask(type: TaskType, errorMessage: String?) {
+    private fun errorTask(type: TaskType, errorMessage: String?, taskId: Long?) {
         val current = _currentTask.value ?: return
-        if (current.status == TaskStatus.RUNNING && current.type == type) {
+        if (current.status == TaskStatus.RUNNING && current.type == type && taskId == current.id) {
             _currentTask.value = current.copy(
                 status = TaskStatus.ERROR,
                 errorMessage = errorMessage
+            )
+        }
+    }
+
+    @Synchronized
+    private fun cancelTask(type: TaskType, taskId: Long?) {
+        val current = _currentTask.value ?: return
+        if (current.status == TaskStatus.RUNNING && current.type == type && taskId == current.id) {
+            _currentTask.value = current.copy(
+                status = TaskStatus.CANCELLED
             )
         }
     }

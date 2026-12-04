@@ -73,12 +73,14 @@ class ArchiveZipService : Service() {
 
     private var archiveJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 progressMonitor?.isCancelAllTasks = true
                 archiveJob?.cancel()
+                EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -131,6 +133,8 @@ class ArchiveZipService : Service() {
 
         val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
+        val taskIdExtra = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L)
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null) {
             sendErrorBroadcast(getString(R.string.general_error_msg))
@@ -199,7 +203,7 @@ class ArchiveZipService : Service() {
     }
 
     private fun sendErrorBroadcast(errorMessage: String) {
-        EventBus.emit(AppEvent.ArchiveError(errorMessage))
+        EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
     }
 
     private suspend fun createZipFile(
@@ -217,7 +221,7 @@ class ArchiveZipService : Service() {
         if (selectedFiles.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ArchiveError(errorMessage))
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -295,24 +299,24 @@ class ArchiveZipService : Service() {
                 if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
                     showCompletionNotification(outputFile)
                     scanForNewFile(outputFile)
-                    EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent))
+                    EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent, currentTaskId))
                 } else if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
                     // Do nothing, service stopped
                 } else {
                     showErrorNotification(progressMonitor!!.result.toString())
-                    EventBus.emit(AppEvent.ArchiveError(progressMonitor!!.result.toString()))
+                    EventBus.emit(AppEvent.ArchiveError(progressMonitor!!.result.toString(), currentTaskId))
                 }
 
             } catch (e: ZipException) {
                 e.printStackTrace()
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                EventBus.emit(AppEvent.ArchiveError(e.message))
+                EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
                 return
             }
         } catch (e: ZipException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message))
+            EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         }
     }
 
@@ -327,7 +331,7 @@ class ArchiveZipService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ArchiveProgress(progress))
+            EventBus.emit(AppEvent.ArchiveProgress(progress, currentTaskId))
         }
     }
 

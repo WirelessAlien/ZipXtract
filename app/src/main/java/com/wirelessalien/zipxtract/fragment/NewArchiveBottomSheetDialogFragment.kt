@@ -17,10 +17,12 @@
 
 package com.wirelessalien.zipxtract.fragment
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -54,6 +56,20 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
         this.listener = listener
     }
 
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        if (listener == null) {
+            listener = (parentFragment as? NewArchiveListener) ?: (context as? NewArchiveListener)
+        }
+    }
+
+    override fun onDetach() {
+        super.onDetach()
+        if (listener === parentFragment || listener === context) {
+            listener = null
+        }
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -73,18 +89,33 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
         }
 
         binding.cardCreateZip.setOnClickListener {
+            val currentListener = listener
+            if (currentListener != null) {
+                currentListener.onCreateZip()
+            } else {
+                parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_CREATE_ZIP))
+            }
             dismiss()
-            listener?.onCreateZip()
         }
 
         binding.cardCreate7z.setOnClickListener {
+            val currentListener = listener
+            if (currentListener != null) {
+                currentListener.onCreate7z()
+            } else {
+                parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_CREATE_7Z))
+            }
             dismiss()
-            listener?.onCreate7z()
         }
 
         binding.cardCreateTar.setOnClickListener {
+            val currentListener = listener
+            if (currentListener != null) {
+                currentListener.onCreateTar()
+            } else {
+                parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_CREATE_TAR))
+            }
             dismiss()
-            listener?.onCreateTar()
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
@@ -106,7 +137,7 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
         binding.cardCreateTar.isEnabled = !isRunning
         binding.cardCreateTar.alpha = cardAlpha
 
-        if (task == null || task.status == TaskStatus.ERROR) {
+        if (task == null || task.status == TaskStatus.ERROR || task.status == TaskStatus.CANCELLED) {
             binding.cardOngoingProcess.visibility = View.GONE
             return
         }
@@ -132,19 +163,34 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 binding.btnOngoingCancel.visibility = View.VISIBLE
                 binding.btnOngoingCancel.text = getString(R.string.cancel)
                 binding.btnOngoingCancel.setOnClickListener {
-                    listener?.onCancelOngoing()
+                    val currentListener = listener
+                    if (currentListener != null) {
+                        currentListener.onCancelOngoing()
+                    } else {
+                        parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_CANCEL_ONGOING))
+                    }
                 }
 
                 binding.btnOngoingExpand.visibility = View.VISIBLE
                 binding.btnOngoingExpand.text = getString(R.string.expand)
                 binding.btnOngoingExpand.setOnClickListener {
+                    val currentListener = listener
+                    if (currentListener != null) {
+                        currentListener.onExpandOngoing(task)
+                    } else {
+                        parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_EXPAND_ONGOING))
+                    }
                     dismiss()
-                    listener?.onExpandOngoing(task)
                 }
 
                 binding.cardOngoingProcess.setOnClickListener {
+                    val currentListener = listener
+                    if (currentListener != null) {
+                        currentListener.onExpandOngoing(task)
+                    } else {
+                        parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_EXPAND_ONGOING))
+                    }
                     dismiss()
-                    listener?.onExpandOngoing(task)
                 }
             }
             TaskStatus.COMPLETED -> {
@@ -162,16 +208,26 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 binding.btnOngoingExpand.visibility = View.VISIBLE
                 binding.btnOngoingExpand.text = getString(R.string.btn_open)
                 binding.btnOngoingExpand.setOnClickListener {
+                    val currentListener = listener
+                    if (currentListener != null) {
+                        currentListener.onExpandOngoing(task)
+                    } else {
+                        parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_EXPAND_ONGOING))
+                    }
                     dismiss()
-                    listener?.onExpandOngoing(task)
                 }
 
                 binding.cardOngoingProcess.setOnClickListener {
+                    val currentListener = listener
+                    if (currentListener != null) {
+                        currentListener.onExpandOngoing(task)
+                    } else {
+                        parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_ACTION to ACTION_EXPAND_ONGOING))
+                    }
                     dismiss()
-                    listener?.onExpandOngoing(task)
                 }
             }
-            TaskStatus.ERROR -> {
+            TaskStatus.ERROR, TaskStatus.CANCELLED -> {
                 binding.cardOngoingProcess.visibility = View.GONE
             }
         }
@@ -183,6 +239,14 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
     }
 
     companion object {
+        const val REQUEST_KEY = "NewArchiveBottomSheetResult"
+        const val EXTRA_ACTION = "action"
+        const val ACTION_CREATE_ZIP = "create_zip"
+        const val ACTION_CREATE_7Z = "create_7z"
+        const val ACTION_CREATE_TAR = "create_tar"
+        const val ACTION_CANCEL_ONGOING = "cancel_ongoing"
+        const val ACTION_EXPAND_ONGOING = "expand_ongoing"
+
         fun newInstance(): NewArchiveBottomSheetDialogFragment {
             return NewArchiveBottomSheetDialogFragment()
         }

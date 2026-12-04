@@ -44,6 +44,8 @@ import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
+import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
 import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
@@ -71,12 +73,14 @@ class ExtractMultipartZipService : Service() {
 
     private var extractionJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 progressMonitor?.isCancelAllTasks = true
                 extractionJob?.cancel()
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -97,11 +101,38 @@ class ExtractMultipartZipService : Service() {
         val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId.isNullOrEmpty() && directFilePath.isNullOrEmpty()) {
-            stopSelf(startId)
+            if (extractionJob?.isActive != true) {
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
+
+        if (resolvedTaskId == null && bypassZipLimits && !directFilePath.isNullOrEmpty()) {
+            val retryTaskId = OngoingTaskManager.startTaskWithId(
+                TaskType.EXTRACTION,
+                File(directFilePath).name,
+                destinationPath
+            )
+            if (retryTaskId == null) {
+                if (extractionJob?.isActive != true) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(NOTIFICATION_ID, createNotification(0))
+                    }
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+            resolvedTaskId = retryTaskId
+        }
+
+        currentTaskId = resolvedTaskId
 
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID + 2)
@@ -187,7 +218,7 @@ class ExtractMultipartZipService : Service() {
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ExtractionError(errorMessage))
+            EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -298,12 +329,12 @@ class ExtractMultipartZipService : Service() {
             }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                // Do nothing
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(extractDir)
                 showCompletionNotification(extractDir)
-                EventBus.emit(AppEvent.ExtractionComplete(extractDir.absolutePath))
+                EventBus.emit(AppEvent.ExtractionComplete(extractDir.absolutePath, currentTaskId))
             } else {
                 val exception = progressMonitor!!.exception
                 val errorMessage = if (exception is ZipException && exception.type == ZipException.Type.WRONG_PASSWORD) {
@@ -312,7 +343,7 @@ class ExtractMultipartZipService : Service() {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
                 showErrorNotification(errorMessage)
-                EventBus.emit(AppEvent.ExtractionError(errorMessage))
+                EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
         } catch (e: ZipLimitExceededException) {
             val errorMessage = e.message ?: getString(R.string.general_error_msg)
@@ -323,14 +354,15 @@ class ExtractMultipartZipService : Service() {
                 destinationPath = destinationPath,
                 itemsToExtract = null,
                 isMultipartZip = true,
-                useAppNameDir = false
+                useAppNameDir = false,
+                taskId = currentTaskId
             )
             showLimitExceededNotification(event)
             EventBus.emit(event)
         } catch (e: ZipException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         }
     }
 
@@ -345,7 +377,7 @@ class ExtractMultipartZipService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ExtractionProgress(progress))
+            EventBus.emit(AppEvent.ExtractionProgress(progress, currentTaskId))
         }
     }
 

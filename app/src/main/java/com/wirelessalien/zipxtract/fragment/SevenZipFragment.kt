@@ -724,7 +724,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
     private fun startExtractionService(items: List<ArchiveItem>, password: String?, destinationPath: String) {
         val path = archivePath ?: return
-        if (!OngoingTaskManager.startTask(TaskType.EXTRACTION, File(path).name, destinationPath)) return
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(path).name, destinationPath) ?: return
         lifecycleScope.launch {
             val jobId = withContext(Dispatchers.IO) {
                 fileOperationsDao.addFilesForJob(listOf(path))
@@ -739,6 +739,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
                 putExtra(ServiceConstants.EXTRA_PASSWORD, password)
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
                 putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
             }
             ContextCompat.startForegroundService(requireContext(), intent)

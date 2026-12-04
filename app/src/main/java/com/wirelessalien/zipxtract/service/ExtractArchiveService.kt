@@ -47,6 +47,8 @@ import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
+import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
 import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
@@ -136,12 +138,14 @@ class ExtractArchiveService : Service() {
     private var archiveFormat: ArchiveFormat? = null
     private var extractionJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 progressMonitor?.isCancelAllTasks = true
                 extractionJob?.cancel()
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -164,11 +168,38 @@ class ExtractArchiveService : Service() {
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val itemsToExtract = intent?.getStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT)
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null && directFilePath.isNullOrEmpty()) {
-            stopSelf(startId)
+            if (extractionJob?.isActive != true) {
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
+
+        if (resolvedTaskId == null && bypassZipLimits && !directFilePath.isNullOrEmpty()) {
+            val retryTaskId = OngoingTaskManager.startTaskWithId(
+                TaskType.EXTRACTION,
+                File(directFilePath).name,
+                destinationPath
+            )
+            if (retryTaskId == null) {
+                if (extractionJob?.isActive != true) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(NOTIFICATION_ID, createNotification(0))
+                    }
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+            resolvedTaskId = retryTaskId
+        }
+
+        currentTaskId = resolvedTaskId
 
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID + 2)
@@ -260,7 +291,7 @@ class ExtractArchiveService : Service() {
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ExtractionError(errorMessage))
+            EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -344,18 +375,19 @@ class ExtractArchiveService : Service() {
             }
 
             showErrorNotification(getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ExtractionError(getString(R.string.general_error_msg), currentTaskId))
             if (useAppNameDir) {
                 filesDir.deleteRecursively()
             }
 
         } catch (e: CancellationException) {
             // Operation cancelled, stop service
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
         } catch (e: Exception) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         }
     }
 
@@ -392,7 +424,7 @@ class ExtractArchiveService : Service() {
                     FileUtils.setLastModifiedTime(extractCallback.directories)
                     scanForNewFiles(destinationDir)
                     showCompletionNotification(destinationDir)
-                    EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath))
+                    EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
                     return true
                 }
             } catch (e: SevenZipException) {
@@ -559,7 +591,7 @@ class ExtractArchiveService : Service() {
                         FileUtils.setLastModifiedTime(directories)
                         scanForNewFiles(destinationDir)
                         showCompletionNotification(destinationDir)
-                        EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath))
+                        EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
                         
                         return true
                     } catch (e: Exception) {
@@ -626,7 +658,7 @@ class ExtractArchiveService : Service() {
                     FileUtils.setLastModifiedTime(directories)
                     scanForNewFiles(destinationDir)
                     showCompletionNotification(destinationDir)
-                    EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath))
+                    EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
                     return true
                 }
             }
@@ -742,17 +774,17 @@ class ExtractArchiveService : Service() {
             FileUtils.setLastModifiedTime(directories)
             scanForNewFiles(destinationDir)
             showCompletionNotification(destinationDir)
-            EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath))
+            EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
         } catch (e: IOException) {
             if (e.message == "Cancelled") {
-                // Cancelled
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else {
                 e.printStackTrace()
                 if (tryLibArchiveAndroid(file, destinationDir)) return
                 if (tryApacheCommonsCompress(file, destinationDir)) return
                 if (extractionJob?.isActive == false) return
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
+                EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
             }
         }
     }
@@ -895,12 +927,12 @@ class ExtractArchiveService : Service() {
             }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                // Do nothing
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(finalDestinationDir)
                 showCompletionNotification(finalDestinationDir)
-                EventBus.emit(AppEvent.ExtractionComplete(finalDestinationDir.absolutePath)) 
+                EventBus.emit(AppEvent.ExtractionComplete(finalDestinationDir.absolutePath, currentTaskId)) 
 
                 if (useAppNameDir) {
                     filesDir.deleteRecursively()
@@ -913,7 +945,7 @@ class ExtractArchiveService : Service() {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
                 showErrorNotification(errorMessage)
-                EventBus.emit(AppEvent.ExtractionError(errorMessage))
+                EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
 
         } catch (e: ZipLimitExceededException) {
@@ -930,7 +962,8 @@ class ExtractArchiveService : Service() {
                 destinationPath = destinationPath,
                 itemsToExtract = itemsToExtract,
                 isMultipartZip = false,
-                useAppNameDir = useAppNameDir
+                useAppNameDir = useAppNameDir,
+                taskId = currentTaskId
             )
             showLimitExceededNotification(event)
             EventBus.emit(event)
@@ -948,7 +981,7 @@ class ExtractArchiveService : Service() {
                 else -> e.message ?: getString(R.string.general_error_msg)
             }
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ExtractionError(errorMessage))
+            EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
         }
     }
 
@@ -1169,7 +1202,7 @@ class ExtractArchiveService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ExtractionProgress(progress))
+            EventBus.emit(AppEvent.ExtractionProgress(progress, currentTaskId))
         }
     }
 

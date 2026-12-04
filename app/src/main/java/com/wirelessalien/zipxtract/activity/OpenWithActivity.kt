@@ -379,60 +379,52 @@ class OpenWithActivity : AppCompatActivity() {
     }
 
     private fun getRealPathFromURI(uri: Uri, context: Context): String? {
-        val returnCursor = context.contentResolver.query(uri, null, null, null, null)
-        returnCursor?.use {
-            val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            it.moveToFirst()
-            val name = it.getString(nameIndex)
-            val file = File(context.filesDir, name)
-            try {
-                val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-                if (inputStream != null) {
-                    val outputStream = FileOutputStream(file)
-                    inputStream.use { input ->
-                        outputStream.use { output ->
-                            FileUtils.copyStream(input, output)
-                        }
+        val displayName = queryDisplayName(uri, context)
+        val file = FileUtils.resolveSafeFileInDir(context.filesDir, displayName)
+        return try {
+            val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
+            if (inputStream != null) {
+                inputStream.use { input ->
+                    FileOutputStream(file).use { output ->
+                        FileUtils.copyStream(input, output)
                     }
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
+                file.path
+            } else {
+                Log.e("OpenWithActivity", "Failed to open input stream for URI: $uri")
+                null
             }
-            return file.path
+        } catch (e: Exception) {
+            file.delete()
+            e.printStackTrace()
+            null
         }
-        return null
+    }
+
+    private fun queryDisplayName(uri: Uri, context: Context): String? {
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex >= 0 && cursor.moveToFirst()) {
+                    cursor.getString(nameIndex)
+                } else {
+                    null
+                }
+            } ?: uri.lastPathSegment
+        } catch (e: Exception) {
+            Log.w("OpenWithActivity", "Failed to query display name for URI: $uri", e)
+            uri.lastPathSegment
+        }
     }
 
     private fun getRealPathsFromURIs(uris: List<Uri>, context: Context): List<String> {
-        val copiedPaths = mutableListOf<String>()
-
-        for (uri in uris) {
-            val returnCursor = context.contentResolver.query(uri, null, null, null, null)
-            returnCursor?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                cursor.moveToFirst()
-                val name = cursor.getString(nameIndex)
-                val file = File(context.filesDir, name)
-
-                try {
-                    val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-                    if (inputStream != null) {
-                        val outputStream = FileOutputStream(file)
-                        inputStream.use { input ->
-                            outputStream.use { output ->
-                                FileUtils.copyStream(input, output)
-                            }
-                        }
-                        copiedPaths.add(file.path)
-                    } else {
-                        Log.e("OpenWithActivity", "Failed to open input stream for URI: $uri")
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-        }
-        return copiedPaths
+        return uris.mapNotNull { uri -> getRealPathFromURI(uri, context) }
     }
 
     private fun startExtractionService(file: String, password: String?) {

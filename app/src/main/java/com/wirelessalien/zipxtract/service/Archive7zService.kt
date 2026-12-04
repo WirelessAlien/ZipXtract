@@ -76,11 +76,13 @@ class Archive7zService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var archiveJob: Job? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 archiveJob?.cancel()
+                EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -107,6 +109,8 @@ class Archive7zService : Service() {
         val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val headerEncryption = intent.getBooleanExtra(ServiceConstants.EXTRA_HEADER_ENCRYPTION, false)
+        val taskIdExtra = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L)
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null) {
             sendErrorBroadcast(getString(R.string.general_error_msg))
@@ -188,7 +192,7 @@ class Archive7zService : Service() {
         if (filesToArchive.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ArchiveError(errorMessage))
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -314,24 +318,24 @@ class Archive7zService : Service() {
                 stopForegroundService()
                 showCompletionNotification(sevenZFile)
                 scanForNewFile(sevenZFile)
-                EventBus.emit(AppEvent.ArchiveComplete(sevenZFile.parent))
+                EventBus.emit(AppEvent.ArchiveComplete(sevenZFile.parent, currentTaskId))
             }
         } catch (e: SevenZipException) {
             if (e.message == "Cancelled") {
-                // Cancelled by user, do nothing
+                EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
             } else {
                 e.printStackTrace()
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                EventBus.emit(AppEvent.ArchiveError(e.message))
+                EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
             }
         } catch (e: IOException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message))
+            EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         } catch (e: OutOfMemoryError) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message))
+            EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         } finally {
             filesDir.deleteRecursively()
         }
@@ -348,7 +352,7 @@ class Archive7zService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ArchiveProgress(progress))
+            EventBus.emit(AppEvent.ArchiveProgress(progress, currentTaskId))
         }
     }
 

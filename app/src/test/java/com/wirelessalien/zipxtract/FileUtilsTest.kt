@@ -154,4 +154,39 @@ class FileUtilsTest {
         )
         assertEquals("report (1).txt", unique.name)
     }
+
+    @Test
+    fun testResolveSafeFileInDirBlocksPathTraversalAndInvalidNames() {
+        val targetDir = tempFolder.newFolder("files_dir")
+        val canonicalPrefix = targetDir.canonicalPath + File.separator
+
+        val normal = FileUtils.resolveSafeFileInDir(targetDir, "archive.tar.gz")
+        assertEquals("archive.tar.gz", normal.name)
+        assertTrue(normal.canonicalPath.startsWith(canonicalPrefix))
+
+        val traversalUnix = FileUtils.resolveSafeFileInDir(targetDir, "../shared_prefs/poc.xml")
+        assertEquals("poc.xml", traversalUnix.name)
+        assertTrue(traversalUnix.canonicalPath.startsWith(canonicalPrefix))
+
+        val deepTraversal = FileUtils.resolveSafeFileInDir(
+            targetDir,
+            "../../../../storage/emulated/0/Download/poc.txt"
+        )
+        assertEquals("poc.txt", deepTraversal.name)
+        assertTrue(deepTraversal.canonicalPath.startsWith(canonicalPrefix))
+
+        val traversalWindows = FileUtils.resolveSafeFileInDir(targetDir, "..\\..\\evil.zip")
+        assertEquals("evil.zip", traversalWindows.name)
+        assertTrue(traversalWindows.canonicalPath.startsWith(canonicalPrefix))
+
+        val nullByte = FileUtils.resolveSafeFileInDir(targetDir, "test\u0000.zip")
+        assertFalse(nullByte.name.contains('\u0000'))
+        assertTrue(nullByte.canonicalPath.startsWith(canonicalPrefix))
+
+        for (invalid in listOf(null, "", "   ", ".", "..", "foo/..", "foo/.", "/")) {
+            val fallback = FileUtils.resolveSafeFileInDir(targetDir, invalid)
+            assertTrue("Fallback should stay inside targetDir for '$invalid'", fallback.canonicalPath.startsWith(canonicalPrefix))
+            assertTrue("Fallback should have generated prefix for '$invalid'", fallback.name.startsWith("shared_file_"))
+        }
+    }
 }

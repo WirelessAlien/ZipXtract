@@ -57,6 +57,7 @@ class MultiRenameBottomSheetDialogFragment : BottomSheetDialogFragment() {
     private lateinit var previewAdapter: MultiRenamePreviewAdapter
     private var currentPreviews: List<RenameHelper.RenamePreviewItem> = emptyList()
     private var currentMode: MultiRenameMode = MultiRenameMode.PATTERN
+    private var isRenaming: Boolean = false
 
     fun setOnBatchRenameListener(listener: OnBatchRenameListener) {
         this.listener = listener
@@ -176,7 +177,33 @@ class MultiRenameBottomSheetDialogFragment : BottomSheetDialogFragment() {
         )
     }
 
+    private fun setInputsEnabled(enabled: Boolean) {
+        binding.patternInput.isEnabled = enabled
+        binding.startNumberInput.isEnabled = enabled
+        binding.stepNumberInput.isEnabled = enabled
+        binding.findInput.isEnabled = enabled
+        binding.replaceInput.isEnabled = enabled
+        binding.prefixInput.isEnabled = enabled
+        binding.suffixInput.isEnabled = enabled
+        binding.checkboxCaseSensitive.isEnabled = enabled
+        binding.checkboxUseRegex.isEnabled = enabled
+        binding.switchKeepExtension.isEnabled = enabled
+        binding.btnModePattern.isEnabled = enabled
+        binding.btnModeReplace.isEnabled = enabled
+        binding.btnModeAddCase.isEnabled = enabled
+        binding.chipTokenName.isEnabled = enabled
+        binding.chipTokenCounter.isEnabled = enabled
+        binding.chipTokenDate.isEnabled = enabled
+        binding.chipTokenExt.isEnabled = enabled
+        binding.chipCaseLower.isEnabled = enabled
+        binding.chipCaseUpper.isEnabled = enabled
+        binding.chipCaseTitle.isEnabled = enabled
+        binding.btnCancel.isEnabled = enabled
+        binding.btnApplyRename.isEnabled = enabled
+    }
+
     private fun updatePreview() {
+        if (isRenaming) return
         currentPreviews = RenameHelper.previewBatchRename(files, buildConfig())
         previewAdapter.submitList(currentPreviews)
 
@@ -187,12 +214,15 @@ class MultiRenameBottomSheetDialogFragment : BottomSheetDialogFragment() {
     }
 
     private fun applyRename() {
+        if (isRenaming) return
         val previewsToRun = currentPreviews
         if (previewsToRun.none { it.status == PreviewStatus.VALID } || previewsToRun.any { it.isError }) {
             return
         }
 
-        binding.btnApplyRename.isEnabled = false
+        isRenaming = true
+        isCancelable = false
+        setInputsEnabled(false)
         val appContext = requireContext().applicationContext
 
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
@@ -201,6 +231,8 @@ class MultiRenameBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 FileUtils.scanFiles(appContext, summary.affectedPaths)
             }
             withContext(Dispatchers.Main) {
+                isRenaming = false
+                isCancelable = true
                 val ctx = context ?: return@withContext
                 val msg = if (summary.failedCount > 0) {
                     getString(R.string.multi_rename_result_partial, summary.renamedCount, summary.failedCount)

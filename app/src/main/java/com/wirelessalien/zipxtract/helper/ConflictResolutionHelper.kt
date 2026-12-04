@@ -81,57 +81,56 @@ object ConflictResolutionHelper {
         }
 
         fun processNext() {
-            if (currentIndex >= conflicting.size) {
-                onFinished(resolved)
+            while (currentIndex < conflicting.size) {
+                val currentFile = conflicting[currentIndex]
+
+                val actionToUse = doForAllAction
+                if (actionToUse != null) {
+                    applyAction(currentFile, actionToUse)
+                    currentIndex++
+                    continue
+                }
+
+                val binding = DialogFileConflictBinding.inflate(LayoutInflater.from(context))
+                binding.textConflictMessage.text = context.getString(R.string.conflict_dialog_message, currentFile.name)
+
+                var dialog: AlertDialog? = null
+
+                val handleChoice = { action: ConflictAction ->
+                    if (binding.checkboxDoForAll.isChecked) {
+                        doForAllAction = action
+                    }
+                    applyAction(currentFile, action)
+                    dialog?.dismiss()
+                    currentIndex++
+                    processNext()
+                }
+
+                binding.btnSkip.setOnClickListener {
+                    handleChoice(ConflictAction.SKIP)
+                }
+
+                binding.btnReplace.setOnClickListener {
+                    handleChoice(ConflictAction.REPLACE)
+                }
+
+                binding.btnKeepBoth.setOnClickListener {
+                    handleChoice(ConflictAction.KEEP_BOTH)
+                }
+
+                dialog = MaterialAlertDialogBuilder(context, R.style.MaterialDialog)
+                    .setView(binding.root)
+                    .setCancelable(true)
+                    .setOnCancelListener {
+                        onFinished(emptyList())
+                    }
+                    .create()
+
+                dialog.show()
                 return
             }
 
-            val currentFile = conflicting[currentIndex]
-
-            val actionToUse = doForAllAction
-            if (actionToUse != null) {
-                applyAction(currentFile, actionToUse)
-                currentIndex++
-                processNext()
-                return
-            }
-
-            val binding = DialogFileConflictBinding.inflate(LayoutInflater.from(context))
-            binding.textConflictMessage.text = context.getString(R.string.conflict_dialog_message, currentFile.name)
-
-            var dialog: AlertDialog? = null
-
-            val handleChoice = { action: ConflictAction ->
-                if (binding.checkboxDoForAll.isChecked) {
-                    doForAllAction = action
-                }
-                applyAction(currentFile, action)
-                dialog?.dismiss()
-                currentIndex++
-                processNext()
-            }
-
-            binding.btnSkip.setOnClickListener {
-                handleChoice(ConflictAction.SKIP)
-            }
-
-            binding.btnReplace.setOnClickListener {
-                handleChoice(ConflictAction.REPLACE)
-            }
-
-            binding.btnKeepBoth.setOnClickListener {
-                handleChoice(ConflictAction.KEEP_BOTH)
-            }
-
-            dialog = MaterialAlertDialogBuilder(context, R.style.MaterialDialog)
-                .setView(binding.root)
-                .setCancelable(true)
-                .setOnCancelListener {
-                    onFinished(emptyList())
-                }
-                .create()
-
-            dialog.show()
+            onFinished(resolved)
         }
 
         processNext()
