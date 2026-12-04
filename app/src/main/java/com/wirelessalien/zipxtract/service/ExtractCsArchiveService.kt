@@ -248,6 +248,7 @@ class ExtractCsArchiveService : Service() {
                     try {
                         CompressorStreamFactory().createCompressorInputStream(bi)
                     } catch (e: CompressorException) {
+                        ExtractionSupport.discard(destinationDir)
                         showErrorNotification(getString(R.string.unsupported_compression_format))
                         EventBus.emit(AppEvent.ExtractionError(getString(R.string.unsupported_compression_format)))
                         return
@@ -261,6 +262,7 @@ class ExtractCsArchiveService : Service() {
                 var lastProgress = -1
                 while (entry != null) {
                     if (extractionJob?.isActive == false) {
+                        ExtractionSupport.discard(destinationDir)
                         return
                     }
                     val outputFile = File(destinationDir, entry.name)
@@ -279,6 +281,7 @@ class ExtractCsArchiveService : Service() {
                             var n: Int
                             while (tarInput.read(buffer).also { n = it } != -1) {
                                 if (extractionJob?.isActive == false) {
+                                    ExtractionSupport.discard(destinationDir)
                                     return
                                 }
                                 output.write(buffer, 0, n)
@@ -302,14 +305,17 @@ class ExtractCsArchiveService : Service() {
             showCompletionNotification(destinationDir)
             EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath))
         } catch (e: CompressorException) {
+            ExtractionSupport.discard(destinationDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
         } catch (e: Exception) {
+            ExtractionSupport.discard(destinationDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
         } catch (e: IOException) {
+            ExtractionSupport.discard(destinationDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))

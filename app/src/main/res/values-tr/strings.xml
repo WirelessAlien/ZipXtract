@@ -185,4 +185,6 @@
         <item quantity="one">%d öğe</item>
         <item quantity="other">%d öğe</item>
     </plurals>
+    <string name="archive_damaged">Arşiv hasarlı veya bozuk. Hiçbir dosya çıkarılmadı.</string>
+    <string name="archive_open_failed_encrypted">Arşiv açılamadı. Şifre yanlış veya arşiv hasarlı olabilir.</string>
 </resources>

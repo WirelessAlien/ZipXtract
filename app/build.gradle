@@ -118,6 +118,9 @@ dependencies {
     implementation 'androidx.coordinatorlayout:coordinatorlayout:1.3.0'
 
     testImplementation 'junit:junit:4.13.2'
+    // Desktop 7-Zip-JBinding (same 7-Zip 16.02 engine), unit tests only, for interoperability tests against 7z.exe
+    testImplementation 'net.sf.sevenzipjbinding:sevenzipjbinding:16.02-2.01'
+    testImplementation 'net.sf.sevenzipjbinding:sevenzipjbinding-windows-amd64:16.02-2.01'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
 

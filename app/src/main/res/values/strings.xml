@@ -251,4 +251,6 @@
     <string name="sha1" translatable="false">SHA-1</string>
     <string name="sha256" translatable="false">SHA-256</string>
     <string name="change_unc" translatable="false">\u2699</string>
+    <string name="archive_damaged">Archive is damaged or corrupt. Nothing was extracted.</string>
+    <string name="archive_open_failed_encrypted">Cannot open the archive. The password is wrong or the archive is damaged.</string>
 </resources>

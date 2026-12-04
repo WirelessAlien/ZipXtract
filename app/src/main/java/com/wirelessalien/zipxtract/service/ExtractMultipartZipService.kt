@@ -176,6 +176,8 @@ class ExtractMultipartZipService : Service() {
         }
 
         val file = File(filePath)
+        // Destination directory of this run. It did not exist before, so it is safe to delete on cancel or error.
+        var createdDir: File? = null
 
         try {
 
@@ -231,6 +233,7 @@ class ExtractMultipartZipService : Service() {
             }
 
             extractDir.mkdirs()
+            createdDir = extractDir
 
             val fileHeaders = zipFile.fileHeaders
             progressMonitor = zipFile.progressMonitor
@@ -264,7 +267,7 @@ class ExtractMultipartZipService : Service() {
             }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                // Do nothing
+                ExtractionSupport.discard(extractDir)
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(extractDir)
@@ -277,11 +280,18 @@ class ExtractMultipartZipService : Service() {
                 } else {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
+                ExtractionSupport.discard(extractDir)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage))
             }
         } catch (e: ZipException) {
+            ExtractionSupport.discard(createdDir)
             e.printStackTrace()
+            if (e.type == ZipException.Type.WRONG_PASSWORD) {
+                showErrorNotification(getString(R.string.wrong_password))
+                EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password)))
+                return
+            }
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg)))
         }
