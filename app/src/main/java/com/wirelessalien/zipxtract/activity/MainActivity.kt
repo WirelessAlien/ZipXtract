@@ -21,6 +21,7 @@ package com.wirelessalien.zipxtract.activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.MediaStore
 import android.text.Editable
@@ -28,20 +29,30 @@ import android.text.TextWatcher
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.ActionMode
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.MenuHost
 import androidx.core.view.MenuProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.chip.Chip
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.search.SearchView
 import com.wirelessalien.zipxtract.R
@@ -75,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     private var isSearchSubmitted = false
     private var searchJob: Job? = null
     private var currentFilterType: String? = null
+    private lateinit var callback: OnBackPressedCallback
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,6 +101,23 @@ class MainActivity : AppCompatActivity() {
         menuHost.addMenuProvider(object : MenuProvider {
             override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
                 menuInflater.inflate(R.menu.menu_main, menu)
+            }
+
+            override fun onPrepareMenu(menu: Menu) {
+                val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this@MainActivity)
+                val sortBy = sharedPreferences.getString("sortBy", "SORT_BY_NAME")
+                val sortAscending = sharedPreferences.getBoolean("sortAscending", true)
+
+                val sortById = when (sortBy) {
+                    "SORT_BY_SIZE" -> R.id.menu_sort_by_size
+                    "SORT_BY_MODIFIED" -> R.id.menu_sort_by_time_of_creation
+                    "SORT_BY_EXTENSION" -> R.id.menu_sort_by_extension
+                    else -> R.id.menu_sort_by_name
+                }
+                menu.findItem(sortById)?.isChecked = true
+
+                val orderId = if (sortAscending) R.id.menu_sort_ascending else R.id.menu_sort_descending
+                menu.findItem(orderId)?.isChecked = true
             }
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
@@ -116,6 +145,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 if (isHandled && menuItem.itemId != R.id.menu_settings) {
+                    menuItem.isChecked = true
                     val fragment = supportFragmentManager.findFragmentById(R.id.container)
                     if (fragment is MainFragment) {
                         fragment.updateAdapterWithFullList()
@@ -128,7 +158,7 @@ class MainActivity : AppCompatActivity() {
             }
         }, this, Lifecycle.State.RESUMED)
 
-        val callback = object : OnBackPressedCallback(false) {
+        callback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (binding.searchView.isShowing) {
                     binding.searchView.hide()
@@ -136,9 +166,11 @@ class MainActivity : AppCompatActivity() {
                     val fragment = supportFragmentManager.findFragmentById(R.id.container)
                     if (fragment is Searchable && !fragment.getCurrentSearchQuery().isNullOrEmpty()) {
                         fragment.onSearch("", isExitingSearch = true)
-                        isEnabled = false
+                        updateBackCallbackState()
                     } else if (supportFragmentManager.backStackEntryCount > 0) {
                         supportFragmentManager.popBackStack()
+                    } else if (binding.tabLayout.selectedTabPosition != 0) {
+                        binding.tabLayout.getTabAt(0)?.select()
                     } else {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -156,7 +188,7 @@ class MainActivity : AppCompatActivity() {
                 if (isSearchSubmitted) {
                     callback.isEnabled = true
                 } else {
-                    callback.isEnabled = supportFragmentManager.backStackEntryCount > 0
+                    updateBackCallbackState()
                     val fragment = supportFragmentManager.findFragmentById(R.id.container)
                     if (fragment is Searchable) {
                         fragment.onSearch("", isExitingSearch = true)
@@ -166,7 +198,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         supportFragmentManager.addOnBackStackChangedListener {
-            callback.isEnabled = binding.searchView.isShowing || isSearchSubmitted || supportFragmentManager.backStackEntryCount > 0
+            updateBackCallbackState()
         }
 
         val fileName = "Crash_Log.txt"
@@ -209,14 +241,34 @@ class MainActivity : AppCompatActivity() {
 
         binding.tabLayout.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
-                when (tab.position) {
-                    0 -> loadFragment(MainFragment())
-                    1 -> loadFragment(ArchiveFragment())
+                if (supportFragmentManager.backStackEntryCount > 0) {
+                    supportFragmentManager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
                 }
+                when (tab.position) {
+                    0 -> {
+                        val currentFragment = supportFragmentManager.findFragmentById(R.id.container)
+                        if (currentFragment !is MainFragment) {
+                            loadFragment(MainFragment())
+                        }
+                    }
+                    1 -> {
+                        val currentFragment = supportFragmentManager.findFragmentById(R.id.container)
+                        if (currentFragment !is ArchiveFragment) {
+                            loadFragment(ArchiveFragment())
+                        }
+                    }
+                }
+                updateBackCallbackState()
             }
 
             override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
-            override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
+            override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                if (tab.position == 0) {
+                    if (supportFragmentManager.backStackEntryCount > 0) {
+                        supportFragmentManager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+                    }
+                }
+            }
         })
 
         if (savedInstanceState == null) {
@@ -224,6 +276,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         handleIntent()
+        updateBackCallbackState()
     }
 
     private fun setupSearchView() {
@@ -458,10 +511,82 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadFragment(fragment: Fragment) {
+    private fun updateBackCallbackState() {
+        callback.isEnabled = binding.searchView.isShowing ||
+                isSearchSubmitted ||
+                binding.tabLayout.selectedTabPosition != 0 ||
+                supportFragmentManager.backStackEntryCount > 0
+    }
+
+    fun selectTab(position: Int) {
+        binding.tabLayout.getTabAt(position)?.select()
+    }
+
+    fun loadFragment(fragment: Fragment) {
         supportFragmentManager.commit {
             replace(R.id.container, fragment)
         }
+    }
+
+    override fun onSupportActionModeStarted(mode: ActionMode) {
+        super.onSupportActionModeStarted(mode)
+        updateStatusGuardColor()
+    }
+
+    override fun onSupportActionModeFinished(mode: ActionMode) {
+        super.onSupportActionModeFinished(mode)
+        val isNightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isNightMode
+    }
+
+    private fun updateStatusGuardColor() {
+        val actionModeColor = MaterialColors.getColor(
+            this,
+            com.google.android.material.R.attr.colorSurfaceContainer,
+            ContextCompat.getColor(this, R.color.md_theme_surfaceContainer)
+        )
+        val isLightColor = ColorUtils.calculateLuminance(actionModeColor) > 0.5
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = isLightColor
+
+        fun applyColor() {
+            try {
+                var clazz: Class<*>? = delegate.javaClass
+                while (clazz != null && clazz != Any::class.java) {
+                    try {
+                        val field = clazz.getDeclaredField("mStatusGuard")
+                        field.isAccessible = true
+                        val statusGuard = field.get(delegate) as? View
+                        statusGuard?.setBackgroundColor(actionModeColor)
+                        break
+                    } catch (_: NoSuchFieldException) {
+                        clazz = clazz.superclass
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            val statusBarHeight = ViewCompat.getRootWindowInsets(window.decorView)
+                ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+            if (statusBarHeight > 0) {
+                fun findAndColor(view: View) {
+                    if (view.javaClass == View::class.java &&
+                        view.id == View.NO_ID &&
+                        view.layoutParams?.height == statusBarHeight
+                    ) {
+                        view.setBackgroundColor(actionModeColor)
+                    }
+                    if (view is ViewGroup) {
+                        for (i in 0 until view.childCount) {
+                            findAndColor(view.getChildAt(i))
+                        }
+                    }
+                }
+                findAndColor(window.decorView)
+            }
+        }
+
+        applyColor()
+        window.decorView.post { applyColor() }
     }
 
     companion object {

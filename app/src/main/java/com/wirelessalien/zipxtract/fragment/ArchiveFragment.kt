@@ -48,6 +48,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.wirelessalien.zipxtract.activity.MainActivity
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -58,14 +59,21 @@ import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.transition.MaterialSharedAxis
 import com.wirelessalien.zipxtract.BuildConfig
 import com.wirelessalien.zipxtract.R
+import com.wirelessalien.zipxtract.helper.FileIconHelper
 import com.wirelessalien.zipxtract.adapter.FileAdapter
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
 import com.wirelessalien.zipxtract.helper.AppEvent
+import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
+import com.wirelessalien.zipxtract.helper.HapticHelper
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
+import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.RenameDialogHelper
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_DESTINATION_PATH
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_JOB_ID
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_PASSWORD
+import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_TASK_ID
 import com.wirelessalien.zipxtract.databinding.BottomSheetOptionBinding
 import com.wirelessalien.zipxtract.databinding.DialogFileInfoBinding
 import com.wirelessalien.zipxtract.databinding.FragmentArchiveBinding
@@ -78,6 +86,7 @@ import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.PathUtils
 import com.wirelessalien.zipxtract.helper.Searchable
 import com.wirelessalien.zipxtract.helper.StorageHelper
+import com.wirelessalien.zipxtract.helper.ZipLimitOverrideHelper
 import com.wirelessalien.zipxtract.model.FileItem
 import com.wirelessalien.zipxtract.service.DeleteFilesService
 import com.wirelessalien.zipxtract.service.ExtractArchiveService
@@ -136,6 +145,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     private var sortAscending: Boolean = true
     private lateinit var sharedPreferences: SharedPreferences
     private var currentQuery: String? = null
+    private var currentFilterType: String? = null
 
     override fun onSearch(query: String, filterType: String?, isExitingSearch: Boolean) {
         searchFiles(query, filterType, isExitingSearch)
@@ -148,13 +158,15 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     private fun navigateToParentDir(parentDir: File) {
         val fragment = MainFragment().apply {
             arguments = Bundle().apply {
-                putString("path", parentDir.absolutePath)
+                putString(MainFragment.ARG_DIRECTORY_PATH, parentDir.absolutePath)
             }
         }
         parentFragmentManager.beginTransaction()
             .replace(R.id.container, fragment)
-            .addToBackStack(null)
             .commit()
+        parentFragmentManager.executePendingTransactions()
+        val mainActivity = activity as? MainActivity
+        mainActivity?.selectTab(0)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -203,6 +215,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                 if (!isAdded) return@collect
                 when (event) {
                     is AppEvent.ExtractionComplete -> {
+                        HapticHelper.performConfirm(binding.root)
                         binding.linearProgressBar.visibility = View.GONE
                         eProgressDialog.dismiss()
                         val dirPath = event.dirPath
@@ -229,6 +242,24 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                         binding.linearProgressBar.visibility = View.GONE
                         eProgressDialog.dismiss()
                         Toast.makeText(requireContext(), event.errorMessage, Toast.LENGTH_SHORT).show()
+                    }
+                    is AppEvent.ExtractionCancelled -> {
+                        binding.linearProgressBar.visibility = View.GONE
+                        eProgressDialog.dismiss()
+                    }
+                    is AppEvent.ExtractionLimitExceeded -> {
+                        binding.linearProgressBar.visibility = View.GONE
+                        eProgressDialog.dismiss()
+                        ZipLimitOverrideHelper.showOverrideDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event,
+                            onRetryStarted = {
+                                eProgressBar.progress = 0
+                                progressText.text = getString(R.string.extracting_progress, 0)
+                                eProgressDialog.show()
+                            }
+                        )
                     }
                     is AppEvent.ExtractionProgress -> {
                         val progress = event.progress
@@ -272,6 +303,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     private fun searchFiles(query: String?, filterType: String? = null, isExitingSearch: Boolean = false) {
         isSearchActive = !query.isNullOrEmpty()
         currentQuery = query
+        currentFilterType = filterType
 
         if (query.isNullOrEmpty()) {
             isSearchActive = false
@@ -442,6 +474,8 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             viewLifecycleOwner.lifecycleScope.launch {
                 loadArchiveFiles(null)
             }
+        } else {
+            searchFiles(currentQuery, currentFilterType)
         }
     }
 
@@ -564,20 +598,14 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             pathPicker.show(parentFragmentManager, "path_picker")
         }
 
-        binding.fileExtension.text = if (file.extension.isNotEmpty()) {
-            if (file.extension.length > 4) {
-                "FILE"
-            } else {
-                if (file.extension.length == 4) {
-                    binding.fileExtension.textSize = 16f
-                } else {
-                    binding.fileExtension.textSize = 18f
-                }
-                file.extension.uppercase(Locale.getDefault())
-            }
-        } else {
-            "..."
-        }
+        FileIconHelper.bindFileIcon(
+            cardView = binding.cardView,
+            fileIcon = binding.fileIcon,
+            fileExtension = binding.fileExtension,
+            name = file.name,
+            isDirectory = false,
+            file = file
+        )
 
         binding.fileSize.text = bytesToString(file.length())
 
@@ -705,29 +733,52 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             bottomSheetDialog.dismiss()
         }
 
+        binding.btnRename.setOnClickListener {
+            bottomSheetDialog.dismiss()
+            RenameDialogHelper.showSingleRenameDialog(
+                requireContext(),
+                viewLifecycleOwner.lifecycleScope,
+                file
+            ) { newFile ->
+                if (isSearchActive) {
+                    val query = currentQuery.orEmpty()
+                    val updatedList = adapter.files.mapNotNull { item ->
+                        if (item.file == file) {
+                            if (newFile.name.contains(query, ignoreCase = true) &&
+                                archiveExtensions.any { newFile.name.endsWith(".$it", ignoreCase = true) }
+                            ) {
+                                FileItem.fromFile(newFile)
+                            } else {
+                                null
+                            }
+                        } else {
+                            item
+                        }
+                    }
+                    adapter.updateFilesAndFilter(updatedList)
+                } else {
+                    updateAdapterWithFullList()
+                }
+            }
+        }
+
         binding.btnDelete.setOnClickListener {
-            MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
-                .setTitle(getString(R.string.confirm_delete))
-                .setMessage(getString(R.string.confirm_delete_message))
-                .setPositiveButton(getString(R.string.delete)) { _, _ ->
-                    val filesToDelete = arrayListOf(file.absolutePath)
-                    val jobId = fileOperationsDao.addFilesForJob(filesToDelete)
-                    val intent = Intent(requireContext(), DeleteFilesService::class.java).apply {
-                        putExtra(EXTRA_JOB_ID, jobId)
-                    }
-                    ContextCompat.startForegroundService(requireContext(), intent)
-
-                    val fileItem = adapter.files.find { it.file == file }
-                    fileItem?.let {
-                        adapter.removeFileItem(it)
-                    }
-
-                    bottomSheetDialog.dismiss()
+            DeletionSafetyHelper.showDeleteConfirmationSheet(requireContext(), listOf(file)) {
+                val filesToDelete = arrayListOf(file.absolutePath)
+                val jobId = fileOperationsDao.addFilesForJob(filesToDelete)
+                val intent = Intent(requireContext(), DeleteFilesService::class.java).apply {
+                    putExtra(EXTRA_JOB_ID, jobId)
                 }
-                .setNegativeButton(getString(R.string.cancel)) { dialog, _ ->
-                    dialog.dismiss()
+                ContextCompat.startForegroundService(requireContext(), intent)
+
+                val fileItem = adapter.files.find { it.file == file }
+                fileItem?.let {
+                    adapter.removeFileItem(it)
                 }
-                .show()
+
+                HapticHelper.performConfirm(binding.root)
+                bottomSheetDialog.dismiss()
+            }
         }
 
         bottomSheetDialog.show()
@@ -803,55 +854,65 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     }
 
     private fun startExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startExtractionCsService(file: String, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractCsArchiveService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startRarExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractRarService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startMulti7zExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractMultipart7zService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startMultiZipExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractMultipartZipService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }

@@ -217,4 +217,83 @@ object FileUtils {
             MediaScannerConnection.scanFile(context, chunk.toTypedArray(), null, null)
         }
     }
+
+    fun fallbackArchiveEntryName(archiveName: String): String {
+        val lower = archiveName.lowercase(java.util.Locale.ROOT)
+        for (shorthand in arrayOf(".tgz", ".tpz", ".tbz", ".tbz2", ".txz", ".tlz", ".taz")) {
+            if (lower.endsWith(shorthand)) {
+                return archiveName.substring(0, archiveName.length - shorthand.length) + ".tar"
+            }
+        }
+        val dot = archiveName.lastIndexOf('.')
+        return if (dot > 0) archiveName.substring(0, dot) else "$archiveName~"
+    }
+
+    fun sanitizeRelativePath(rawPath: String): String {
+        val parts = rawPath.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
+        for (part in parts) {
+            if (part == "..") {
+                throw SecurityException("Path traversal ('..') detected: $rawPath")
+            }
+        }
+        return parts.joinToString(File.separator)
+    }
+
+    /**
+     * Resolves a safe [File] inside [targetDir] for an untrusted [rawName] (such as a content
+     * provider's `DISPLAY_NAME`), stripping any directory components and verifying the canonical
+     * path remains strictly within [targetDir]. Falls back to a generated name if [rawName] is
+     * null, blank, or resolves to `.` or `..`.
+     */
+    fun resolveSafeFileInDir(targetDir: File, rawName: String?): File {
+        val baseName = rawName
+            ?.replace('\u0000', '_')
+            ?.replace('\\', '/')
+            ?.let { File(it).name }
+            ?.trim()
+
+        val safeName = if (baseName.isNullOrEmpty() || baseName == "." || baseName == "..") {
+            "shared_file_${java.util.UUID.randomUUID()}"
+        } else {
+            baseName
+        }
+
+        val targetCanonicalPath = targetDir.canonicalPath
+        val prefix = if (targetCanonicalPath.endsWith(File.separator)) {
+            targetCanonicalPath
+        } else {
+            targetCanonicalPath + File.separator
+        }
+        var candidate = File(targetDir, safeName)
+        if (!candidate.canonicalPath.startsWith(prefix)) {
+            candidate = File(targetDir, "shared_file_${java.util.UUID.randomUUID()}")
+            if (!candidate.canonicalPath.startsWith(prefix)) {
+                throw SecurityException("Resolved path escapes target directory: ${candidate.canonicalPath}")
+            }
+        }
+        return candidate
+    }
+
+    fun getUniqueDestinationFile(
+        destinationDir: File,
+        originalName: String,
+        reservedNames: Set<String> = emptySet(),
+        isDirectory: Boolean? = null
+    ): File {
+        var candidate = File(destinationDir, originalName)
+        if (!candidate.exists() && !reservedNames.contains(candidate.name)) return candidate
+        val dotIndex = originalName.lastIndexOf('.')
+        val isDir = isDirectory ?: candidate.isDirectory
+        val (nameWithoutExt, ext) = if (!isDir && dotIndex > 0) {
+            originalName.substring(0, dotIndex) to originalName.substring(dotIndex)
+        } else {
+            originalName to ""
+        }
+        var counter = 1
+        while (candidate.exists() || reservedNames.contains(candidate.name)) {
+            candidate = File(destinationDir, "$nameWithoutExt ($counter)$ext")
+            counter++
+        }
+        return candidate
+    }
 }

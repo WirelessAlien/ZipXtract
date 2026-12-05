@@ -23,12 +23,26 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
 sealed class AppEvent {
-    data class ExtractionProgress(val progress: Int) : AppEvent()
-    data class ExtractionComplete(val dirPath: String) : AppEvent()
-    data class ExtractionError(val errorMessage: String) : AppEvent()
-    data class ArchiveProgress(val progress: Int) : AppEvent()
-    data class ArchiveComplete(val dirPath: String?) : AppEvent()
-    data class ArchiveError(val errorMessage: String?) : AppEvent()
+    abstract val taskId: Long?
+
+    data class ExtractionProgress(val progress: Int, override val taskId: Long? = null) : AppEvent()
+    data class ExtractionComplete(val dirPath: String, override val taskId: Long? = null) : AppEvent()
+    data class ExtractionError(val errorMessage: String, override val taskId: Long? = null) : AppEvent()
+    data class ExtractionCancelled(override val taskId: Long? = null) : AppEvent()
+    data class ExtractionLimitExceeded(
+        val errorMessage: String,
+        val filePath: String,
+        val password: String?,
+        val destinationPath: String?,
+        val itemsToExtract: ArrayList<String>?,
+        val isMultipartZip: Boolean,
+        val useAppNameDir: Boolean,
+        override val taskId: Long? = null
+    ) : AppEvent()
+    data class ArchiveProgress(val progress: Int, override val taskId: Long? = null) : AppEvent()
+    data class ArchiveComplete(val dirPath: String?, override val taskId: Long? = null) : AppEvent()
+    data class ArchiveError(val errorMessage: String?, override val taskId: Long? = null) : AppEvent()
+    data class ArchiveCancelled(override val taskId: Long? = null) : AppEvent()
 }
 
 object EventBus {

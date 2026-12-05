@@ -17,34 +17,41 @@
 
 package com.wirelessalien.zipxtract.fragment
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.view.ActionMode
+import androidx.core.content.ContextCompat
 import androidx.core.view.MenuHost
 import androidx.core.view.MenuProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.flowWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wirelessalien.zipxtract.R
-import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
-import androidx.preference.PreferenceManager
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.wirelessalien.zipxtract.adapter.ArchiveItemAdapter
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.constant.ServiceConstants
@@ -52,9 +59,15 @@ import com.wirelessalien.zipxtract.databinding.BottomSheetOptionBinding
 import com.wirelessalien.zipxtract.databinding.FragmentSevenZipBinding
 import com.wirelessalien.zipxtract.databinding.PasswordInputDialogBinding
 import com.wirelessalien.zipxtract.helper.AppEvent
+import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.FileIconHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
+import com.wirelessalien.zipxtract.helper.HapticHelper
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
 import com.wirelessalien.zipxtract.helper.PathUtils
+import com.wirelessalien.zipxtract.helper.TaskType
+import com.wirelessalien.zipxtract.helper.ZipLimitOverrideHelper
 import com.wirelessalien.zipxtract.service.ExtractArchiveService
 import com.wirelessalien.zipxtract.service.Update7zService
 import kotlinx.coroutines.Dispatchers
@@ -80,12 +93,24 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         val isEncrypted: Boolean
     )
 
+    private data class RawEntry(
+        val path: String,
+        val isDirectory: Boolean,
+        val size: Long,
+        val lastModified: Date?,
+        val isEncrypted: Boolean
+    )
+
     private lateinit var binding: FragmentSevenZipBinding
     private lateinit var fileOperationsDao: FileOperationsDao
     private var archivePath: String? = null
     private lateinit var adapter: ArchiveItemAdapter
+    private var randomAccessFile: RandomAccessFile? = null
+    private var inStream: RandomAccessFileInStream? = null
     private var inArchive: IInArchive? = null
+    private var cachedEntries: List<RawEntry> = emptyList()
     private var currentPath: String = ""
+    private var currentSearchQuery: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,6 +147,13 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             parentFragmentManager.popBackStack()
         }
 
+        binding.btnExtractSelected.setOnClickListener {
+            val selectedItems = adapter.getSelectedItems()
+            if (selectedItems.isNotEmpty()) {
+                showBottomSheetOptions(selectedItems)
+            }
+        }
+
         adapter = ArchiveItemAdapter(requireContext(), emptyList())
         adapter.setOnItemClickListener(this)
         adapter.setOnFileLongClickListener(this)
@@ -134,50 +166,64 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             windowInsets
         }
 
-        val initialFabMarginBottom = (binding.fabAddFile.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
-        val initialFabMarginRight = (binding.fabAddFile.layoutParams as ViewGroup.MarginLayoutParams).rightMargin
-        ViewCompat.setOnApplyWindowInsetsListener(binding.fabAddFile) { v, windowInsets ->
+        val initialBottomMargin = (binding.bottomBar.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
+        val initialRightMargin = (binding.bottomBar.layoutParams as ViewGroup.MarginLayoutParams).rightMargin
+        ViewCompat.setOnApplyWindowInsetsListener(binding.bottomBar) { v, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.layoutParams = (v.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                bottomMargin = initialFabMarginBottom + insets.bottom
-                rightMargin = initialFabMarginRight + insets.right
+                bottomMargin = initialBottomMargin + insets.bottom
+                rightMargin = initialRightMargin + insets.right
             }
             windowInsets
         }
 
-        try {
-            val randomAccessFile = RandomAccessFile(archivePath, "r")
-            inArchive = SevenZip.openInArchive(null, RandomAccessFileInStream(randomAccessFile))
-            loadArchiveItems(currentPath)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(requireContext(),
-                getString(R.string.error_opening_archive, e.message), Toast.LENGTH_LONG).show()
+        binding.searchArchiveInput.doAfterTextChanged { text ->
+            val query = text?.toString()?.trim() ?: ""
+            if (query != currentSearchQuery) {
+                currentSearchQuery = query
+                applySearchFilter()
+            }
         }
 
+        binding.searchArchiveInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                val imm = requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(binding.searchArchiveInput.windowToken, 0)
+                binding.searchArchiveInput.clearFocus()
+                true
+            } else {
+                false
+            }
+        }
+
+        openArchiveAndLoad()
+
         viewLifecycleOwner.lifecycleScope.launch {
-            EventBus.events.collect { event ->
+            EventBus.events
+                .flowWithLifecycle(viewLifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+                .collect { event ->
                 when (event) {
                     is AppEvent.ArchiveProgress -> {
                         binding.progressBar.progress = event.progress
                     }
                     is AppEvent.ArchiveComplete -> {
                         binding.progressBar.visibility = View.GONE
+                        HapticHelper.performConfirm(binding.root)
                         Toast.makeText(requireContext(),
                             getString(R.string.archive_updated_successfully), Toast.LENGTH_SHORT).show()
-                        try {
-                            inArchive?.close()
-                            val randomAccessFile = RandomAccessFile(archivePath, "r")
-                            inArchive = SevenZip.openInArchive(null, RandomAccessFileInStream(randomAccessFile))
-                            loadArchiveItems(currentPath)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
+                        openArchiveAndLoad()
                     }
                     is AppEvent.ArchiveError -> {
                         binding.progressBar.visibility = View.GONE
                         Toast.makeText(requireContext(),
                             getString(R.string.error_updating_archive), Toast.LENGTH_SHORT).show()
+                    }
+                    is AppEvent.ExtractionLimitExceeded -> {
+                        ZipLimitOverrideHelper.showOverrideDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event
+                        )
                     }
                     else -> {}
                 }
@@ -223,6 +269,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
         for (part in pathParts) {
             cumulativePath += if (cumulativePath.isEmpty()) part else "/$part"
+            binding.chipGroupPath.addView(com.wirelessalien.zipxtract.helper.PathUtils.createBreadcrumbSeparator(requireContext()))
             val chip = LayoutInflater.from(requireContext()).inflate(R.layout.custom_chip, binding.chipGroupPath, false) as Chip
             chip.text = part
             val pathToLoad = cumulativePath
@@ -237,42 +284,143 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         }
     }
 
+    private fun openArchiveAndLoad() {
+        val path = archivePath ?: return
+        binding.progressBar.visibility = View.VISIBLE
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    closeArchive()
+                    val raf = RandomAccessFile(path, "r")
+                    randomAccessFile = raf
+                    val stream = RandomAccessFileInStream(raf)
+                    inStream = stream
+                    val archive = SevenZip.openInArchive(null, stream)
+                    inArchive = archive
+
+                    val count = archive.numberOfItems
+                    val entries = ArrayList<RawEntry>(count)
+                    for (i in 0 until count) {
+                        val rawPath = archive.getStringProperty(i, PropID.PATH) ?: ""
+                        val normalized = rawPath.replace("\\", "/")
+                        val isDir = java.lang.Boolean.TRUE == archive.getProperty(i, PropID.IS_FOLDER)
+                        val size = archive.getProperty(i, PropID.SIZE) as? Long ?: 0L
+                        val lastModified = archive.getProperty(i, PropID.LAST_MODIFICATION_TIME) as? Date
+                        val isEncrypted = archive.getProperty(i, PropID.ENCRYPTED) as? Boolean ?: false
+                        entries.add(RawEntry(normalized, isDir, size, lastModified, isEncrypted))
+                    }
+                    cachedEntries = entries
+                }
+                binding.progressBar.visibility = View.GONE
+                if (currentSearchQuery.isNotEmpty()) {
+                    applySearchFilter()
+                } else {
+                    loadArchiveItems(currentPath)
+                }
+            } catch (e: Exception) {
+                binding.progressBar.visibility = View.GONE
+                e.printStackTrace()
+                if (isAdded) {
+                    Toast.makeText(
+                        requireContext(),
+                        getString(R.string.error_opening_archive, e.message),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun closeArchive() {
+        try {
+            inArchive?.close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            inArchive = null
+        }
+        try {
+            inStream?.close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            inStream = null
+        }
+        try {
+            randomAccessFile?.close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            randomAccessFile = null
+        }
+    }
+
     private fun loadArchiveItems(path: String) {
         currentPath = path
         updateCurrentPathChip()
 
+        if (currentSearchQuery.isNotEmpty()) {
+            applySearchFilter()
+            return
+        }
+
+        adapter.isSearchMode = false
+        binding.horizontalScrollView.visibility = View.VISIBLE
+        binding.emptyView.visibility = View.GONE
+        binding.recyclerView.visibility = View.VISIBLE
+
         val children = mutableMapOf<String, ArchiveItem>()
 
-        inArchive?.let {
-            val count = it.numberOfItems
-            for (i in 0 until count) {
-                val itemPath = it.getProperty(i, PropID.PATH) as String
+        for (entry in cachedEntries) {
+            val itemPath = entry.path
+            if (itemPath.let { p -> p.startsWith(currentPath) && p != currentPath && (currentPath.isEmpty() || p.substring(currentPath.length).removePrefix("/").isNotEmpty()) }) {
+                val relativePath = itemPath.substring(currentPath.length).removePrefix("/")
 
-                if (itemPath.replace("\\", "/").let { p -> p.startsWith(currentPath) && p != currentPath && (currentPath.isEmpty() || p.substring(currentPath.length).removePrefix("/").isNotEmpty()) }) {
-                    val relativePath = itemPath.substring(currentPath.length).removePrefix("/")
-
-                    val separatorIndex = relativePath.indexOf('/')
-                    if (separatorIndex > -1) {
-                        // It's in a subdirectory. We only care about the subdirectory itself.
-                        val dirName = relativePath.substring(0, separatorIndex)
-                        val dirPath = if (currentPath.isEmpty()) dirName else "$currentPath/$dirName"
-                        if (!children.containsKey(dirPath)) {
-                            children[dirPath] = ArchiveItem(dirPath, true, 0, null, false)
-                        }
-                    } else {
-                        // It's a direct child file or an empty directory entry
-                        val isDirectory = it.getProperty(i, PropID.IS_FOLDER) as? Boolean ?: false
-                        val size = it.getProperty(i, PropID.SIZE) as? Long ?: 0L
-                        val lastModified = it.getProperty(i, PropID.LAST_MODIFICATION_TIME) as? Date
-                        val isEncrypted = it.getProperty(i, PropID.ENCRYPTED) as? Boolean ?: false
-                        if (!children.containsKey(itemPath)) {
-                            children[itemPath] = ArchiveItem(itemPath, isDirectory, size, lastModified, isEncrypted)
-                        }
+                val separatorIndex = relativePath.indexOf('/')
+                if (separatorIndex > -1) {
+                    // It's in a subdirectory. We only care about the subdirectory itself.
+                    val dirName = relativePath.substring(0, separatorIndex)
+                    val dirPath = if (currentPath.isEmpty()) dirName else "$currentPath/$dirName"
+                    if (!children.containsKey(dirPath)) {
+                        children[dirPath] = ArchiveItem(dirPath, true, 0, null, false)
+                    }
+                } else {
+                    // It's a direct child file or an empty directory entry
+                    if (!children.containsKey(itemPath)) {
+                        children[itemPath] = ArchiveItem(itemPath, entry.isDirectory, entry.size, entry.lastModified, entry.isEncrypted)
                     }
                 }
             }
         }
         adapter.updateItems(children.values.toList().sortedBy { it.path })
+    }
+
+    private fun applySearchFilter() {
+        if (currentSearchQuery.isEmpty()) {
+            adapter.isSearchMode = false
+            binding.horizontalScrollView.visibility = View.VISIBLE
+            loadArchiveItems(currentPath)
+            return
+        }
+
+        adapter.isSearchMode = true
+        binding.horizontalScrollView.visibility = View.GONE
+
+        val filtered = cachedEntries.filter { entry ->
+            val name = entry.path.removeSuffix("/").substringAfterLast('/')
+            name.contains(currentSearchQuery, ignoreCase = true) || entry.path.contains(currentSearchQuery, ignoreCase = true)
+        }.map { entry ->
+            ArchiveItem(entry.path, entry.isDirectory, entry.size, entry.lastModified, entry.isEncrypted)
+        }.sortedWith(compareBy({ !it.isDirectory }, { it.path.lowercase() }))
+
+        if (filtered.isEmpty()) {
+            binding.emptyView.visibility = View.VISIBLE
+            binding.recyclerView.visibility = View.GONE
+        } else {
+            binding.emptyView.visibility = View.GONE
+            binding.recyclerView.visibility = View.VISIBLE
+        }
+        adapter.updateItems(filtered)
     }
 
     override fun onItemClick(item: ArchiveItem) {
@@ -285,14 +433,18 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             }
         } else {
             if (item.isDirectory) {
+                if (currentSearchQuery.isNotEmpty()) {
+                    binding.searchArchiveInput.text?.clear()
+                }
                 loadArchiveItems(item.path)
             } else {
-                showBottomSheetOptions(item)
+                showBottomSheetOptions(listOf(item))
             }
         }
     }
 
     override fun onFileLongClick(item: ArchiveItem, view: View) {
+        HapticHelper.performLongPress(view)
         if (actionMode == null) {
             actionMode = (activity as AppCompatActivity).startSupportActionMode(actionModeCallback)
         }
@@ -300,24 +452,50 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             (0 until count).firstOrNull { adapter.getItem(it) == item }
         }
         if (position != null) {
-            toggleSelection(position)
+            toggleSelection(position, view)
         }
     }
 
-    private fun toggleSelection(position: Int) {
+    private fun toggleSelection(position: Int, view: View? = null) {
+        if (view != null) {
+            HapticHelper.performContextClick(view)
+        }
         adapter.toggleSelection(position)
-        val count = adapter.getSelectedItems().size
+        updateActionModeTitle()
+    }
+
+    private fun updateActionModeTitle() {
+        val selectedItems = adapter.getSelectedItems()
+        val count = selectedItems.size
         if (count == 0) {
             actionMode?.finish()
+            updateBottomBar(false)
         } else {
-            actionMode?.title = "$count selected"
+            val totalBytes = selectedItems.sumOf { it.size }
+            val sizeString = bytesToString(totalBytes)
+            val countLabel = if (count == 1) getString(R.string.item) else getString(R.string.items)
+            actionMode?.title = getString(R.string.selection_status_format, count, countLabel, sizeString)
             actionMode?.invalidate()
+            updateBottomBar(true)
+        }
+    }
+
+    private fun updateBottomBar(inActionMode: Boolean) {
+        if (inActionMode) {
+            binding.fabAddFile.visibility = View.GONE
+            binding.cancelBtn.visibility = View.GONE
+            binding.btnExtractSelected.visibility = View.VISIBLE
+        } else {
+            binding.fabAddFile.visibility = View.VISIBLE
+            binding.cancelBtn.visibility = View.VISIBLE
+            binding.btnExtractSelected.visibility = View.GONE
         }
     }
 
     private val actionModeCallback = object : ActionMode.Callback {
         override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
             mode?.menuInflater?.inflate(R.menu.menu_archive_action, menu)
+            updateBottomBar(true)
             return true
         }
 
@@ -327,26 +505,48 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
         override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
             return when (item?.itemId) {
+                R.id.menu_action_extract_selected -> {
+                    val selectedItems = adapter.getSelectedItems()
+                    if (selectedItems.isNotEmpty()) {
+                        showBottomSheetOptions(selectedItems)
+                    }
+                    true
+                }
+                R.id.menu_action_select_all -> {
+                    adapter.selectAll()
+                    updateActionModeTitle()
+                    HapticHelper.performConfirm(view)
+                    true
+                }
+                R.id.menu_action_invert_selection -> {
+                    adapter.invertSelection()
+                    val count = adapter.getSelectedItems().size
+                    if (count == 0) {
+                        actionMode?.finish()
+                    } else {
+                        updateActionModeTitle()
+                    }
+                    HapticHelper.performConfirm(view)
+                    true
+                }
                 R.id.menu_action_delete -> {
-                    MaterialAlertDialogBuilder(requireContext())
-                        .setTitle(getString(R.string.confirm_delete))
-                        .setMessage(getString(R.string.confirm_delete_message))
-                        .setNegativeButton(resources.getString(R.string.cancel)) { dialog, _ ->
-                            dialog.dismiss()
+                    val selectedItems = adapter.getSelectedItems()
+                    val totalSize = selectedItems.sumOf { it.size }
+                    DeletionSafetyHelper.showArchiveDeleteConfirmationSheet(
+                        requireContext(),
+                        selectedItems.size,
+                        totalSize
+                    ) {
+                        binding.progressBar.visibility = View.VISIBLE
+                        val pathsToRemove = selectedItems.map { it.path }
+                        val jobId = fileOperationsDao.addFilesForJob(pathsToRemove)
+                        val intent = Intent(requireContext(), Update7zService::class.java).apply {
+                            putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
+                            putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
                         }
-                        .setPositiveButton(resources.getString(R.string.delete)) { _, _ ->
-                            binding.progressBar.visibility = View.VISIBLE
-                            val selectedItems = adapter.getSelectedItems()
-                            val pathsToRemove = selectedItems.map { it.path }
-                            val jobId = fileOperationsDao.addFilesForJob(pathsToRemove)
-                            val intent = Intent(requireContext(), Update7zService::class.java).apply {
-                                putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
-                                putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
-                            }
-                            requireContext().startService(intent)
-                            mode?.finish()
-                        }
-                        .show()
+                        requireContext().startService(intent)
+                        mode?.finish()
+                    }
                     true
                 }
                 else -> false
@@ -356,6 +556,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         override fun onDestroyActionMode(mode: ActionMode?) {
             actionMode = null
             adapter.clearSelection()
+            updateBottomBar(false)
         }
     }
 
@@ -393,7 +594,8 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         }
     }
 
-    private fun showBottomSheetOptions(item: ArchiveItem) {
+    private fun showBottomSheetOptions(items: List<ArchiveItem>) {
+        if (items.isEmpty()) return
         val binding = BottomSheetOptionBinding.inflate(layoutInflater)
         val bottomSheetDialog = BottomSheetDialog(requireContext())
         bottomSheetDialog.window?.let { window ->
@@ -403,8 +605,8 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         }
         bottomSheetDialog.setContentView(binding.root)
 
-        binding.fileName.text = item.path.substringAfterLast('/')
-        val fileSizeText = bytesToString(item.size)
+        val totalSize = items.sumOf { it.size }
+        val fileSizeText = bytesToString(totalSize)
         binding.fileSize.text = fileSizeText
 
         val dateFormat = java.text.DateFormat.getDateTimeInstance(
@@ -412,28 +614,41 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             java.text.DateFormat.SHORT,
             java.util.Locale.getDefault()
         )
-        binding.fileDate.text = item.lastModified?.let { dateFormat.format(it) } ?: ""
 
-        val extension = item.path.substringAfterLast('.', "")
-        binding.fileExtension.text = if (extension.isNotEmpty()) {
-            if (extension.length > 4) {
-                "FILE"
-            } else {
-                if (extension.length == 4) {
-                    binding.fileExtension.textSize = 16f
-                } else {
-                    binding.fileExtension.textSize = 18f
-                }
-                extension.uppercase(java.util.Locale.getDefault())
-            }
+        if (items.size == 1) {
+            val item = items.first()
+            binding.fileName.text = item.path.removeSuffix("/").substringAfterLast('/')
+            binding.fileDate.text = item.lastModified?.let { dateFormat.format(it) } ?: ""
+            val itemName = item.path.removeSuffix("/").substringAfterLast('/')
+            FileIconHelper.bindFileIcon(
+                cardView = binding.cardView,
+                fileIcon = binding.fileIcon,
+                fileExtension = binding.fileExtension,
+                name = itemName,
+                isDirectory = item.isDirectory,
+                file = null
+            )
+            binding.btnExtract.text = getString(R.string.extract)
         } else {
-            "..."
+            val countLabel = if (items.size == 1) getString(R.string.item) else getString(R.string.items)
+            binding.fileName.text = getString(R.string.selection_status_format, items.size, countLabel, fileSizeText)
+            binding.fileDate.text = ""
+            val containerColor = resolveThemeColor(com.google.android.material.R.attr.colorPrimaryContainer)
+            val onContainerColor = resolveThemeColor(com.google.android.material.R.attr.colorOnPrimaryContainer)
+            binding.cardView.setCardBackgroundColor(containerColor)
+            binding.fileIcon.setImageResource(R.drawable.ic_unarchive)
+            binding.fileIcon.imageTintList = ColorStateList.valueOf(onContainerColor)
+            binding.fileIcon.visibility = View.VISIBLE
+            binding.fileExtension.visibility = View.GONE
+            binding.btnExtract.text = getString(R.string.extract_selected)
         }
 
         binding.btnPreviewArchive.visibility = View.GONE
+        binding.actionButtonsRow.visibility = View.GONE
         binding.btnShare.visibility = View.GONE
         binding.btnOpenWith.visibility = View.GONE
         binding.btnFileInfo.visibility = View.GONE
+        binding.btnRename.visibility = View.GONE
         binding.btnDelete.visibility = View.GONE
         binding.lowStorageWarning.visibility = View.GONE
 
@@ -474,18 +689,24 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
         binding.btnExtract.setOnClickListener {
             val destinationPath = binding.outputPathInput.text.toString()
-            if (item.isEncrypted) {
-                showPasswordInputDialog(item, destinationPath)
+            val hasEncrypted = items.any { item ->
+                item.isEncrypted || (item.isDirectory && cachedEntries.any {
+                    it.isEncrypted && it.path.startsWith("${item.path.removeSuffix("/")}/")
+                })
+            }
+            if (hasEncrypted) {
+                showPasswordInputDialog(items, destinationPath)
             } else {
-                startExtractionService(item, null, destinationPath)
+                startExtractionService(items, null, destinationPath)
             }
             bottomSheetDialog.dismiss()
+            actionMode?.finish()
         }
 
         bottomSheetDialog.show()
     }
 
-    private fun showPasswordInputDialog(item: ArchiveItem, destinationPath: String) {
+    private fun showPasswordInputDialog(items: List<ArchiveItem>, destinationPath: String) {
         val binding = PasswordInputDialogBinding.inflate(layoutInflater)
 
         MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -493,33 +714,53 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             .setView(binding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 val password = binding.passwordInput.text.toString()
-                startExtractionService(item, password.ifBlank { null }, destinationPath)
+                startExtractionService(items, password.ifBlank { null }, destinationPath)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                startExtractionService(item, null, destinationPath)
+                startExtractionService(items, null, destinationPath)
             }
             .show()
     }
 
-    private fun startExtractionService(item: ArchiveItem, password: String?, destinationPath: String) {
+    private fun startExtractionService(items: List<ArchiveItem>, password: String?, destinationPath: String) {
         val path = archivePath ?: return
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(path).name, destinationPath) ?: return
         lifecycleScope.launch {
-            val jobId = withContext(Dispatchers.IO) {
-                fileOperationsDao.addFilesForJob(listOf(path))
-            }
+            var serviceStarted = false
+            try {
+                val jobId = withContext(Dispatchers.IO) {
+                    fileOperationsDao.addFilesForJob(listOf(path))
+                }
 
-            if (!isAdded) return@launch
+                if (!isAdded) return@launch
 
-            val itemsToExtract = ArrayList<String>()
-            itemsToExtract.add(item.path)
-            
-            val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
-                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-                putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
-                putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
+                val itemsToExtract = ArrayList<String>()
+                items.forEach { itemsToExtract.add(it.path) }
+
+                val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
+                    putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                    putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                    putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                    putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
+                }
+                ContextCompat.startForegroundService(requireContext(), intent)
+                serviceStarted = true
+            } finally {
+                if (!serviceStarted) {
+                    OngoingTaskManager.clearTask()
+                }
             }
-            ContextCompat.startForegroundService(requireContext(), intent)
+        }
+    }
+
+    private fun resolveThemeColor(attr: Int): Int {
+        val typedValue = TypedValue()
+        requireContext().theme.resolveAttribute(attr, typedValue, true)
+        return if (typedValue.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT) {
+            typedValue.data
+        } else {
+            ContextCompat.getColor(requireContext(), typedValue.resourceId)
         }
     }
 
@@ -537,6 +778,12 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
     }
 
     private fun handleBackNavigation() {
+        if (binding.searchArchiveInput.text?.isNotEmpty() == true) {
+            binding.searchArchiveInput.text?.clear()
+            val imm = requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(binding.searchArchiveInput.windowToken, 0)
+            return
+        }
         if (currentPath.isNotEmpty()) {
             currentPath = currentPath.substringBeforeLast('/', "")
             loadArchiveItems(currentPath)
@@ -547,6 +794,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
     override fun onDestroyView() {
         super.onDestroyView()
+        actionMode?.finish()
         val activity = activity as? AppCompatActivity
         activity?.findViewById<View>(R.id.tabLayout)?.visibility = View.VISIBLE
         activity?.supportActionBar?.setDisplayHomeAsUpEnabled(false)
@@ -555,7 +803,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
     override fun onDestroy() {
         super.onDestroy()
-        inArchive?.close()
+        closeArchive()
     }
 
     companion object {

@@ -89,7 +89,16 @@ import com.wirelessalien.zipxtract.adapter.FileAdapter
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_ARCHIVE_DIR_PATH
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
 import com.wirelessalien.zipxtract.helper.AppEvent
+import com.wirelessalien.zipxtract.helper.ConflictResolutionHelper
+import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.HapticHelper
+import com.wirelessalien.zipxtract.helper.OngoingTask
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
+import com.wirelessalien.zipxtract.helper.TaskStatus
+import com.wirelessalien.zipxtract.helper.TaskType
+import com.wirelessalien.zipxtract.helper.ZipLimitOverrideHelper
+import androidx.lifecycle.repeatOnLifecycle
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_DESTINATION_PATH
 import com.wirelessalien.zipxtract.databinding.BottomSheetCompressorArchiveBinding
@@ -104,10 +113,12 @@ import com.wirelessalien.zipxtract.databinding.ProgressDialogArchiveBinding
 import com.wirelessalien.zipxtract.databinding.ProgressDialogExtractBinding
 import com.wirelessalien.zipxtract.helper.ChecksumUtils
 import com.wirelessalien.zipxtract.helper.EncryptionCheckHelper
+import com.wirelessalien.zipxtract.helper.FileIconHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.MimeTypeHelper
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.PathUtils
+import com.wirelessalien.zipxtract.helper.RenameDialogHelper
 import com.wirelessalien.zipxtract.helper.Searchable
 import com.wirelessalien.zipxtract.helper.StorageHelper
 import com.wirelessalien.zipxtract.model.FileItem
@@ -173,7 +184,6 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     private lateinit var aProgressDialog: AlertDialog
     private lateinit var aProgressText: TextView
     private lateinit var eProgressText: TextView
-    private var areFabsVisible: Boolean = false
     private val fileOperationViewModel: FileOperationViewModel by activityViewModels()
     private lateinit var eProgressBar: LinearProgressIndicator
     private lateinit var aProgressBar: LinearProgressIndicator
@@ -258,33 +268,19 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             windowInsets
         }
 
-        val fabs = listOf(binding.mainFab, binding.pasteFab, binding.createZipFab, binding.create7zFab, binding.createTarFab)
-        fabs.forEach { fab ->
-            val initialMarginBottom = (fab.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
-            val initialMarginRight = (fab.layoutParams as ViewGroup.MarginLayoutParams).rightMargin
-            ViewCompat.setOnApplyWindowInsetsListener(fab) { v, windowInsets ->
-                val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-                v.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                    bottomMargin = initialMarginBottom + insets.bottom
-                    rightMargin = initialMarginRight + insets.right
-                }
-                windowInsets
+        val initialMarginBottom = (binding.mainFab.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
+        val initialMarginRight = (binding.mainFab.layoutParams as ViewGroup.MarginLayoutParams).rightMargin
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainFab) { v, windowInsets ->
+            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                bottomMargin = initialMarginBottom + insets.bottom
+                rightMargin = initialMarginRight + insets.right
             }
+            windowInsets
         }
-
 
         currentPath = arguments?.getString("path") ?: arguments?.getString(ARG_DIRECTORY_PATH)
         searchHandler = Handler(Looper.getMainLooper())
-
-        lifecycleScope.launch {
-            fileOperationViewModel.filesToCopyMove.collect { files ->
-                if (files.isNotEmpty()) {
-                    showPasteFab()
-                } else {
-                    binding.pasteFab.visibility = View.GONE
-                }
-            }
-        }
 
         if (!checkStoragePermissions()) {
             showPermissionRequestLayout()
@@ -336,6 +332,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 if (!isAdded) return@collect
                 when (event) {
                     is AppEvent.ExtractionComplete -> {
+                        HapticHelper.performConfirm(binding.root)
                         binding.progressBar.visibility = View.GONE
                         val dirPath = event.dirPath
                         Log.d("MainFragment", "onReceive: $dirPath")
@@ -360,6 +357,29 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                         eProgressBar.isIndeterminate = false
                         Toast.makeText(requireContext(), event.errorMessage, Toast.LENGTH_SHORT).show()
                     }
+                    is AppEvent.ExtractionCancelled -> {
+                        binding.progressBar.visibility = View.GONE
+                        unselectAllFiles()
+                        eProgressDialog.dismiss()
+                        eProgressBar.isIndeterminate = false
+                    }
+                    is AppEvent.ExtractionLimitExceeded -> {
+                        binding.progressBar.visibility = View.GONE
+                        unselectAllFiles()
+                        eProgressDialog.dismiss()
+                        eProgressBar.isIndeterminate = false
+                        ZipLimitOverrideHelper.showOverrideDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event,
+                            onRetryStarted = {
+                                eProgressBar.isIndeterminate = false
+                                eProgressBar.progress = 0
+                                eProgressText.text = getString(R.string.extracting_progress, 0)
+                                eProgressDialog.show()
+                            }
+                        )
+                    }
                     is AppEvent.ExtractionProgress -> {
                         val progress = event.progress
                         updateProgressBar(progress)
@@ -371,6 +391,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                         }
                     }
                     is AppEvent.ArchiveComplete -> {
+                        HapticHelper.performConfirm(binding.root)
                         binding.progressBar.visibility = View.GONE
                         val dirPath = event.dirPath
                         if (dirPath != null) {
@@ -394,6 +415,12 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                         aProgressBar.isIndeterminate = false
                         Toast.makeText(requireContext(), event.errorMessage ?: getString(R.string.general_error_msg), Toast.LENGTH_SHORT).show()
                     }
+                    is AppEvent.ArchiveCancelled -> {
+                        binding.progressBar.visibility = View.GONE
+                        unselectAllFiles()
+                        aProgressDialog.dismiss()
+                        aProgressBar.isIndeterminate = false
+                    }
                     is AppEvent.ArchiveProgress -> {
                         val progress = event.progress
                         updateProgressBar(progress)
@@ -409,26 +436,31 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.mainFab.setOnClickListener {
-            if (areFabsVisible) {
-                hideExtendedFabs()
-            } else {
-                showExtendedFabs()
+            showNewArchiveBottomSheet()
+        }
+
+        parentFragmentManager.setFragmentResultListener(
+            NewArchiveBottomSheetDialogFragment.REQUEST_KEY,
+            viewLifecycleOwner
+        ) { _, result ->
+            when (result.getString(NewArchiveBottomSheetDialogFragment.EXTRA_ACTION)) {
+                NewArchiveBottomSheetDialogFragment.ACTION_CREATE_ZIP -> showZipOptionsDialog()
+                NewArchiveBottomSheetDialogFragment.ACTION_CREATE_7Z -> show7zOptionsDialog()
+                NewArchiveBottomSheetDialogFragment.ACTION_CREATE_TAR -> showTarOptionsDialog()
+                NewArchiveBottomSheetDialogFragment.ACTION_CANCEL_ONGOING -> cancelOngoingTask()
+                NewArchiveBottomSheetDialogFragment.ACTION_EXPAND_ONGOING -> {
+                    OngoingTaskManager.currentTask.value?.let { expandOngoingTask(it) }
+                }
             }
         }
 
-        binding.createZipFab.setOnClickListener {
-            showZipOptionsDialog()
-            hideExtendedFabs()
-        }
-
-        binding.create7zFab.setOnClickListener {
-            show7zOptionsDialog()
-            hideExtendedFabs()
-        }
-
-        binding.createTarFab.setOnClickListener {
-            showTarOptionsDialog()
-            hideExtendedFabs()
+        parentFragmentManager.setFragmentResultListener(
+            MultiRenameBottomSheetDialogFragment.REQUEST_KEY,
+            viewLifecycleOwner
+        ) { _, result ->
+            if (result.getBoolean(MultiRenameBottomSheetDialogFragment.EXTRA_RENAMED, false)) {
+                refreshAfterRename()
+            }
         }
 
         binding.swipeRefreshLayout.setOnRefreshListener {
@@ -555,6 +587,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             } else {
                 pathAccumulator = if (pathAccumulator.endsWith("/")) "$pathAccumulator$part" else "$pathAccumulator/$part"
             }
+
+            binding.chipGroupPath.addView(PathUtils.createBreadcrumbSeparator(requireContext()))
 
             val chip = LayoutInflater.from(requireContext()).inflate(R.layout.custom_chip, binding.chipGroupPath, false) as Chip
             chip.text = part
@@ -722,18 +756,57 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
     }
 
-    private fun showExtendedFabs() {
-        binding.createZipFab.show()
-        binding.create7zFab.show()
-        binding.createTarFab.show()
-        areFabsVisible = true
+    private fun showNewArchiveBottomSheet() {
+        val sheet = NewArchiveBottomSheetDialogFragment.newInstance()
+        sheet.setListener(object : NewArchiveBottomSheetDialogFragment.NewArchiveListener {
+            override fun onCreateZip() {
+                showZipOptionsDialog()
+            }
+
+            override fun onCreate7z() {
+                show7zOptionsDialog()
+            }
+
+            override fun onCreateTar() {
+                showTarOptionsDialog()
+            }
+
+            override fun onCancelOngoing() {
+                cancelOngoingTask()
+            }
+
+            override fun onExpandOngoing(task: OngoingTask) {
+                expandOngoingTask(task)
+            }
+        })
+        sheet.show(parentFragmentManager, "newArchiveSheet")
     }
 
-    private fun hideExtendedFabs() {
-        binding.createZipFab.hide()
-        binding.create7zFab.hide()
-        binding.createTarFab.hide()
-        areFabsVisible = false
+    private fun expandOngoingTask(task: OngoingTask) {
+        if (task.status == TaskStatus.COMPLETED) {
+            task.outputDir?.let { dir -> navigateToPath(dir) }
+            OngoingTaskManager.clearTask()
+        } else {
+            when (task.type) {
+                TaskType.EXTRACTION -> {
+                    if (::eProgressDialog.isInitialized && !eProgressDialog.isShowing) {
+                        eProgressDialog.show()
+                    }
+                }
+                TaskType.ARCHIVE -> {
+                    if (::aProgressDialog.isInitialized && !aProgressDialog.isShowing) {
+                        aProgressDialog.show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelOngoingTask() {
+        cancelAllServices()
+        if (::eProgressDialog.isInitialized && eProgressDialog.isShowing) eProgressDialog.dismiss()
+        if (::aProgressDialog.isInitialized && aProgressDialog.isShowing) aProgressDialog.dismiss()
+        OngoingTaskManager.clearTask()
     }
 
     private fun showInfoDialog() {
@@ -762,6 +835,22 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private fun prepareArchiveAndShowDialog(createFragment: (String) -> Fragment) {
+        if (getSelectedItemCount() == 0) {
+            val filePicker = FilePickerFragment.newInstance()
+            filePicker.setFilePickerListener(object : FilePickerFragment.FilePickerListener {
+                override fun onFilesSelected(files: List<File>) {
+                    if (files.isNotEmpty()) {
+                        launchArchiveWithJob(files.map { it.absolutePath }, createFragment)
+                    }
+                }
+            })
+            filePicker.show(parentFragmentManager, "filePicker")
+        } else {
+            launchArchiveWithSelectedFiles(createFragment)
+        }
+    }
+
+    private fun launchArchiveWithSelectedFiles(createFragment: (String) -> Fragment) {
         lifecycleScope.launch {
             val loadingDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
                 .setMessage(getString(R.string.please_wait))
@@ -801,6 +890,41 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
     }
 
+    private fun launchArchiveWithJob(filePaths: List<String>, createFragment: (String) -> Fragment) {
+        lifecycleScope.launch {
+            val loadingDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
+                .setMessage(getString(R.string.please_wait))
+                .setCancelable(false)
+                .create()
+            loadingDialog.show()
+
+            try {
+                val jobId = withContext(Dispatchers.IO) {
+                    fileOperationsDao.addFilesForJob(filePaths)
+                }
+
+                if (!isAdded) return@launch
+
+                val fragmentManager = parentFragmentManager
+                val newFragment = createFragment(jobId)
+
+                // Show the fragment fullscreen.
+                val transaction = fragmentManager.beginTransaction()
+                transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN)
+                transaction.add(android.R.id.content, newFragment)
+                    .addToBackStack(null)
+                    .commit()
+
+                actionMode?.finish()
+            } catch (e: Exception) {
+                e.printStackTrace()
+                Toast.makeText(requireContext(), R.string.general_error_msg, Toast.LENGTH_SHORT).show()
+            } finally {
+                loadingDialog.dismiss()
+            }
+        }
+    }
+
     private fun archiveProgressDialog() {
         val binding = ProgressDialogArchiveBinding.inflate(layoutInflater)
         aProgressBar = binding.progressBar
@@ -811,8 +935,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.cancelButton.setOnClickListener {
-            cancelAllServices()
-            aProgressDialog.dismiss()
+            cancelOngoingTask()
         }
 
         aProgressDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -831,8 +954,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.cancelButton.setOnClickListener {
-            cancelAllServices()
-            eProgressDialog.dismiss()
+            cancelOngoingTask()
         }
 
         eProgressDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -902,6 +1024,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                             selectAllFiles()
                             true
                         }
+                        R.id.menu_action_invert_selection -> {
+                            invertSelection()
+                            true
+                        }
                         R.id.m_archive_7z -> {
                             show7zOptionsDialog()
                             true
@@ -933,6 +1059,11 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                             true
                         }
 
+                        R.id.menu_action_rename -> {
+                            startRenameAction()
+                            true
+                        }
+
                         R.id.menu_action_delete -> {
                             deleteSelectedFiles()
                             actionMode?.finish()
@@ -956,54 +1087,78 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
 
     private fun startCopyMoveAction(isCopy: Boolean) {
-        fileOperationViewModel.isCopyAction = isCopy
-        fileOperationViewModel.setFilesToCopyMove(selectedFiles.toList())
+        val filesToCopyMove = selectedFiles.toList()
         actionMode?.finish()
-    }
+        if (filesToCopyMove.isEmpty()) return
 
-    private fun showPasteFab() {
-        binding.pasteFab.visibility = View.VISIBLE
-        binding.pasteFab.setOnClickListener {
-            pasteFiles()
-        }
-    }
-
-    private fun pasteFiles() {
-        val destinationPath = currentPath ?: Environment.getExternalStorageDirectory().absolutePath
-        val filesToCopyMove = fileOperationViewModel.filesToCopyMove.value.map { it.absolutePath }
-        val isCopyAction = fileOperationViewModel.isCopyAction
-        val jobId = fileOperationsDao.addFilesForJob(filesToCopyMove)
-
-        val intent = Intent(requireContext(), CopyMoveService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, isCopyAction)
-        }
-        ContextCompat.startForegroundService(requireContext(), intent)
-        fileOperationViewModel.setFilesToCopyMove(emptyList())
+        val pathPicker = PathPickerFragment.newInstance()
+        pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
+            override fun onPathSelected(path: String) {
+                val ctx = context ?: return
+                val destinationDir = File(path)
+                ConflictResolutionHelper.resolveConflicts(
+                    ctx,
+                    filesToCopyMove,
+                    destinationDir
+                ) { resolvedPairs ->
+                    if (resolvedPairs.isEmpty()) {
+                        Toast.makeText(ctx, R.string.operation_cancelled_all_skipped, Toast.LENGTH_SHORT).show()
+                        return@resolveConflicts
+                    }
+                    val jobId = fileOperationsDao.addFilePairsForJob(resolvedPairs)
+                    val intent = Intent(ctx, CopyMoveService::class.java).apply {
+                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                        putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, path)
+                        putExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, isCopy)
+                    }
+                    ContextCompat.startForegroundService(ctx, intent)
+                }
+            }
+        })
+        pathPicker.show(parentFragmentManager, "pathPicker")
     }
 
     private fun deleteSelectedFiles() {
-        val filesToDelete = selectedFiles.map { it.absolutePath }
-        MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
-            .setTitle(getString(R.string.confirm_delete))
-            .setMessage(getString(R.string.confirm_delete_message))
-            .setPositiveButton(getString(R.string.delete)) { _, _ ->
-                val jobId = fileOperationsDao.addFilesForJob(filesToDelete)
-                val intent = Intent(requireContext(), DeleteFilesService::class.java).apply {
-                    putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                }
-                ContextCompat.startForegroundService(requireContext(), intent)
-                unselectAllFiles()
+        val filesToDelete = selectedFiles.toList()
+        DeletionSafetyHelper.showDeleteConfirmationSheet(requireContext(), filesToDelete) {
+            actionMode?.finish()
+            unselectAllFiles()
+            executeDelete(filesToDelete)
+        }
+    }
+
+    private fun refreshAfterRename() {
+        if (isSearchActive) {
+            searchFiles(currentQuery)
+        } else {
+            updateAdapterWithFullList()
+        }
+    }
+
+    private fun startRenameAction() {
+        val filesToRename = selectedFiles.toList()
+        actionMode?.finish()
+        if (filesToRename.isEmpty()) return
+
+        if (filesToRename.size == 1) {
+            RenameDialogHelper.showSingleRenameDialog(
+                requireContext(),
+                viewLifecycleOwner.lifecycleScope,
+                filesToRename.first()
+            ) {
+                refreshAfterRename()
             }
-            .setNegativeButton(getString(R.string.cancel)) { dialog, _ ->
-                dialog.dismiss()
+        } else {
+            val sheet = MultiRenameBottomSheetDialogFragment.newInstance(filesToRename)
+            sheet.setOnBatchRenameListener {
+                refreshAfterRename()
             }
-            .show()
+            sheet.show(parentFragmentManager, MultiRenameBottomSheetDialogFragment.TAG)
+        }
     }
 
     fun toggleSelection(position: Int) {
-        val file = adapter.files[position].file
+        val file = adapter.getItem(position)?.file ?: return
         if (selectedFiles.contains(file)) {
             selectedFiles.remove(file)
         } else {
@@ -1019,7 +1174,14 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     private fun updateActionModeTitle() {
         val selectedItemCount = getSelectedItemCount()
-        actionMode?.title = "$selectedItemCount selected"
+        if (selectedItemCount == 0) {
+            actionMode?.finish()
+            return
+        }
+        val totalBytes = selectedFiles.sumOf { if (it.isFile) it.length() else 0L }
+        val sizeString = bytesToString(totalBytes)
+        val countLabel = if (selectedItemCount == 1) getString(R.string.item) else getString(R.string.items)
+        actionMode?.title = getString(R.string.selection_status_format, selectedItemCount, countLabel, sizeString)
     }
 
     private fun updateProgressBar(progress: Int) {
@@ -1349,20 +1511,14 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             pathPicker.show(parentFragmentManager, "path_picker")
         }
 
-        binding.fileExtension.text = if (file.extension.isNotEmpty()) {
-            if (file.extension.length > 4) {
-                "FILE"
-            } else {
-                if (file.extension.length == 4) {
-                    binding.fileExtension.textSize = 16f
-                } else {
-                    binding.fileExtension.textSize = 18f
-                }
-                file.extension.uppercase(Locale.getDefault())
-            }
-        } else {
-            "..."
-        }
+        FileIconHelper.bindFileIcon(
+            cardView = binding.cardView,
+            fileIcon = binding.fileIcon,
+            fileExtension = binding.fileExtension,
+            name = file.name,
+            isDirectory = false,
+            file = file
+        )
 
         binding.fileSize.text = bytesToString(file.length())
 
@@ -1423,6 +1579,17 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             bottomSheetDialog.dismiss()
         }
 
+        binding.btnRename.setOnClickListener {
+            bottomSheetDialog.dismiss()
+            RenameDialogHelper.showSingleRenameDialog(
+                requireContext(),
+                viewLifecycleOwner.lifecycleScope,
+                file
+            ) {
+                refreshAfterRename()
+            }
+        }
+
         binding.btnShare.setOnClickListener {
             val uri = FileProvider.getUriForFile(requireContext().applicationContext, "${BuildConfig.APPLICATION_ID}.provider", file)
             val mime: String = getMimeType(uri.toString())
@@ -1437,39 +1604,30 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.btnDelete.setOnClickListener {
-            MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
-                .setTitle(getString(R.string.confirm_delete))
-                .setMessage(getString(R.string.confirm_delete_message))
-                .setPositiveButton(getString(R.string.delete)) { _, _ ->
-                    val filesToDelete = listOf(file.absolutePath)
-                    val jobId = fileOperationsDao.addFilesForJob(filesToDelete)
-                    val intent = Intent(requireContext(), DeleteFilesService::class.java).apply {
-                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                    }
-                    ContextCompat.startForegroundService(requireContext(), intent)
-                    bottomSheetDialog.dismiss()
-                }
-                .setNegativeButton(getString(R.string.cancel)) { dialog, _ ->
-                    dialog.dismiss()
-                }
-                .show()
+            DeletionSafetyHelper.showDeleteConfirmationSheet(requireContext(), listOf(file)) {
+                bottomSheetDialog.dismiss()
+                executeDelete(listOf(file))
+            }
         }
 
         bottomSheetDialog.show()
     }
 
     private fun startCompressService(file: String, compressionFormat: String, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, File(file).name + compressionFormat, destinationPath) ?: return
         aProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), CompressCsArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT, compressionFormat)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     fun startArchiveTarService(file: List<String>, archiveName: String, compressionFormat: String, destinationPath: String? = null, compressionLevel: Int = 3) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
         aProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(file)
         val intent = Intent(requireContext(), ArchiveTarService::class.java).apply {
@@ -1478,6 +1636,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             putExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT, compressionFormat)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
             putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
@@ -1568,20 +1727,14 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             }
         }
 
-        binding.fileExtension.text = if (file.extension.isNotEmpty()) {
-            if (file.extension.length > 4) {
-                "FILE"
-            } else {
-                if (file.extension.length == 4) {
-                    binding.fileExtension.textSize = 16f
-                } else {
-                    binding.fileExtension.textSize = 18f
-                }
-                file.extension.uppercase(Locale.getDefault())
-            }
-        } else {
-            "..."
-        }
+        FileIconHelper.bindFileIcon(
+            cardView = binding.cardView,
+            fileIcon = binding.fileIcon,
+            fileExtension = binding.fileExtension,
+            name = file.name,
+            isDirectory = false,
+            file = file
+        )
 
         binding.fileSize.text = bytesToString(file.length())
 
@@ -1671,6 +1824,17 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             bottomSheetDialog.dismiss()
         }
 
+        binding.btnRename.setOnClickListener {
+            bottomSheetDialog.dismiss()
+            RenameDialogHelper.showSingleRenameDialog(
+                requireContext(),
+                viewLifecycleOwner.lifecycleScope,
+                file
+            ) {
+                refreshAfterRename()
+            }
+        }
+
         binding.btnShare.setOnClickListener {
             val uri = FileProvider.getUriForFile(requireContext().applicationContext, "${BuildConfig.APPLICATION_ID}.provider", file)
             val mime: String = getMimeType(uri.toString())
@@ -1699,22 +1863,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.btnDelete.setOnClickListener {
-            MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
-                .setTitle(getString(R.string.confirm_delete))
-                .setMessage(getString(R.string.confirm_delete_message))
-                .setPositiveButton(getString(R.string.delete)) { _, _ ->
-                    val filesToDelete = listOf(file.absolutePath)
-                    val jobId = fileOperationsDao.addFilesForJob(filesToDelete)
-                    val intent = Intent(requireContext(), DeleteFilesService::class.java).apply {
-                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                    }
-                    ContextCompat.startForegroundService(requireContext(), intent)
-                    bottomSheetDialog.dismiss()
-                }
-                .setNegativeButton(getString(R.string.cancel)) { dialog, _ ->
-                    dialog.dismiss()
-                }
-                .show()
+            DeletionSafetyHelper.showDeleteConfirmationSheet(requireContext(), listOf(file)) {
+                bottomSheetDialog.dismiss()
+                executeDelete(listOf(file))
+            }
         }
 
         bottomSheetDialog.show()
@@ -1790,55 +1942,65 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private fun startExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startExtractionCsService(file: String, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractCsArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startRarExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractRarService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startMulti7zExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractMultipart7zService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startMultiZipExtractionService(file: String, password: String?, destinationPath: String?) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         eProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractMultipartZipService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
@@ -1926,16 +2088,51 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     private fun selectAllFiles() {
         for (i in 0 until adapter.itemCount) {
-            val file = adapter.files[i].file
+            val file = adapter.getItem(i)?.file ?: continue
             if (!selectedFiles.contains(file)) {
                 selectedFiles.add(file)
                 adapter.toggleSelection(i)
             }
         }
         updateActionModeTitle()
+        HapticHelper.performConfirm(view)
+    }
+
+    private fun invertSelection() {
+        for (i in 0 until adapter.itemCount) {
+            val file = adapter.getItem(i)?.file ?: continue
+            if (selectedFiles.contains(file)) {
+                selectedFiles.remove(file)
+            } else {
+                selectedFiles.add(file)
+            }
+            adapter.toggleSelection(i)
+        }
+        if (selectedFiles.isEmpty()) {
+            actionMode?.finish()
+        } else {
+            updateActionModeTitle()
+        }
+        HapticHelper.performConfirm(view)
+    }
+
+    private fun executeDelete(filesToDelete: List<File>) {
+        if (filesToDelete.isEmpty()) return
+        HapticHelper.performConfirm(binding.root)
+        val removedFileItems = adapter.files.filter { filesToDelete.contains(it.file) }
+        removedFileItems.forEach { adapter.removeFileItem(it) }
+
+        val ctx = context ?: return
+        val paths = filesToDelete.map { it.absolutePath }
+        val jobId = fileOperationsDao.addFilesForJob(paths)
+        val intent = Intent(ctx, DeleteFilesService::class.java).apply {
+            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+        }
+        ContextCompat.startForegroundService(ctx, intent)
     }
 
     fun startZipService(archiveName: String, password: String?, compressionMethod: CompressionMethod, compressionLevel: CompressionLevel, isEncrypted: Boolean, encryptionMethod: EncryptionMethod?, aesStrength: AesKeyStrength?, filesToArchive: List<String>, destinationPath: String? = null) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
         aProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
         val intent = Intent(requireContext(), ArchiveZipService::class.java).apply {
@@ -1948,11 +2145,13 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             putExtra(ServiceConstants.EXTRA_ENCRYPTION_METHOD, encryptionMethod)
             putExtra(ServiceConstants.EXTRA_AES_STRENGTH, aesStrength)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     fun startSplitZipService(archiveName: String, password: String?, compressionMethod: CompressionMethod, compressionLevel: CompressionLevel, isEncrypted: Boolean, encryptionMethod: EncryptionMethod?, aesStrength: AesKeyStrength?, filesToArchive: List<String>, splitSize: Long?, destinationPath: String? = null) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
         aProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
         val intent = Intent(requireContext(), ArchiveSplitZipService::class.java).apply {
@@ -1966,6 +2165,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             putExtra(ServiceConstants.EXTRA_AES_STRENGTH, aesStrength)
             putExtra(ServiceConstants.EXTRA_SPLIT_SIZE, splitSize)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
@@ -1989,7 +2189,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         return if (remainder > 0) division + 1 else division
     }
 
-    fun startSevenZService(password: String?, archiveName: String, compressionLevel: Int, solid: Boolean, threadCount: Int, filesToArchive: List<String>, destinationPath: String? = null) {
+    fun startSevenZService(password: String?, archiveName: String, compressionLevel: Int, solid: Boolean, threadCount: Int, filesToArchive: List<String>, destinationPath: String? = null, headerEncryption: Boolean = false) {
+        val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
         aProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
         val intent = Intent(requireContext(), Archive7zService::class.java).apply {
@@ -2000,6 +2201,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             putExtra(ServiceConstants.EXTRA_SOLID, solid)
             putExtra(ServiceConstants.EXTRA_THREAD_COUNT, threadCount)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(ServiceConstants.EXTRA_HEADER_ENCRYPTION, headerEncryption)
+            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
@@ -2114,19 +2317,6 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         combinedList
-    }
-
-    private fun getFileTimeOfCreation(file: File): Long {
-        return if (file.exists()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val attr = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
-                attr.lastModifiedTime().toMillis()
-            } else {
-                file.lastModified()
-            }
-        } else {
-            0L
-        }
     }
 
     fun updateAdapterWithFullList() {

@@ -81,11 +81,13 @@ class ArchiveTarService : Service() {
     }
 
     private var archiveJob: Job? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 archiveJob?.cancel()
+                EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -101,6 +103,8 @@ class ArchiveTarService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
         val archiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -176,7 +180,7 @@ class ArchiveTarService : Service() {
     }
 
     private fun sendErrorBroadcast(errorMessage: String) {
-        EventBus.emit(AppEvent.ArchiveError(errorMessage))
+        EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
     }
 
     private fun createTarFile(archiveName: String, filesToArchive: List<String>, compressionFormat: String, compressionLevel: Int, destinationPath: String?) {
@@ -184,7 +188,7 @@ class ArchiveTarService : Service() {
         if (filesToArchive.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ArchiveError(errorMessage))
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -293,31 +297,31 @@ class ArchiveTarService : Service() {
                 stopForegroundService()
                 showCompletionNotification(finalTarFile)
                 scanForNewFile(finalTarFile)
-                EventBus.emit(AppEvent.ArchiveComplete(finalTarFile.parent))
+                EventBus.emit(AppEvent.ArchiveComplete(finalTarFile.parent, currentTaskId))
 
             } catch (e: SevenZipException) {
                 if (e.message == "Cancelled") {
-                    // Cancelled by user, do nothing
+                    EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
                 } else {
                     e.printStackTrace()
                     showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                    EventBus.emit(AppEvent.ArchiveError(e.message))
+                    EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
                 }
             } catch (e: IOException) {
                 e.printStackTrace()
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                EventBus.emit(AppEvent.ArchiveError(e.message))
+                EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
             } catch (e: OutOfMemoryError) {
                 e.printStackTrace()
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                EventBus.emit(AppEvent.ArchiveError(e.message))
+                EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
             } finally {
                 tempTarFile?.delete()
             }
         } catch (e: Exception) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message))
+            EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
             stopForegroundService()
         }
     }
@@ -376,7 +380,7 @@ class ArchiveTarService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ArchiveProgress(progress))
+            EventBus.emit(AppEvent.ArchiveProgress(progress, currentTaskId))
         }
     }
 

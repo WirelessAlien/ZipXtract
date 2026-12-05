@@ -1,0 +1,26 @@
+<!--
+  ~  Copyright (C) 2023  WirelessAlien <https://github.com/WirelessAlien>
+  ~
+  ~     This program is free software: you can redistribute it and/or modify
+  ~     it under the terms of the GNU General Public License as published by
+  ~     the Free Software Foundation, either version 3 of the License, or
+  ~     any later version.
+  ~
+  ~     This program is distributed in the hope that it will be useful,
+  ~     but WITHOUT ANY WARRANTY; without even the implied warranty of
+  ~     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  ~     GNU General Public License for more details.
+  ~
+  ~     You should have received a copy of the GNU General Public License
+  ~     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  -->
+
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorControlNormal">
+    <path android:fillColor="@android:color/black"
+        android:pathData="M7,17h3q0.43,0 0.71,0.29T11,18t-0.29,0.71T10,19H6q-0.42,0-0.71-0.29Q5,18.43 5,18V14q0-0.43 0.29-0.71T6,13t0.71,0.29T7,14v3ZM17,7H14q-0.42,0-0.71-0.29Q13,6.43 13,6t0.29-0.71T14,5h4q0.43,0 0.71,0.29T19,6v4q0,0.42-0.29,0.71T18,11t-0.71-0.29Q17,10.43 17,10V7Z"/>
+</vector>

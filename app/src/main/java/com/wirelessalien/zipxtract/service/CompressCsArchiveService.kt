@@ -76,11 +76,13 @@ class CompressCsArchiveService : Service() {
     }
 
     private var compressionJob: Job? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 compressionJob?.cancel()
+                EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -99,6 +101,8 @@ class CompressCsArchiveService : Service() {
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val compressionFormat = intent?.getStringExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
 
         if (jobId == null || compressionFormat == null) {
@@ -186,7 +190,7 @@ class CompressCsArchiveService : Service() {
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ArchiveError(errorMessage))
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -274,20 +278,20 @@ class CompressCsArchiveService : Service() {
 
             showCompletionNotification(outputFile)
             scanForNewFile(outputFile)
-            EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent))
+            EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent, currentTaskId))
 
         } catch (e: CompressorException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } catch (e: IOException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } catch (e: Exception) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
             stopForegroundService()
         }
@@ -302,7 +306,7 @@ class CompressCsArchiveService : Service() {
         if (inputFilePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ArchiveError(errorMessage))
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -372,12 +376,12 @@ class CompressCsArchiveService : Service() {
 
             showCompletionNotification(outputFile)
             scanForNewFile(outputFile)
-            EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent))
+            EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent, currentTaskId))
 
         } catch (e: Exception) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg)))
+            EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
             stopForegroundService()
         }
@@ -394,7 +398,7 @@ class CompressCsArchiveService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ArchiveProgress(progress))
+            EventBus.emit(AppEvent.ArchiveProgress(progress, currentTaskId))
         }
     }
 

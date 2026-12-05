@@ -39,6 +39,8 @@ import com.bumptech.glide.request.RequestOptions
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.ItemFileBinding
 import com.wirelessalien.zipxtract.fragment.MainFragment
+import com.wirelessalien.zipxtract.helper.FileIconHelper
+import com.wirelessalien.zipxtract.helper.HapticHelper
 import com.wirelessalien.zipxtract.model.FileItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -150,32 +152,42 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
             itemView.setOnLongClickListener(this)
             binding.fileIcon.setOnClickListener(this)
             binding.fileExtension.setOnClickListener(this)
+            binding.cardView.setOnClickListener(this)
         }
 
         override fun onClick(v: View?) {
+            val position = bindingAdapterPosition
+            if (position == RecyclerView.NO_POSITION) return
             if (v?.id == R.id.card_view || v?.id == R.id.file_icon || v?.id == R.id.file_extension) {
                 if (mainFragment != null && mainFragment.actionMode == null) {
-                    mainFragment.startActionMode(bindingAdapterPosition)
+                    HapticHelper.performLongPress(v)
+                    mainFragment.startActionMode(position)
                 } else if (mainFragment != null) {
-                    mainFragment.toggleSelection(bindingAdapterPosition)
+                    HapticHelper.performContextClick(v)
+                    mainFragment.toggleSelection(position)
                     if (mainFragment.getSelectedItemCount() == 0) {
                         mainFragment.actionMode?.finish()
                     }
                 }
             } else {
                 if (mainFragment?.actionMode != null) {
-                    mainFragment.toggleSelection(bindingAdapterPosition)
+                    HapticHelper.performContextClick(v)
+                    mainFragment.toggleSelection(position)
                     if (mainFragment.getSelectedItemCount() == 0) {
                         mainFragment.actionMode?.finish()
                     }
                 } else {
-                    onItemClickListener?.onItemClick(filteredFiles[bindingAdapterPosition].file)
+                    val fileItem = filteredFiles.getOrNull(position) ?: return
+                    onItemClickListener?.onItemClick(fileItem.file)
                 }
             }
         }
 
         override fun onLongClick(v: View?): Boolean {
-            mainFragment?.startActionMode(bindingAdapterPosition)
+            val position = bindingAdapterPosition
+            if (position == RecyclerView.NO_POSITION) return false
+            HapticHelper.performLongPress(v)
+            mainFragment?.startActionMode(position)
             return true
         }
     }
@@ -197,55 +209,21 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
         val dateString = dateFormat.format(Date(fileItem.lastModified))
 
         if (fileItem.isDirectory) {
-            binding.fileIcon.setImageResource(R.drawable.ic_folder)
             val folderString = context.getString(R.string.folder)
             binding.fileSize.text = String.format("%s \u2022 %s", folderString, dateString)
-            binding.fileIcon.visibility = View.VISIBLE
-            binding.fileExtension.visibility = View.GONE
         } else {
             val sizeString = bytesToString(fileItem.size)
             binding.fileSize.text = String.format("%s \u2022 %s", sizeString, dateString)
-
-            val imageLoadingOptions = RequestOptions()
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                .override(48, 48)
-                .format(DecodeFormat.PREFER_RGB_565)
-
-            when (file.extension.lowercase(Locale.getDefault())) {
-                "png", "jpg", "bmp", "jpeg", "gif", "webp" -> {
-                    val requestBuilder = Glide.with(context)
-                        .asDrawable()
-                        .apply(imageLoadingOptions)
-                        .sizeMultiplier(0.25f)
-
-                    Glide.with(context)
-                        .load(file)
-                        .apply(imageLoadingOptions)
-                        .thumbnail(requestBuilder)
-                        .into(binding.fileIcon)
-                    binding.fileIcon.visibility = View.VISIBLE
-                    binding.fileExtension.visibility = View.GONE
-                }
-                else -> {
-                    binding.fileIcon.visibility = View.GONE
-                    binding.fileExtension.visibility = View.VISIBLE
-                    binding.fileExtension.text = if (file.extension.isNotEmpty()) {
-                        if (file.extension.length > 4) {
-                            "FILE"
-                        } else {
-                            if (file.extension.length == 4) {
-                                binding.fileExtension.textSize = 16f
-                            } else {
-                                binding.fileExtension.textSize = 18f
-                            }
-                            file.extension.uppercase(Locale.getDefault())
-                        }
-                    } else {
-                        "..."
-                    }
-                }
-            }
         }
+
+        FileIconHelper.bindFileIcon(
+            cardView = binding.cardView,
+            fileIcon = binding.fileIcon,
+            fileExtension = binding.fileExtension,
+            name = file.name,
+            isDirectory = fileItem.isDirectory,
+            file = file
+        )
 
         if (selectedItems.get(position, false)) {
             binding.checkIcon.visibility = View.VISIBLE
@@ -263,6 +241,7 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
                 ContextCompat.getColor(context, typedValue.resourceId)
             }
 
+            binding.linearLayout.background = AppCompatResources.getDrawable(context, R.drawable.item_background)
             binding.linearLayout.backgroundTintList = ColorStateList.valueOf(color)
         } else if (file == highlightedFile) {
             binding.checkIcon.visibility = View.GONE
@@ -343,6 +322,8 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
             else -> String.format("%.2f GB", bytes.toFloat() / gigabyte)
         }
     }
+
+    fun getItem(position: Int): FileItem? = filteredFiles.getOrNull(position)
 
     override fun getItemCount(): Int {
         return filteredFiles.size

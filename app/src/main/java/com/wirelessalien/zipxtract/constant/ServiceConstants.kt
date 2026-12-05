@@ -29,6 +29,7 @@ object ServiceConstants {
     const val EXTRA_SPLIT_SIZE = "splitSize"
     const val EXTRA_SOLID = "solid"
     const val EXTRA_THREAD_COUNT = "threadCount"
+    const val EXTRA_HEADER_ENCRYPTION = "headerEncryption"
     const val EXTRA_DESTINATION_PATH = "extra_destination_path"
     const val EXTRA_IS_COPY_ACTION = "extra_is_copy_action"
     const val EXTRA_USE_APP_NAME_DIR = "use_app_name_dir"
@@ -38,4 +39,7 @@ object ServiceConstants {
     const val EXTRA_ITEMS_TO_REMOVE_JOB_ID = "com.wirelessalien.zipxtract.EXTRA_ITEMS_TO_REMOVE_JOB_ID"
     const val EXTRA_ITEMS_TO_ADD_NAMES = "itemsToAddNames"
     const val EXTRA_ITEMS_TO_EXTRACT = "items_to_extract"
+    const val EXTRA_BYPASS_ZIP_LIMITS = "bypass_zip_limits"
+    const val EXTRA_FILE_PATH = "file_path"
+    const val EXTRA_TASK_ID = "com.wirelessalien.zipxtract.EXTRA_TASK_ID"
 }

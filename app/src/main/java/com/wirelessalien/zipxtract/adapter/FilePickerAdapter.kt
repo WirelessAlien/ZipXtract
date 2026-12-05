@@ -23,14 +23,12 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.icu.text.DateFormat
 import android.os.Build
-import android.util.SparseBooleanArray
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.content.ContextCompat
-import androidx.core.util.size
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
@@ -38,6 +36,7 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.request.RequestOptions
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.ItemFileBinding
+import com.wirelessalien.zipxtract.helper.FileIconHelper
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
@@ -64,13 +63,13 @@ class FilePickerAdapter(
 
     private var onItemClickListener: OnItemClickListener? = null
 
-    private val selectedItems = SparseBooleanArray()
+    private val selectedPaths = linkedSetOf<String>()
 
     fun toggleSelection(position: Int) {
-        if (selectedItems.get(position, false)) {
-            selectedItems.delete(position)
-        } else {
-            selectedItems.put(position, true)
+        if (position !in filteredFiles.indices) return
+        val path = filteredFiles[position].absolutePath
+        if (!selectedPaths.remove(path)) {
+            selectedPaths.add(path)
         }
         notifyItemChanged(position)
     }
@@ -112,57 +111,23 @@ class FilePickerAdapter(
         val dateString = dateFormat.format(Date(getFileTimeOfCreation(file)))
 
         if (file.isDirectory) {
-            binding.fileIcon.setImageResource(R.drawable.ic_folder)
             val folderString = context.getString(R.string.folder)
             binding.fileSize.text = String.format("%s \u2022 %s", folderString, dateString)
-            binding.fileIcon.visibility = View.VISIBLE
-            binding.fileExtension.visibility = View.GONE
         } else {
             val sizeString = bytesToString(file.length())
             binding.fileSize.text = String.format("%s \u2022 %s", sizeString, dateString)
-
-            val imageLoadingOptions = RequestOptions()
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                .override(48, 48)
-                .format(DecodeFormat.PREFER_RGB_565)
-
-            when (file.extension.lowercase(Locale.getDefault())) {
-                "png", "jpg", "bmp", "jpeg", "gif", "webp" -> {
-                    val requestBuilder = Glide.with(context)
-                        .asDrawable()
-                        .apply(imageLoadingOptions)
-                        .sizeMultiplier(0.25f)
-
-                    Glide.with(context)
-                        .load(file)
-                        .apply(imageLoadingOptions)
-                        .thumbnail(requestBuilder)
-                        .into(binding.fileIcon)
-                    binding.fileIcon.visibility = View.VISIBLE
-                    binding.fileExtension.visibility = View.GONE
-                }
-                else -> {
-                    binding.fileIcon.visibility = View.GONE
-                    binding.fileExtension.visibility = View.VISIBLE
-                    binding.fileExtension.text = if (file.extension.isNotEmpty()) {
-                        if (file.extension.length > 4) {
-                            "FILE"
-                        } else {
-                            if (file.extension.length == 4) {
-                                binding.fileExtension.textSize = 16f
-                            } else {
-                                binding.fileExtension.textSize = 18f
-                            }
-                            file.extension.uppercase(Locale.getDefault())
-                        }
-                    } else {
-                        "..."
-                    }
-                }
-            }
         }
 
-        if (selectedItems.get(position, false)) {
+        FileIconHelper.bindFileIcon(
+            cardView = binding.cardView,
+            fileIcon = binding.fileIcon,
+            fileExtension = binding.fileExtension,
+            name = file.name,
+            isDirectory = file.isDirectory,
+            file = file
+        )
+
+        if (selectedPaths.contains(file.absolutePath)) {
             binding.checkIcon.visibility = View.VISIBLE
 
             val typedValue = TypedValue()
@@ -178,6 +143,7 @@ class FilePickerAdapter(
                 ContextCompat.getColor(context, typedValue.resourceId)
             }
 
+            binding.linearLayout.background = AppCompatResources.getDrawable(context, R.drawable.item_background_3)
             binding.linearLayout.backgroundTintList = ColorStateList.valueOf(color)
         } else {
             binding.checkIcon.visibility = View.GONE
@@ -187,20 +153,22 @@ class FilePickerAdapter(
     }
 
     fun getSelectedItems(): List<File> {
-        val items = mutableListOf<File>()
-        for (i in 0 until selectedItems.size) {
-            items.add(filteredFiles[selectedItems.keyAt(i)])
-        }
-        return items
+        return files.filter { selectedPaths.contains(it.absolutePath) }
     }
 
     @SuppressLint("NotifyDataSetChanged")
     fun updateFilesAndFilter(newFiles: ArrayList<File>, query: String? = null) {
         files.clear()
         files.addAll(newFiles)
+        val validPaths = newFiles.mapTo(HashSet()) { it.absolutePath }
+        selectedPaths.retainAll(validPaths)
+        filter(query)
+    }
 
+    @SuppressLint("NotifyDataSetChanged")
+    fun filter(query: String?) {
         filteredFiles = if (!query.isNullOrBlank()) {
-            files.filter { it.name.contains(query, true) || it.isDirectory }
+            files.filter { it.name.contains(query, ignoreCase = true) }
         } else {
             files
         }

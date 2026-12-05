@@ -59,10 +59,13 @@ import net.sf.sevenzipjbinding.SevenZipException
 import net.sf.sevenzipjbinding.impl.OutItemFactory
 import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream
+import java.io.Closeable
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
 
 class Archive7zService : Service() {
 
@@ -73,11 +76,13 @@ class Archive7zService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var archiveJob: Job? = null
+    private var currentTaskId: Long? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 archiveJob?.cancel()
+                EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
                 stopForegroundService()
             }
         }
@@ -103,6 +108,9 @@ class Archive7zService : Service() {
         val threadCount = intent.getIntExtra(ServiceConstants.EXTRA_THREAD_COUNT, -1)
         val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
+        val headerEncryption = intent.getBooleanExtra(ServiceConstants.EXTRA_HEADER_ENCRYPTION, false)
+        val taskIdExtra = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L)
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null) {
             sendErrorBroadcast(getString(R.string.general_error_msg))
@@ -122,7 +130,7 @@ class Archive7zService : Service() {
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
                 val filesToArchive = fileOperationsDao.getFilesForJob(jobId)
-                create7zFile(archiveName, password, compressionLevel, solid, threadCount, filesToArchive, destinationPath)
+                create7zFile(archiveName, password, compressionLevel, solid, threadCount, filesToArchive, destinationPath, headerEncryption)
                 fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
@@ -177,13 +185,14 @@ class Archive7zService : Service() {
         solid: Boolean,
         threadCount: Int,
         filesToArchive: List<String>,
-        destinationPath: String?
+        destinationPath: String?,
+        headerEncryption: Boolean
     ) {
 
         if (filesToArchive.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ArchiveError(errorMessage))
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
             stopForegroundService()
             return
         }
@@ -226,83 +235,107 @@ class Archive7zService : Service() {
             RandomAccessFile(sevenZFile, "rw").use { raf ->
                 val outArchive = SevenZip.openOutArchive7z()
 
-                outArchive.setHeaderEncryption(true)
+                if (!password.isNullOrEmpty() && headerEncryption) {
+                    outArchive.setHeaderEncryption(true)
+                }
                 outArchive.setLevel(compressionLevel)
                 outArchive.setSolid(solid)
-                outArchive.setSolidSize(8192)
                 outArchive.setThreadCount(threadCount)
 
-                val totalSize = filesToArchive.sumOf { File(it).length() }
+                val totalSize = filesToArchive.sumOf {
+                    val file = File(it)
+                    if (file.isDirectory) 0L else file.length()
+                }
                 var lastProgress = -1
+                val openStreams = ConcurrentHashMap<Int, Closeable>()
 
-                outArchive.createArchive(
-                    RandomAccessFileOutStream(raf), filesToArchive.size,
-                    object : IOutCreateCallback<IOutItem7z>, ICryptoGetTextPassword {
-                        override fun cryptoGetTextPassword(): String? {
-                            return password
-                        }
-
-                        override fun setOperationResult(operationResultOk: Boolean) {
-
-                        }
-
-                        override fun setTotal(total: Long) {
-
-                        }
-
-                        override fun setCompleted(complete: Long) {
-                            if (archiveJob?.isActive == false) {
-                                throw SevenZipException("Cancelled")
+                try {
+                    outArchive.createArchive(
+                        RandomAccessFileOutStream(raf), filesToArchive.size,
+                        object : IOutCreateCallback<IOutItem7z>, ICryptoGetTextPassword {
+                            override fun cryptoGetTextPassword(): String? {
+                                return password
                             }
-                            val progress = if (totalSize > 0) ((complete.toDouble() / totalSize) * 100).toInt() else 0
-                            if (progress > lastProgress) {
-                                lastProgress = progress
-                                updateProgress(progress)
+
+                            override fun setOperationResult(operationResultOk: Boolean) {
+                                // Streams are closed in finally after createArchive completes to avoid
+                                // closing an active stream when multi-threaded callbacks finish out of order.
                             }
+
+                            override fun setTotal(total: Long) {
+
+                            }
+
+                            override fun setCompleted(complete: Long) {
+                                if (archiveJob?.isActive == false) {
+                                    throw SevenZipException("Cancelled")
+                                }
+                                val progress = if (totalSize > 0) ((complete.toDouble() / totalSize) * 100).toInt() else 0
+                                if (progress > lastProgress) {
+                                    lastProgress = progress
+                                    updateProgress(progress)
+                                }
+                            }
+
+                            override fun getItemInformation(index: Int, outItemFactory: OutItemFactory<IOutItem7z>): IOutItem7z {
+                                val item = outItemFactory.createOutItem()
+                                val file = File(filesToArchive[index])
+                                val relativePath = file.absolutePath.removePrefix(baseDirectory).removePrefix("/")
+
+                                item.dataSize = if (file.isDirectory) 0L else file.length()
+                                item.propertyPath = relativePath
+                                item.propertyIsDir = file.isDirectory
+                                val lastModified = file.lastModified()
+                                item.propertyLastModificationTime = Date(if (lastModified > 0) lastModified else System.currentTimeMillis())
+
+                                return item
+                            }
+
+                            override fun getStream(i: Int): ISequentialInStream? {
+                                val file = File(filesToArchive[i])
+                                if (file.isDirectory) return null
+                                return try {
+                                    val stream = RandomAccessFileInStream(RandomAccessFile(file, "r"))
+                                    openStreams.put(i, stream)?.close()
+                                    stream
+                                } catch (ex: FileNotFoundException) {
+                                    throw SevenZipException("File not found", ex)
+                                }
+                            }
+                        })
+                } finally {
+                    for ((_, stream) in openStreams) {
+                        try {
+                            stream.close()
+                        } catch (e: Exception) {
+                            e.printStackTrace()
                         }
+                    }
+                    openStreams.clear()
+                    outArchive.close()
+                }
 
-                        override fun getItemInformation(index: Int, outItemFactory: OutItemFactory<IOutItem7z>): IOutItem7z {
-                            val item = outItemFactory.createOutItem()
-                            val file = File(filesToArchive[index])
-                            val relativePath = file.absolutePath.removePrefix(baseDirectory).removePrefix("/")
-
-                            item.dataSize = file.length()
-                            item.propertyPath = relativePath
-                            item.propertyIsDir = file.isDirectory
-                            val lastModified = file.lastModified()
-                            item.propertyLastModificationTime = Date(if (lastModified > 0) lastModified else System.currentTimeMillis())
-
-                            return item
-                        }
-
-                        override fun getStream(i: Int): ISequentialInStream {
-
-                            return RandomAccessFileInStream(RandomAccessFile(filesToArchive[i], "r"))
-                        }
-                    })
-
-                outArchive.close()
                 stopForegroundService()
                 showCompletionNotification(sevenZFile)
                 scanForNewFile(sevenZFile)
-                EventBus.emit(AppEvent.ArchiveComplete(sevenZFile.parent))
+                EventBus.emit(AppEvent.ArchiveComplete(sevenZFile.parent, currentTaskId))
             }
         } catch (e: SevenZipException) {
             if (e.message == "Cancelled") {
-                // Cancelled by user, do nothing
+                EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
             } else {
                 e.printStackTrace()
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                EventBus.emit(AppEvent.ArchiveError(e.message))
+                EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
             }
         } catch (e: IOException) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message))
+            EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         } catch (e: OutOfMemoryError) {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ArchiveError(e.message))
+            EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         } finally {
             filesDir.deleteRecursively()
         }
@@ -319,12 +352,12 @@ class Archive7zService : Service() {
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager.notify(NOTIFICATION_ID, notification)
 
-            EventBus.emit(AppEvent.ArchiveProgress(progress))
+            EventBus.emit(AppEvent.ArchiveProgress(progress, currentTaskId))
         }
     }
 
     private fun sendErrorBroadcast(errorMessage: String) {
-        EventBus.emit(AppEvent.ArchiveError(errorMessage))
+        EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
     }
 
     private fun showCompletionNotification(file: File) {
