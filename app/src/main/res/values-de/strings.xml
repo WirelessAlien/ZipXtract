@@ -20,6 +20,8 @@
     <string name="extraction_success">Datei erfolgreich entpackt</string>
     <string name="share">App-Link teilen</string>
     <string name="enter_password">Passwort eingeben</string>
+    <string name="password_encryption_note">Archive verwenden AES-256, das als widerstandsfähig gegen Quantencomputer gilt. Ihr Passwort ist die Schwachstelle: Verwenden Sie eine lange Passphrase (mindestens 6 zufällige Wörter oder 16+ Zeichen) und verwenden Sie sie nicht mehrfach.</string>
+    <string name="zip_password_encryption_note">Wählen Sie für den stärksten Schutz AES-256, das als widerstandsfähig gegen Quantencomputer gilt. Ihr Passwort ist die Schwachstelle: Verwenden Sie eine lange Passphrase (mindestens 6 zufällige Wörter oder 16+ Zeichen) und verwenden Sie sie nicht mehrfach. Verwenden Sie nur englische Buchstaben, Ziffern und gängige Sonderzeichen, damit andere Programme wie 7-Zip das Archiv öffnen können.</string>
     <string name="extraction_failed">Entpacken fehlgeschlagen</string>
     <string name="zip_creation_success">ZIP-Datei erfolgreich archiviert</string>
     <string name="sevenz_creation_success">7z-Datei erfolgreich archiviert</string>

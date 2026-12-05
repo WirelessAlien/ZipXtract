@@ -100,6 +100,8 @@
     <string name="ok">OK</string>
     <string name="please_wait">Please wait…</string>
     <string name="enter_password">Enter Password</string>
+    <string name="password_encryption_note">Archives use AES-256, which is considered resistant to quantum computers. Your password is the weak point: use a long passphrase (at least 6 random words or 16+ characters) and do not reuse it.</string>
+    <string name="zip_password_encryption_note">For the strongest protection choose AES-256, which is considered resistant to quantum computers. Your password is the weak point: use a long passphrase (at least 6 random words or 16+ characters) and do not reuse it. Use only English letters, digits and common symbols so that other apps such as 7-Zip can open the archive.</string>
     <string name="extract">Extract</string>
     <string name="extract_selected">Extract Selected</string>
     <string name="search_archive">Search archive</string>
