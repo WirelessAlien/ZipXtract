@@ -232,6 +232,7 @@ class ExtractMultipartZipService : Service() {
         val file = File(filePath)
         // Destination directory of this run. It did not exist before, so it is safe to delete on cancel or error.
         var createdDir: File? = null
+        var completed = false
 
         try {
 
@@ -341,6 +342,7 @@ class ExtractMultipartZipService : Service() {
                 ExtractionSupport.discard(extractDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
+                completed = true
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(extractDir)
                 showCompletionNotification(extractDir)
@@ -380,6 +382,14 @@ class ExtractMultipartZipService : Service() {
             }
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
+        } finally {
+            if (!completed) {
+                val deadline = System.currentTimeMillis() + 5000L
+                while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25)
+                }
+                ExtractionSupport.discard(createdDir)
+            }
         }
     }
 

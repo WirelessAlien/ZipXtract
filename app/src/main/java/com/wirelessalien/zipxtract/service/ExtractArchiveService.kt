@@ -870,6 +870,7 @@ class ExtractArchiveService : Service() {
         bypassZipLimits: Boolean = false
     ) {
         var destinationDir: File? = null
+        var completed = false
         try {
             val zipFile = ZipFile(file)
 
@@ -1020,6 +1021,7 @@ class ExtractArchiveService : Service() {
                 ExtractionSupport.discard(destinationDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
+                completed = true
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(finalDestinationDir)
                 showCompletionNotification(finalDestinationDir)
@@ -1064,9 +1066,15 @@ class ExtractArchiveService : Service() {
             if (e.type == ZipException.Type.UNKNOWN_COMPRESSION_METHOD && destinationDir != null) {
                 try {
                     ExtractionSupport.discard(destinationDir)
-                    if (tryLibArchiveAndroid(file, destinationDir, itemsToExtract)) return
+                    if (tryLibArchiveAndroid(file, destinationDir, itemsToExtract)) {
+                        completed = true
+                        return
+                    }
                     ExtractionSupport.discard(destinationDir)
-                    if (tryApacheCommonsCompress(file, destinationDir, itemsToExtract)) return
+                    if (tryApacheCommonsCompress(file, destinationDir, itemsToExtract)) {
+                        completed = true
+                        return
+                    }
                 } catch (c: CancellationException) {
                     ExtractionSupport.discard(destinationDir)
                     EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -1083,6 +1091,14 @@ class ExtractArchiveService : Service() {
             }
             showErrorNotification(errorMessage)
             EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+        } finally {
+            if (!completed) {
+                val deadline = System.currentTimeMillis() + 5000L
+                while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25)
+                }
+                ExtractionSupport.discard(destinationDir)
+            }
         }
     }
 
