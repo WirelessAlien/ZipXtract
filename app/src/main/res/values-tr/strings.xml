@@ -197,4 +197,6 @@
     <string name="split_to_volumes">Ciltlere böl</string>
     <string name="password_cannot_be_empty">Bir parola girin</string>
     <string name="seven_z_too_many_volumes">Çok fazla cilt (%1$d). Sınır %2$d. Daha büyük bir cilt boyutu kullanın.</string>
+    <string name="archive_damaged">Arşiv hasarlı veya bozuk. Hiçbir dosya çıkarılmadı.</string>
+    <string name="archive_open_failed_encrypted">Arşiv açılamadı. Şifre yanlış veya arşiv hasarlı olabilir.</string>
 </resources>

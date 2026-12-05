@@ -199,6 +199,9 @@ class Archive7zService : Service() {
             return
         }
 
+        // Archive file of this run (new name, never an existing file) and whether it was written completely.
+        var createdFile: File? = null
+        var completed = false
         try {
             val firstFile = File(filesToArchive.first())
             val baseDirectory = firstFile.parentFile?.absolutePath ?: ""
@@ -244,6 +247,8 @@ class Archive7zService : Service() {
                 counter++
             }
 
+            createdFile = sevenZFile
+
             RandomAccessFile(sevenZFile, "rw").use { raf ->
                 val outArchive = SevenZip.openOutArchive7z()
 
@@ -280,7 +285,7 @@ class Archive7zService : Service() {
 
                             override fun setCompleted(complete: Long) {
                                 if (archiveJob?.isActive == false) {
-                                    throw SevenZipException("Cancelled")
+                                    throw ExtractionCancelledException()
                                 }
                                 val progress = if (totalSize > 0) ((complete.toDouble() / totalSize) * 100).toInt() else 0
                                 if (progress > lastProgress) {
@@ -335,11 +340,12 @@ class Archive7zService : Service() {
             } else {
                 scanForNewFile(resultFile)
             }
+            completed = true
             stopForegroundService()
             showCompletionNotification(resultFile)
             EventBus.emit(AppEvent.ArchiveComplete(resultFile.parent, currentTaskId))
         } catch (e: SevenZipException) {
-            if (e.message == "Cancelled") {
+            if (ExtractionSupport.isCancelled(e) || archiveJob?.isActive == false) {
                 EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
             } else {
                 e.printStackTrace()
@@ -363,6 +369,7 @@ class Archive7zService : Service() {
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         } finally {
+            if (!completed) createdFile?.delete()
             filesDir.deleteRecursively()
         }
     }

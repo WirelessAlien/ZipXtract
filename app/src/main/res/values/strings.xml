@@ -349,4 +349,6 @@
     <string name="split_to_volumes">Split to volumes</string>
     <string name="seven_z_too_many_volumes">Too many volumes (%1$d). The limit is %2$d. Use a larger volume size.</string>
     <string name="password_cannot_be_empty">Enter a password</string>
+    <string name="archive_damaged">Archive is damaged or corrupt. Nothing was extracted.</string>
+    <string name="archive_open_failed_encrypted">Cannot open the archive. The password is wrong or the archive is damaged.</string>
 </resources>

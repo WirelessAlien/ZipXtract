@@ -230,6 +230,8 @@ class ExtractMultipartZipService : Service() {
         }
 
         val file = File(filePath)
+        // Destination directory of this run. It did not exist before, so it is safe to delete on cancel or error.
+        var createdDir: File? = null
 
         try {
 
@@ -287,6 +289,7 @@ class ExtractMultipartZipService : Service() {
             val fileHeaders = zipFile.fileHeaders
             ZipSecurityHelper.validateZipEntries(fileHeaders, extractDir, bypassLimits = bypassZipLimits)
             extractDir.mkdirs()
+            createdDir = extractDir
             val unzipParameters = ZipSecurityHelper.createSafeUnzipParameters()
             val initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(extractDir)
 
@@ -335,6 +338,7 @@ class ExtractMultipartZipService : Service() {
             }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
+                ExtractionSupport.discard(extractDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
                 FileUtils.setLastModifiedTime(directories)
@@ -348,6 +352,7 @@ class ExtractMultipartZipService : Service() {
                 } else {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
+                ExtractionSupport.discard(extractDir)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
@@ -366,7 +371,13 @@ class ExtractMultipartZipService : Service() {
             showLimitExceededNotification(event)
             EventBus.emit(event)
         } catch (e: ZipException) {
+            ExtractionSupport.discard(createdDir)
             e.printStackTrace()
+            if (e.type == ZipException.Type.WRONG_PASSWORD) {
+                showErrorNotification(getString(R.string.wrong_password))
+                EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
+                return
+            }
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         }

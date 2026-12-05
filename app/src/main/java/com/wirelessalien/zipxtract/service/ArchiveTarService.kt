@@ -233,6 +233,7 @@ class ArchiveTarService : Service() {
 
             val finalTarFile = tarFile
             var tempTarFile: File? = null
+            var completed = false
 
             val compressionActive = compressionFormat != "TAR_ONLY"
             try {
@@ -277,7 +278,7 @@ class ArchiveTarService : Service() {
                                     var lastProgress = -1
                                     while (bytes >= 0) {
                                         if (archiveJob?.isActive == false) {
-                                            throw SevenZipException("Cancelled")
+                                            throw ExtractionCancelledException()
                                         }
                                         cos.write(buffer, 0, bytes)
                                         bytesCopied += bytes
@@ -294,13 +295,14 @@ class ArchiveTarService : Service() {
                         }
                     }
                 }
+                completed = true
                 stopForegroundService()
                 showCompletionNotification(finalTarFile)
                 scanForNewFile(finalTarFile)
                 EventBus.emit(AppEvent.ArchiveComplete(finalTarFile.parent, currentTaskId))
 
             } catch (e: SevenZipException) {
-                if (e.message == "Cancelled") {
+                if (ExtractionSupport.isCancelled(e) || archiveJob?.isActive == false) {
                     EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
                 } else {
                     e.printStackTrace()
@@ -317,6 +319,8 @@ class ArchiveTarService : Service() {
                 EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
             } finally {
                 tempTarFile?.delete()
+                // finalTarFile is a name that did not exist before this run, so it is safe to remove
+                if (!completed) ExtractionSupport.discard(finalTarFile)
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -337,7 +341,7 @@ class ArchiveTarService : Service() {
 
             override fun setCompleted(complete: Long) {
                 if (archiveJob?.isActive == false) {
-                    throw SevenZipException("Cancelled")
+                    throw ExtractionCancelledException()
                 }
                 var progress = if (totalSize > 0) ((complete.toDouble() / totalSize) * 100).toInt() else 0
                 if (compressionActive) {

@@ -257,6 +257,7 @@ class ExtractMultipart7zService : Service() {
 
                 if (extractCallback.hasError) {
                     // Error already handled
+                    ExtractionSupport.discard(destinationDir)
                 } else {
                     FileUtils.setLastModifiedTime(extractCallback.directories)
                     scanForNewFiles(destinationDir)
@@ -264,10 +265,15 @@ class ExtractMultipart7zService : Service() {
                     EventBus.emit(AppEvent.ExtractionComplete(destinationDir.path, currentTaskId))
                 }
             } catch (e: SevenZipException) {
-                if (e.message == "Cancelled") {
+                ExtractionSupport.discard(destinationDir)
+                if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                     EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-                } else if (e.message == "WrongPasswordDetected") {
-                    // Error already handled in callback
+                } else if (ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD) {
+                    showErrorNotification(getString(R.string.wrong_password))
+                    EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
+                } else if (ExtractionSupport.failureOf(e) == ExtractFailure.DAMAGED) {
+                    showErrorNotification(getString(R.string.archive_damaged))
+                    EventBus.emit(AppEvent.ExtractionError(getString(R.string.archive_damaged), currentTaskId))
                 } else {
                     e.printStackTrace()
                     showErrorNotification(e.message ?: getString(R.string.general_error_msg))
@@ -277,7 +283,19 @@ class ExtractMultipart7zService : Service() {
                 inArchive.close()
                 archiveOpenVolumeCallback.close()
             }
+        } catch (e: SevenZipException) {
+            // Opening failed (extraction errors are handled in the inner catch)
+            ExtractionSupport.discard(destinationDir)
+            e.printStackTrace()
+            val message = if (ExtractionSupport.hasSevenZipSignature(file)) {
+                getString(R.string.archive_open_failed_encrypted)
+            } else {
+                e.message ?: getString(R.string.general_error_msg)
+            }
+            showErrorNotification(message)
+            EventBus.emit(AppEvent.ExtractionError(message, currentTaskId))
         } catch (e: IOException) {
+            ExtractionSupport.discard(destinationDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
@@ -303,6 +321,7 @@ class ExtractMultipart7zService : Service() {
         private var currentFileIndex: Int = -1
         private var currentUnpackedFile: File? = null
         private var currentItemFailed: Boolean = false
+        private var currentEncrypted = false
         val directories = mutableListOf<DirectoryInfo>()
         private val dstDirCanonicalPath: String
         private var lastProgress = -1
@@ -326,17 +345,14 @@ class ExtractMultipart7zService : Service() {
             }
 
             when (p0) {
-                ExtractOperationResult.WRONG_PASSWORD -> {
+                ExtractOperationResult.WRONG_PASSWORD, ExtractOperationResult.DATAERROR, ExtractOperationResult.CRCERROR, ExtractOperationResult.UNAVAILABLE, ExtractOperationResult.HEADERS_ERROR, ExtractOperationResult.UNEXPECTED_END -> {
+                    // Stop at the first failed item so that no further garbage is written. The catch block deletes the output.
                     hasError = true
                     cleanupCurrentFile()
-                    if (!errorBroadcasted) {
-                        showErrorNotification(getString(R.string.wrong_password))
-                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
-                        errorBroadcasted = true
-                    }
-                    throw SevenZipException("WrongPasswordDetected")
+                    val failure = ExtractionSupport.classify(p0, currentEncrypted) ?: ExtractFailure.DAMAGED
+                    throw ExtractionSupport.exceptionFor(failure)
                 }
-                ExtractOperationResult.DATAERROR, ExtractOperationResult.UNSUPPORTEDMETHOD, ExtractOperationResult.CRCERROR, ExtractOperationResult.UNAVAILABLE, ExtractOperationResult.HEADERS_ERROR, ExtractOperationResult.UNEXPECTED_END, ExtractOperationResult.UNKNOWN_OPERATION_RESULT -> {
+                ExtractOperationResult.UNSUPPORTEDMETHOD, ExtractOperationResult.UNKNOWN_OPERATION_RESULT -> {
                     hasError = true
                     cleanupCurrentFile()
                     if (!errorBroadcasted) {
@@ -403,6 +419,7 @@ class ExtractMultipart7zService : Service() {
         override fun getStream(p0: Int, p1: ExtractAskMode?): ISequentialOutStream {
             this.currentFileIndex = p0
             this.currentItemFailed = false
+            this.currentEncrypted = inArchive.getProperty(p0, PropID.ENCRYPTED) == true
 
             if (p1 != null && p1 != ExtractAskMode.EXTRACT) {
                 return ISequentialOutStream { data -> data.size }
@@ -465,7 +482,7 @@ class ExtractMultipart7zService : Service() {
         override fun prepareOperation(p0: ExtractAskMode?) {}
         override fun setCompleted(complete: Long) {
             if (extractionJob?.isActive == false) {
-                throw SevenZipException("Cancelled")
+                throw ExtractionCancelledException()
             }
             if (hasError) return
             val progress = if (totalSize > 0) ((complete.toDouble() / totalSize) * 100).toInt().coerceIn(0, 100) else 0
