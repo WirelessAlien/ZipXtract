@@ -226,22 +226,31 @@ class MultiRenameBottomSheetDialogFragment : BottomSheetDialogFragment() {
         val appContext = requireContext().applicationContext
 
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val summary = RenameHelper.executeBatchRename(previewsToRun)
-            if (summary.affectedPaths.isNotEmpty()) {
-                FileUtils.scanFiles(appContext, summary.affectedPaths)
-            }
-            withContext(Dispatchers.Main) {
-                isRenaming = false
-                isCancelable = true
-                val ctx = context ?: return@withContext
-                val msg = if (summary.failedCount > 0) {
-                    getString(R.string.multi_rename_result_partial, summary.renamedCount, summary.failedCount)
-                } else {
-                    getString(R.string.multi_rename_result_summary, summary.renamedCount)
+            try {
+                val summary = RenameHelper.executeBatchRename(previewsToRun)
+                if (summary.affectedPaths.isNotEmpty()) {
+                    FileUtils.scanFiles(appContext, summary.affectedPaths)
                 }
-                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-                listener?.onBatchRenamed()
-                dismiss()
+                withContext(Dispatchers.Main) {
+                    val ctx = context ?: return@withContext
+                    val msg = if (summary.failedCount > 0) {
+                        getString(R.string.multi_rename_result_partial, summary.renamedCount, summary.failedCount)
+                    } else {
+                        getString(R.string.multi_rename_result_summary, summary.renamedCount)
+                    }
+                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                    listener?.onBatchRenamed()
+                    dismiss()
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    isRenaming = false
+                    isCancelable = true
+                    if (_binding != null) {
+                        setInputsEnabled(true)
+                        updatePreview()
+                    }
+                }
             }
         }
     }

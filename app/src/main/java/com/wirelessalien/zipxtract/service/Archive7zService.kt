@@ -357,7 +357,7 @@ class Archive7zService : Service() {
     }
 
     private fun sendErrorBroadcast(errorMessage: String) {
-        EventBus.emit(AppEvent.ArchiveError(errorMessage))
+        EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
     }
 
     private fun showCompletionNotification(file: File) {

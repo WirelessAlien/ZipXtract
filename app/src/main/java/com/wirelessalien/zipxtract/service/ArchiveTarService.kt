@@ -103,6 +103,8 @@ class ArchiveTarService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
         val archiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -116,8 +118,6 @@ class ArchiveTarService : Service() {
         val compressionFormat = intent.getStringExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT) ?: "TAR_ONLY"
         val compressionLevel = intent.getIntExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, 3)
         val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
-        val taskIdExtra = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L)
-        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
