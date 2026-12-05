@@ -44,6 +44,7 @@ import com.wirelessalien.zipxtract.databinding.SevenZOptionDialogBinding
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.PathUtils
+import com.wirelessalien.zipxtract.service.SevenZVolumeSplitter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -404,6 +405,20 @@ class SevenZOptionDialogFragment : DialogFragment() {
             val destinationPath = binding.outputPathInput.text.toString()
             val headerEncryption = binding.headerEncryptionSwitch.isChecked && password.isNotBlank()
 
+            val volumeSizeText = binding.volumeSizeEditText.text.toString().trim()
+            var volumeSizeBytes = 0L
+            if (volumeSizeText.isNotEmpty()) {
+                volumeSizeBytes = SevenZVolumeSplitter.parseSize(volumeSizeText) ?: run {
+                    if (binding.advancedSettingsContainer.visibility != View.VISIBLE) {
+                        binding.advancedSettingsContainer.visibility = View.VISIBLE
+                        binding.advancedSettingsChevron.rotation = 180f
+                    }
+                    binding.volumeSizeInputLayout.error = getString(R.string.invalid_volume_size)
+                    return@setOnClickListener
+                }
+            }
+            binding.volumeSizeInputLayout.error = null
+
             mainFragment?.startSevenZService(
                 password.ifBlank { null },
                 archiveName,
@@ -412,7 +427,8 @@ class SevenZOptionDialogFragment : DialogFragment() {
                 threadCount,
                 selectedFilePaths,
                 destinationPath,
-                headerEncryption
+                headerEncryption,
+                volumeSizeBytes
             )
             dismiss()
         }

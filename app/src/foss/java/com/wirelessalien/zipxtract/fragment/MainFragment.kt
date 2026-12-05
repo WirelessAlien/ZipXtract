@@ -2199,7 +2199,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         return if (remainder > 0) division + 1 else division
     }
 
-    fun startSevenZService(password: String?, archiveName: String, compressionLevel: Int, solid: Boolean, threadCount: Int, filesToArchive: List<String>, destinationPath: String? = null, headerEncryption: Boolean = false) {
+    fun startSevenZService(password: String?, archiveName: String, compressionLevel: Int, solid: Boolean, threadCount: Int, filesToArchive: List<String>, destinationPath: String? = null, headerEncryption: Boolean = false, volumeSizeBytes: Long = 0L) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
         aProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
@@ -2209,6 +2209,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
             putExtra(ServiceConstants.EXTRA_SOLID, solid)
+            putExtra(ServiceConstants.EXTRA_VOLUME_SIZE_BYTES, volumeSizeBytes)
             putExtra(ServiceConstants.EXTRA_THREAD_COUNT, threadCount)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
             putExtra(ServiceConstants.EXTRA_HEADER_ENCRYPTION, headerEncryption)

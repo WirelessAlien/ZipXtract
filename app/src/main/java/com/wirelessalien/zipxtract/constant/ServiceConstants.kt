@@ -28,6 +28,8 @@ object ServiceConstants {
     const val EXTRA_AES_STRENGTH = "aesStrength"
     const val EXTRA_SPLIT_SIZE = "splitSize"
     const val EXTRA_SOLID = "solid"
+    const val EXTRA_UPDATE_MODE = "updateMode"
+    const val EXTRA_VOLUME_SIZE_BYTES = "volumeSizeBytes"
     const val EXTRA_THREAD_COUNT = "threadCount"
     const val EXTRA_HEADER_ENCRYPTION = "headerEncryption"
     const val EXTRA_DESTINATION_PATH = "extra_destination_path"

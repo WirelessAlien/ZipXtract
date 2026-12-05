@@ -57,6 +57,7 @@ import net.sf.sevenzipjbinding.ArchiveFormat
 import net.sf.sevenzipjbinding.ExtractAskMode
 import net.sf.sevenzipjbinding.ExtractOperationResult
 import net.sf.sevenzipjbinding.IArchiveExtractCallback
+import net.sf.sevenzipjbinding.IArchiveOpenCallback
 import net.sf.sevenzipjbinding.ICryptoGetTextPassword
 import net.sf.sevenzipjbinding.IInArchive
 import net.sf.sevenzipjbinding.IInStream
@@ -247,7 +248,8 @@ class ExtractMultipart7zService : Service() {
         try {
             val archiveOpenVolumeCallback = ArchiveOpenMultipart7zCallback(inputDir)
             val inStream: IInStream = VolumedArchiveInStream(file.name, archiveOpenVolumeCallback)
-            val inArchive: IInArchive = SevenZip.openInArchive(archiveFormat, inStream)
+            // The open callback supplies the password, needed when file names (headers) are encrypted.
+            val inArchive: IInArchive = SevenZip.openInArchive(archiveFormat, inStream, OpenCallback())
 
             try {
                 val extractCallback = ExtractCallback(inArchive, destinationDir, file.name)
@@ -279,6 +281,14 @@ class ExtractMultipart7zService : Service() {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
+        }
+    }
+
+    private inner class OpenCallback : IArchiveOpenCallback, ICryptoGetTextPassword {
+        override fun setCompleted(p0: Long?, p1: Long?) {}
+        override fun setTotal(p0: Long?, p1: Long?) {}
+        override fun cryptoGetTextPassword(): String {
+            return String(password ?: CharArray(0))
         }
     }
 

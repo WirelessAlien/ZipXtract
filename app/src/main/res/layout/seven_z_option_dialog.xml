@@ -341,6 +341,26 @@
                             android:text="@string/solid_compression_subtitle"
                             android:textSize="12sp"
                             android:layout_marginTop="-5dp"/>
+
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/volumeSizeInputLayout"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="16dp"
+                            android:hint="@string/split_to_volumes"
+                            app:helperText="@string/split_to_volumes_helper"
+                            app:boxCornerRadiusTopStart="10dp"
+                            app:boxCornerRadiusTopEnd="10dp"
+                            app:boxCornerRadiusBottomStart="10dp"
+                            app:boxCornerRadiusBottomEnd="10dp"
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense">
+
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/volumeSizeEditText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:inputType="textNoSuggestions"/>
+                        </com.google.android.material.textfield.TextInputLayout>
                     </LinearLayout>
 
                 </LinearLayout>
