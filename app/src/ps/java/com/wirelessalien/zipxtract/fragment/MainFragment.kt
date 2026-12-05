@@ -454,6 +454,15 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             }
         }
 
+        parentFragmentManager.setFragmentResultListener(
+            MultiRenameBottomSheetDialogFragment.REQUEST_KEY,
+            viewLifecycleOwner
+        ) { _, result ->
+            if (result.getBoolean(MultiRenameBottomSheetDialogFragment.EXTRA_RENAMED, false)) {
+                refreshAfterRename()
+            }
+        }
+
         binding.swipeRefreshLayout.setOnRefreshListener {
             updateStorageInfo(currentPath ?: Environment.getExternalStorageDirectory().absolutePath)
             if (isSearchActive) {
@@ -2308,19 +2317,6 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         combinedList
-    }
-
-    private fun getFileTimeOfCreation(file: File): Long {
-        return if (file.exists()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val attr = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
-                attr.lastModifiedTime().toMillis()
-            } else {
-                file.lastModified()
-            }
-        } else {
-            0L
-        }
     }
 
     fun updateAdapterWithFullList() {

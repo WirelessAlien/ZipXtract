@@ -100,7 +100,8 @@ object ZipSecurityHelper {
         var totalUncompressedSize = 0L
 
         for (header in headers) {
-            val destFile = File(destinationDir, header.fileName)
+            val normalizedName = header.fileName.replace('\\', '/')
+            val destFile = File(destinationDir, normalizedName)
             val canonicalTarget = destFile.canonicalPath
             if (!canonicalTarget.startsWith(safeDstPath) && canonicalTarget != canonicalDstPath) {
                 throw ZipException("Zip Slip detected: ${header.fileName}")

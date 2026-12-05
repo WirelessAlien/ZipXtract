@@ -109,11 +109,6 @@ object OngoingTaskManager {
     }
 
     @Synchronized
-    fun startTask(type: TaskType, name: String, outputDir: String? = null): Boolean {
-        return startTaskWithId(type, name, outputDir) != null
-    }
-
-    @Synchronized
     private fun updateProgress(type: TaskType, progress: Int, taskId: Long?) {
         val current = _currentTask.value ?: return
         if (current.status == TaskStatus.RUNNING && current.type == type && taskId == current.id) {

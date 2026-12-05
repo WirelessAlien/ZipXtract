@@ -43,6 +43,7 @@ import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPE
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
 import com.wirelessalien.zipxtract.constant.ServiceConstants
+import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
@@ -454,7 +455,17 @@ class ExtractArchiveService : Service() {
         }
     }
 
-    private fun tryLibArchiveAndroid(file: File, destinationDir: File): Boolean {
+    private fun shouldExtractEntry(entryName: String, itemsSet: Set<String>?): Boolean {
+        if (itemsSet == null) return true
+        val normalized = entryName.replace("\\", "/").removeSuffix("/")
+        return itemsSet.contains(normalized) || itemsSet.any { selected -> normalized.startsWith("$selected/") }
+    }
+
+    private fun tryLibArchiveAndroid(
+        file: File,
+        destinationDir: File,
+        itemsToExtract: ArrayList<String>? = null
+    ): Boolean {
         try {
             val totalBytes = file.length()
             var bytesProcessed = 0L
@@ -551,10 +562,19 @@ class ExtractArchiveService : Service() {
                         val directories = mutableListOf<DirectoryInfo>()
 
                         val canonicalDstPath = destinationDir.canonicalPath
+                        val itemsSet = itemsToExtract?.takeIf { it.isNotEmpty() }
+                            ?.map { it.replace("\\", "/").removeSuffix("/") }
+                            ?.toSet()
+                        var extractedAny = false
                         var entry = Archive.readNextHeader(archive)
                         while (entry != 0L) {
                             val entryPath = getEntryPath(entry)
-                            val outputFile = File(destinationDir, entryPath)
+                            if (!shouldExtractEntry(entryPath, itemsSet)) {
+                                entry = Archive.readNextHeader(archive)
+                                continue
+                            }
+                            extractedAny = true
+                            val outputFile = File(destinationDir, entryPath.replace('\\', '/'))
                             if (!outputFile.canonicalPath.startsWith(canonicalDstPath + File.separator) && outputFile.canonicalPath != canonicalDstPath) {
                                 throw IOException("Zip Slip detected: $entryPath")
                             }
@@ -588,6 +608,9 @@ class ExtractArchiveService : Service() {
                             }
                             entry = Archive.readNextHeader(archive)
                         }
+                        if (itemsSet != null && !extractedAny) {
+                            return false
+                        }
                         FileUtils.setLastModifiedTime(directories)
                         scanForNewFiles(destinationDir)
                         showCompletionNotification(destinationDir)
@@ -615,21 +638,30 @@ class ExtractArchiveService : Service() {
         }
     }
 
-    private fun tryApacheCommonsCompress(file: File, destinationDir: File): Boolean {
+    private fun tryApacheCommonsCompress(
+        file: File,
+        destinationDir: File,
+        itemsToExtract: ArrayList<String>? = null
+    ): Boolean {
         try {
             BufferedInputStream(FileInputStream(file)).use { bis ->
                 val ais: ArchiveInputStream<out org.apache.commons.compress.archivers.ArchiveEntry> = ArchiveStreamFactory().createArchiveInputStream(bis)
                 ais.use { input ->
                     val canonicalDstPath = destinationDir.canonicalPath
+                    val itemsSet = itemsToExtract?.takeIf { it.isNotEmpty() }
+                        ?.map { it.replace("\\", "/").removeSuffix("/") }
+                        ?.toSet()
+                    var extractedAny = false
                     val directories = mutableListOf<DirectoryInfo>()
                     val buffer = ByteArray(65536)
                     var entry = input.nextEntry
                     while (entry != null) {
-                        if (!input.canReadEntryData(entry)) {
+                        if (!shouldExtractEntry(entry.name, itemsSet) || !input.canReadEntryData(entry)) {
                             entry = input.nextEntry
                             continue
                         }
-                        val outputFile = File(destinationDir, entry.name)
+                        extractedAny = true
+                        val outputFile = File(destinationDir, entry.name.replace('\\', '/'))
                         if (!outputFile.canonicalPath.startsWith(canonicalDstPath + File.separator) && outputFile.canonicalPath != canonicalDstPath) {
                             throw IOException("Zip Slip detected: ${entry.name}")
                         }
@@ -654,6 +686,9 @@ class ExtractArchiveService : Service() {
                             }
                         }
                         entry = input.nextEntry
+                    }
+                    if (itemsSet != null && !extractedAny) {
+                        return false
                     }
                     FileUtils.setLastModifiedTime(directories)
                     scanForNewFiles(destinationDir)
@@ -853,10 +888,9 @@ class ExtractArchiveService : Service() {
             val initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(finalDestinationDir)
 
             if (itemsToExtract != null && itemsToExtract.isNotEmpty()) {
-                val itemsSet = itemsToExtract.map { it.removeSuffix("/") }.toSet()
+                val itemsSet = itemsToExtract.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
                 val headersToExtract = zipFile.fileHeaders.filter { header ->
-                    val normalized = header.fileName.replace("\\", "/").removeSuffix("/")
-                    itemsSet.contains(normalized) || itemsSet.any { selected -> normalized.startsWith("$selected/") }
+                    shouldExtractEntry(header.fileName, itemsSet)
                 }
                 if (headersToExtract.isEmpty()) {
                     val errorMessage = getString(R.string.general_error_msg)
@@ -989,8 +1023,8 @@ class ExtractArchiveService : Service() {
         } catch (e: ZipException) {
             e.printStackTrace()
             if (e.type == ZipException.Type.UNKNOWN_COMPRESSION_METHOD && destinationDir != null) {
-                if (tryLibArchiveAndroid(file, destinationDir)) return
-                if (tryApacheCommonsCompress(file, destinationDir)) return
+                if (tryLibArchiveAndroid(file, destinationDir, itemsToExtract)) return
+                if (tryApacheCommonsCompress(file, destinationDir, itemsToExtract)) return
             }
 
             val errorMessage = when (e.type) {
@@ -1124,28 +1158,21 @@ class ExtractArchiveService : Service() {
                 return ISequentialOutStream { data -> data.size }
             }
 
-            val isSymLink = java.lang.Boolean.TRUE == inArchive.getProperty(p0, PropID.SYM_LINK)
-            val isHardLink = inArchive.getProperty(p0, PropID.HARD_LINK) != null
-            if (isSymLink || isHardLink) {
+            if (SevenZipExtractHelper.isArchiveLink(inArchive, p0)) {
                 return ISequentialOutStream { data -> data.size }
             }
 
             val rawPath: String? = inArchive.getStringProperty(p0, PropID.PATH)
             val isDir: Boolean = java.lang.Boolean.TRUE == inArchive.getProperty(p0, PropID.IS_FOLDER)
 
-            val safePath = if (rawPath.isNullOrBlank()) {
-                FileUtils.fallbackArchiveEntryName(archiveName)
-            } else {
-                FileUtils.sanitizeRelativePath(rawPath)
-            }
-
-            val targetFile = File(dstDir, safePath)
+            val targetFile = SevenZipExtractHelper.resolveTargetFile(
+                rawPath = rawPath,
+                isDir = isDir,
+                dstDir = dstDir,
+                dstDirCanonicalPath = dstDirCanonicalPath,
+                archiveName = archiveName
+            )
             this.currentUnpackedFile = targetFile
-
-            val fileCanonical = targetFile.canonicalPath
-            if (!fileCanonical.startsWith(dstDirCanonicalPath + File.separator) && fileCanonical != dstDirCanonicalPath) {
-                throw SevenZipException("Zip Slip detected: $rawPath")
-            }
 
             if (isDir) {
                 targetFile.mkdirs()

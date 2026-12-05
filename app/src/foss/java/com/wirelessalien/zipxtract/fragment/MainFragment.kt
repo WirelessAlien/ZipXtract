@@ -453,6 +453,15 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             }
         }
 
+        parentFragmentManager.setFragmentResultListener(
+            MultiRenameBottomSheetDialogFragment.REQUEST_KEY,
+            viewLifecycleOwner
+        ) { _, result ->
+            if (result.getBoolean(MultiRenameBottomSheetDialogFragment.EXTRA_RENAMED, false)) {
+                refreshAfterRename()
+            }
+        }
+
         binding.swipeRefreshLayout.setOnRefreshListener {
             updateStorageInfo(currentPath ?: Environment.getExternalStorageDirectory().absolutePath)
             if (isSearchActive) {

@@ -43,6 +43,7 @@ import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.ArchiveOpenMultipart7zCallback
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.model.DirectoryInfo
@@ -397,32 +398,20 @@ class ExtractMultipart7zService : Service() {
                 return ISequentialOutStream { data -> data.size }
             }
 
-            val symLinkTarget = inArchive.getProperty(p0, PropID.SYM_LINK) as? String
-            val isSymLink = !symLinkTarget.isNullOrEmpty()
-            val hardLinkTarget = inArchive.getProperty(p0, PropID.HARD_LINK) as? String
-            val isHardLink = !hardLinkTarget.isNullOrEmpty()
-            if (isSymLink || isHardLink) {
+            if (SevenZipExtractHelper.isArchiveLink(inArchive, p0)) {
                 return ISequentialOutStream { data -> data.size }
             }
 
             val rawPath: String? = inArchive.getStringProperty(p0, PropID.PATH)
             val isDir: Boolean = java.lang.Boolean.TRUE == inArchive.getProperty(p0, PropID.IS_FOLDER)
 
-            val safePath = if (rawPath.isNullOrBlank()) {
-                FileUtils.fallbackArchiveEntryName(archiveName)
-            } else {
-                FileUtils.sanitizeRelativePath(rawPath)
-            }
-
-            val targetFile = File(dstDir, safePath)
-
-            val fileCanonical = targetFile.canonicalPath
-            if (!fileCanonical.startsWith(dstDirCanonicalPath + File.separator) && fileCanonical != dstDirCanonicalPath) {
-                throw SevenZipException("Zip Slip detected: $rawPath")
-            }
-            if (!isDir && fileCanonical == dstDirCanonicalPath) {
-                throw SevenZipException("Invalid archive entry path: $rawPath")
-            }
+            val targetFile = SevenZipExtractHelper.resolveTargetFile(
+                rawPath = rawPath,
+                isDir = isDir,
+                dstDir = dstDir,
+                dstDirCanonicalPath = dstDirCanonicalPath,
+                archiveName = archiveName
+            )
             this.currentUnpackedFile = targetFile
 
             if (isDir) {

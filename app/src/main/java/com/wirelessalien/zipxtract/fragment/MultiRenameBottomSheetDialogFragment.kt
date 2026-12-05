@@ -24,6 +24,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.core.os.bundleOf
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -239,7 +240,12 @@ class MultiRenameBottomSheetDialogFragment : BottomSheetDialogFragment() {
                         getString(R.string.multi_rename_result_summary, summary.renamedCount)
                     }
                     Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-                    listener?.onBatchRenamed()
+                    val currentListener = listener
+                    if (currentListener != null) {
+                        currentListener.onBatchRenamed()
+                    } else {
+                        parentFragmentManager.setFragmentResult(REQUEST_KEY, bundleOf(EXTRA_RENAMED to true))
+                    }
                     dismiss()
                 }
             } finally {
@@ -262,6 +268,8 @@ class MultiRenameBottomSheetDialogFragment : BottomSheetDialogFragment() {
 
     companion object {
         const val TAG = "MultiRenameBottomSheet"
+        const val REQUEST_KEY = "MultiRenameBottomSheetResult"
+        const val EXTRA_RENAMED = "renamed"
         private const val ARG_FILE_PATHS = "arg_file_paths"
 
         fun newInstance(files: List<File>): MultiRenameBottomSheetDialogFragment {

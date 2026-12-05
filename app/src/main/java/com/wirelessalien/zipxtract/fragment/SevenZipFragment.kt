@@ -726,23 +726,31 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         val path = archivePath ?: return
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(path).name, destinationPath) ?: return
         lifecycleScope.launch {
-            val jobId = withContext(Dispatchers.IO) {
-                fileOperationsDao.addFilesForJob(listOf(path))
-            }
+            var serviceStarted = false
+            try {
+                val jobId = withContext(Dispatchers.IO) {
+                    fileOperationsDao.addFilesForJob(listOf(path))
+                }
 
-            if (!isAdded) return@launch
+                if (!isAdded) return@launch
 
-            val itemsToExtract = ArrayList<String>()
-            items.forEach { itemsToExtract.add(it.path) }
-            
-            val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
-                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-                putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
-                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
+                val itemsToExtract = ArrayList<String>()
+                items.forEach { itemsToExtract.add(it.path) }
+
+                val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
+                    putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                    putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                    putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                    putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
+                }
+                ContextCompat.startForegroundService(requireContext(), intent)
+                serviceStarted = true
+            } finally {
+                if (!serviceStarted) {
+                    OngoingTaskManager.clearTask()
+                }
             }
-            ContextCompat.startForegroundService(requireContext(), intent)
         }
     }
 
