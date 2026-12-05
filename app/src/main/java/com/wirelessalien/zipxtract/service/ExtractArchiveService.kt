@@ -339,7 +339,7 @@ class ExtractArchiveService : Service() {
                 }
             }
 
-            val baseFileName = file.name.substring(0, file.name.lastIndexOf('.'))
+            val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
             var newFileName = baseFileName
             var destinationDir = File(parentDir, newFileName)
             var counter = 1
@@ -712,7 +712,7 @@ class ExtractArchiveService : Service() {
             }
         }
 
-        val baseFileName = file.name.substring(0, file.name.lastIndexOf('.'))
+        val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
         var newFileName = baseFileName
         var destinationDir = File(parentDir, newFileName)
         var counter = 1
@@ -753,7 +753,7 @@ class ExtractArchiveService : Service() {
                             var n: Int
                             while (tarInput.read(buffer).also { n = it } != -1) {
                                 if (extractionJob?.isActive == false) {
-                                    return
+                                    throw IOException("Cancelled")
                                 }
                                 output.write(buffer, 0, n)
                                 bytesRead += n
@@ -835,7 +835,7 @@ class ExtractArchiveService : Service() {
                 }
             }
 
-            val baseFileName = file.name.substring(0, file.name.lastIndexOf('.'))
+            val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
             var newFileName = baseFileName
             var finalDestinationDir = File(parentDir, newFileName)
             var counter = 1
@@ -858,14 +858,29 @@ class ExtractArchiveService : Service() {
                     val normalized = header.fileName.replace("\\", "/").removeSuffix("/")
                     itemsSet.contains(normalized) || itemsSet.any { selected -> normalized.startsWith("$selected/") }
                 }
+                if (headersToExtract.isEmpty()) {
+                    val errorMessage = getString(R.string.general_error_msg)
+                    showErrorNotification(errorMessage)
+                    EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+                    return
+                }
                 validateZipEntries(headersToExtract, finalDestinationDir, bypassLimits = bypassZipLimits)
                 finalDestinationDir.mkdirs()
+                for (fileHeader in headersToExtract) {
+                    if (fileHeader.isDirectory) {
+                        val destFile = File(finalDestinationDir, fileHeader.fileName)
+                        val directoryPath = destFile.path
+                        val lastModified = if (fileHeader.lastModifiedTime > 0) fileHeader.lastModifiedTimeEpoch else System.currentTimeMillis()
+                        directories.add(DirectoryInfo(directoryPath, lastModified))
+                    }
+                }
+                val totalUncompressedSize = headersToExtract.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
                 var cumulativeBytesWritten = 0L
-                for (header in headersToExtract) {
+                var lastProgress = -1
+                for ((index, header) in headersToExtract.withIndex()) {
                     zipFile.extractFile(header, finalDestinationDir.absolutePath, unzipParameters)
 
                     progressMonitor = zipFile.progressMonitor
-                    var lastProgress = -1
                     while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
                         ZipSecurityHelper.checkRuntimeLimits(
                             cumulativeBytesWritten + progressMonitor!!.workCompleted,
@@ -876,7 +891,11 @@ class ExtractArchiveService : Service() {
                             abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError)
                         }
                         if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
-                            val percentDone = (progressMonitor!!.percentDone)
+                            val percentDone = if (totalUncompressedSize > 0L) {
+                                (((cumulativeBytesWritten + progressMonitor!!.workCompleted) * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                            } else {
+                                ((index * 100 + progressMonitor!!.percentDone) / headersToExtract.size).coerceIn(0, 100)
+                            }
                             if (percentDone > lastProgress) {
                                 lastProgress = percentDone
                                 updateProgress(percentDone)

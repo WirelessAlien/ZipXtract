@@ -1150,7 +1150,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     fun toggleSelection(position: Int) {
-        val file = adapter.files[position].file
+        val file = adapter.getItem(position)?.file ?: return
         if (selectedFiles.contains(file)) {
             selectedFiles.remove(file)
         } else {
@@ -2089,7 +2089,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     private fun selectAllFiles() {
         for (i in 0 until adapter.itemCount) {
-            val file = adapter.files[i].file
+            val file = adapter.getItem(i)?.file ?: continue
             if (!selectedFiles.contains(file)) {
                 selectedFiles.add(file)
                 adapter.toggleSelection(i)
@@ -2101,7 +2101,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     private fun invertSelection() {
         for (i in 0 until adapter.itemCount) {
-            val file = adapter.files[i].file
+            val file = adapter.getItem(i)?.file ?: continue
             if (selectedFiles.contains(file)) {
                 selectedFiles.remove(file)
             } else {

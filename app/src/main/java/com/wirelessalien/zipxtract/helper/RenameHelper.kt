@@ -285,6 +285,13 @@ object RenameHelper {
 
         // Phase 2: Move all staged/direct files to their final targets
         for ((original, current, target) in staged) {
+            if (target.exists()) {
+                if (current != original) {
+                    current.renameTo(original)
+                }
+                failedCount++
+                continue
+            }
             if (current.renameTo(target)) {
                 renamedCount++
                 affectedPaths.add(original.absolutePath)
@@ -355,22 +362,27 @@ object RenameHelper {
         counter: Int,
         dateStr: String
     ): String {
-        val counterRegex = Regex("\\{n(?::(\\d+))?\\}")
-        var result = pattern
-            .replace("{name}", baseName)
-            .replace("{ext}", ext)
-            .replace("{date}", dateStr)
-
-        result = counterRegex.replace(result) { match ->
-            val widthStr = match.groupValues[1]
-            if (widthStr.isNotEmpty()) {
-                val width = widthStr.toIntOrNull()?.coerceIn(1, 10) ?: 1
-                counter.toString().padStart(width, '0')
-            } else {
-                counter.toString()
+        val tokenRegex = Regex("\\{name\\}|\\{ext\\}|\\{date\\}|\\{n(?::(\\d+))?\\}")
+        return tokenRegex.replace(pattern) { match ->
+            when (match.value) {
+                "{name}" -> baseName
+                "{ext}" -> ext
+                "{date}" -> dateStr
+                else -> {
+                    val widthStr = match.groupValues[1]
+                    if (widthStr.isNotEmpty()) {
+                        val width = widthStr.toIntOrNull()?.coerceIn(1, 10) ?: 1
+                        if (counter < 0) {
+                            "-" + (-counter.toLong()).toString().padStart((width - 1).coerceAtLeast(1), '0')
+                        } else {
+                            counter.toString().padStart(width, '0')
+                        }
+                    } else {
+                        counter.toString()
+                    }
+                }
             }
         }
-        return result
     }
 
     private fun applyCaseTransform(text: String, transform: CaseTransform): String {

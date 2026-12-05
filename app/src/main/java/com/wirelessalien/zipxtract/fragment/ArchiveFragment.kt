@@ -156,8 +156,6 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     }
 
     private fun navigateToParentDir(parentDir: File) {
-        val mainActivity = activity as? MainActivity
-        mainActivity?.selectTab(0)
         val fragment = MainFragment().apply {
             arguments = Bundle().apply {
                 putString(MainFragment.ARG_DIRECTORY_PATH, parentDir.absolutePath)
@@ -165,8 +163,10 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         }
         parentFragmentManager.beginTransaction()
             .replace(R.id.container, fragment)
-            .addToBackStack(null)
             .commit()
+        parentFragmentManager.executePendingTransactions()
+        val mainActivity = activity as? MainActivity
+        mainActivity?.selectTab(0)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

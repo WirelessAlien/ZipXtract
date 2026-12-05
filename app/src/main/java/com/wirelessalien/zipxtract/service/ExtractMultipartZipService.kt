@@ -106,6 +106,12 @@ class ExtractMultipartZipService : Service() {
 
         if (jobId.isNullOrEmpty() && directFilePath.isNullOrEmpty()) {
             if (extractionJob?.isActive != true) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIFICATION_ID, createNotification(0))
+                }
+                stopForegroundService()
                 stopSelf(startId)
             }
             return START_NOT_STICKY

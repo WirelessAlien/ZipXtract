@@ -156,13 +156,15 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
         }
 
         override fun onClick(v: View?) {
+            val position = bindingAdapterPosition
+            if (position == RecyclerView.NO_POSITION) return
             if (v?.id == R.id.card_view || v?.id == R.id.file_icon || v?.id == R.id.file_extension) {
                 if (mainFragment != null && mainFragment.actionMode == null) {
                     HapticHelper.performLongPress(v)
-                    mainFragment.startActionMode(bindingAdapterPosition)
+                    mainFragment.startActionMode(position)
                 } else if (mainFragment != null) {
                     HapticHelper.performContextClick(v)
-                    mainFragment.toggleSelection(bindingAdapterPosition)
+                    mainFragment.toggleSelection(position)
                     if (mainFragment.getSelectedItemCount() == 0) {
                         mainFragment.actionMode?.finish()
                     }
@@ -170,19 +172,22 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
             } else {
                 if (mainFragment?.actionMode != null) {
                     HapticHelper.performContextClick(v)
-                    mainFragment.toggleSelection(bindingAdapterPosition)
+                    mainFragment.toggleSelection(position)
                     if (mainFragment.getSelectedItemCount() == 0) {
                         mainFragment.actionMode?.finish()
                     }
                 } else {
-                    onItemClickListener?.onItemClick(filteredFiles[bindingAdapterPosition].file)
+                    val fileItem = filteredFiles.getOrNull(position) ?: return
+                    onItemClickListener?.onItemClick(fileItem.file)
                 }
             }
         }
 
         override fun onLongClick(v: View?): Boolean {
+            val position = bindingAdapterPosition
+            if (position == RecyclerView.NO_POSITION) return false
             HapticHelper.performLongPress(v)
-            mainFragment?.startActionMode(bindingAdapterPosition)
+            mainFragment?.startActionMode(position)
             return true
         }
     }
@@ -317,6 +322,8 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
             else -> String.format("%.2f GB", bytes.toFloat() / gigabyte)
         }
     }
+
+    fun getItem(position: Int): FileItem? = filteredFiles.getOrNull(position)
 
     override fun getItemCount(): Int {
         return filteredFiles.size
