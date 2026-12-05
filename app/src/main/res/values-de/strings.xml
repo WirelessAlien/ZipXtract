@@ -194,9 +194,7 @@
     <string name="update_mode_update_add_desc">Fügt neue Dateien hinzu und ersetzt nur ältere Dateien im Archiv</string>
     <string name="update_mode_freshen_desc">Ersetzt nur ältere Dateien, die bereits im Archiv vorhanden sind</string>
     <string name="update_mode_synchronize_desc">Wie Aktualisieren und hinzufügen, entfernt aber Archivdateien, die in den hinzugefügten Ordnern fehlen</string>
-    <string name="split_to_volumes">In Teilarchive aufteilen (optional)</string>
-    <string name="split_to_volumes_helper">Größe in Byte oder mit k, m oder g, zum Beispiel 100m oder 4g</string>
+    <string name="split_to_volumes">In Teilarchive aufteilen</string>
     <string name="password_cannot_be_empty">Geben Sie ein Passwort ein</string>
-    <string name="invalid_volume_size">Geben Sie eine Größe wie 100m, 4g, 500k oder eine Anzahl von Bytes ein</string>
     <string name="seven_z_too_many_volumes">Zu viele Teilarchive (%1$d). Das Limit ist %2$d. Verwenden Sie eine größere Teilarchivgröße.</string>
 </resources>

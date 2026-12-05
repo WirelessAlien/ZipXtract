@@ -342,25 +342,64 @@
                             android:textSize="12sp"
                             android:layout_marginTop="-5dp"/>
 
-                        <com.google.android.material.textfield.TextInputLayout
-                            android:id="@+id/volumeSizeInputLayout"
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/splitVolumesSwitch"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="16dp"
-                            android:hint="@string/split_to_volumes"
-                            app:helperText="@string/split_to_volumes_helper"
-                            app:boxCornerRadiusTopStart="10dp"
-                            app:boxCornerRadiusTopEnd="10dp"
-                            app:boxCornerRadiusBottomStart="10dp"
-                            app:boxCornerRadiusBottomEnd="10dp"
-                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense">
+                            android:text="@string/split_to_volumes"/>
 
-                            <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/volumeSizeEditText"
+                        <LinearLayout
+                            android:id="@+id/splitVolumesContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:inputType="textNoSuggestions"/>
-                        </com.google.android.material.textfield.TextInputLayout>
+                                android:orientation="horizontal">
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/volumeSizeInputLayout"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:layout_marginEnd="8dp"
+                                    app:boxCornerRadiusTopStart="10dp"
+                                    app:boxCornerRadiusTopEnd="10dp"
+                                    app:boxCornerRadiusBottomStart="10dp"
+                                    app:boxCornerRadiusBottomEnd="10dp"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/volumeSizeEditText"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:digits="1234567890"
+                                        android:hint="@string/split_size_mb"
+                                        android:inputType="number"/>
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    app:boxCornerRadiusTopStart="10dp"
+                                    app:boxCornerRadiusTopEnd="10dp"
+                                    app:boxCornerRadiusBottomStart="10dp"
+                                    app:boxCornerRadiusBottomEnd="10dp"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense.ExposedDropdownMenu">
+
+                                    <AutoCompleteTextView
+                                        android:id="@+id/volumeSizeUnitAutoComplete"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:inputType="none"
+                                        android:minWidth="80dp"/>
+                                </com.google.android.material.textfield.TextInputLayout>
+                            </LinearLayout>
+                        </LinearLayout>
                     </LinearLayout>
 
                 </LinearLayout>

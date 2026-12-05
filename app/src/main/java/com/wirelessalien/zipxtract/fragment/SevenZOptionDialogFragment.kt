@@ -28,6 +28,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.isGone
@@ -44,7 +45,6 @@ import com.wirelessalien.zipxtract.databinding.SevenZOptionDialogBinding
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.PathUtils
-import com.wirelessalien.zipxtract.service.SevenZVolumeSplitter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -367,6 +367,23 @@ class SevenZOptionDialogFragment : DialogFragment() {
             }
         }
 
+        val volumeSizeUnits = arrayOf("KB", "MB", "GB")
+        val volumeSizeUnitAdapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            volumeSizeUnits
+        )
+        binding.volumeSizeUnitAutoComplete.setAdapter(volumeSizeUnitAdapter)
+        binding.volumeSizeUnitAutoComplete.setText(volumeSizeUnits[1], false)
+
+        binding.splitVolumesSwitch.setOnCheckedChangeListener { _, isChecked ->
+            binding.splitVolumesContainer.visibility = if (isChecked) View.VISIBLE else View.GONE
+            if (!isChecked) {
+                binding.volumeSizeEditText.text?.clear()
+                binding.volumeSizeEditText.error = null
+            }
+        }
+
         val mainFragment = parentFragmentManager.findFragmentById(R.id.container) as? MainFragment
 
         binding.okButton.setOnClickListener {
@@ -405,19 +422,38 @@ class SevenZOptionDialogFragment : DialogFragment() {
             val destinationPath = binding.outputPathInput.text.toString()
             val headerEncryption = binding.headerEncryptionSwitch.isChecked && password.isNotBlank()
 
-            val volumeSizeText = binding.volumeSizeEditText.text.toString().trim()
             var volumeSizeBytes = 0L
-            if (volumeSizeText.isNotEmpty()) {
-                volumeSizeBytes = SevenZVolumeSplitter.parseSize(volumeSizeText) ?: run {
+            if (binding.splitVolumesSwitch.isChecked) {
+                fun failVolumeSize(): Nothing? {
                     if (binding.advancedSettingsContainer.visibility != View.VISIBLE) {
                         binding.advancedSettingsContainer.visibility = View.VISIBLE
                         binding.advancedSettingsChevron.rotation = 180f
                     }
-                    binding.volumeSizeInputLayout.error = getString(R.string.invalid_volume_size)
+                    binding.volumeSizeEditText.error = getString(R.string.invalid_value)
+                    return null
+                }
+
+                val volumeSizeText = binding.volumeSizeEditText.text.toString().trim()
+                val volumeSizeNumber = volumeSizeText.toLongOrNull()
+                if (volumeSizeNumber == null || volumeSizeNumber <= 0L) {
+                    failVolumeSize()
+                    return@setOnClickListener
+                }
+                val unit = binding.volumeSizeUnitAutoComplete.text.toString()
+                val multiplier = when (unit) {
+                    "KB" -> 1024L
+                    "MB" -> 1024L * 1024
+                    "GB" -> 1024L * 1024 * 1024
+                    else -> 1024L
+                }
+                volumeSizeBytes = try {
+                    Math.multiplyExact(volumeSizeNumber, multiplier)
+                } catch (e: ArithmeticException) {
+                    failVolumeSize()
                     return@setOnClickListener
                 }
             }
-            binding.volumeSizeInputLayout.error = null
+            binding.volumeSizeEditText.error = null
 
             mainFragment?.startSevenZService(
                 password.ifBlank { null },

@@ -194,9 +194,7 @@
     <string name="update_mode_update_add_desc">Yeni dosyaları ekler ve arşivdeki yalnızca daha eski dosyaları değiştirir</string>
     <string name="update_mode_freshen_desc">Arşivde zaten bulunan yalnızca daha eski dosyaları değiştirir</string>
     <string name="update_mode_synchronize_desc">Güncelle ve ekle ile aynıdır, ayrıca eklenen klasörlerde bulunmayan arşiv dosyalarını siler</string>
-    <string name="split_to_volumes">Ciltlere böl (isteğe bağlı)</string>
-    <string name="split_to_volumes_helper">Bayt cinsinden boyut veya k, m ya da g ile, örneğin 100m veya 4g</string>
+    <string name="split_to_volumes">Ciltlere böl</string>
     <string name="password_cannot_be_empty">Bir parola girin</string>
-    <string name="invalid_volume_size">100m, 4g, 500k gibi bir boyut veya bayt sayısı girin</string>
     <string name="seven_z_too_many_volumes">Çok fazla cilt (%1$d). Sınır %2$d. Daha büyük bir cilt boyutu kullanın.</string>
 </resources>

@@ -346,9 +346,7 @@
     <string name="update_mode_update_add_desc">Adds new files and replaces only older files in the archive</string>
     <string name="update_mode_freshen_desc">Replaces only older files that already exist in the archive</string>
     <string name="update_mode_synchronize_desc">Same as update and add, and removes archive files missing from the added folders</string>
-    <string name="split_to_volumes">Split to volumes (optional)</string>
-    <string name="split_to_volumes_helper">Size in bytes, or with k, m or g, for example 100m or 4g</string>
+    <string name="split_to_volumes">Split to volumes</string>
     <string name="seven_z_too_many_volumes">Too many volumes (%1$d). The limit is %2$d. Use a larger volume size.</string>
     <string name="password_cannot_be_empty">Enter a password</string>
-    <string name="invalid_volume_size">Enter a size like 100m, 4g, 500k or a number of bytes</string>
 </resources>

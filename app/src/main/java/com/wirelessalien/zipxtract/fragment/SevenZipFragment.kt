@@ -50,13 +50,16 @@ import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.chip.Chip
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.adapter.ArchiveItemAdapter
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.databinding.BottomSheetOptionBinding
+import com.wirelessalien.zipxtract.databinding.DialogUpdateModeBinding
 import com.wirelessalien.zipxtract.databinding.FragmentSevenZipBinding
+import com.wirelessalien.zipxtract.databinding.ItemUpdateModeBinding
 import com.wirelessalien.zipxtract.databinding.PasswordInputDialogBinding
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
@@ -605,22 +608,55 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
     }
 
     override fun onFilesSelected(files: List<File>) {
-        val modes = SevenZUpdateMode.entries
-        val labels = arrayOf(
-            "${getString(R.string.update_mode_add_replace)}\n${getString(R.string.update_mode_add_replace_desc)}",
-            "${getString(R.string.update_mode_update_add)}\n${getString(R.string.update_mode_update_add_desc)}",
-            "${getString(R.string.update_mode_freshen)}\n${getString(R.string.update_mode_freshen_desc)}",
-            "${getString(R.string.update_mode_synchronize)}\n${getString(R.string.update_mode_synchronize_desc)}"
+        val options = listOf(
+            Triple(SevenZUpdateMode.ADD_REPLACE, R.string.update_mode_add_replace, R.string.update_mode_add_replace_desc),
+            Triple(SevenZUpdateMode.UPDATE_ADD, R.string.update_mode_update_add, R.string.update_mode_update_add_desc),
+            Triple(SevenZUpdateMode.FRESHEN, R.string.update_mode_freshen, R.string.update_mode_freshen_desc),
+            Triple(SevenZUpdateMode.SYNCHRONIZE, R.string.update_mode_synchronize, R.string.update_mode_synchronize_desc)
         )
-        var selected = 0
-        MaterialAlertDialogBuilder(requireContext())
+        val dialogBinding = DialogUpdateModeBinding.inflate(layoutInflater)
+        val context = requireContext()
+        val colorPrimary = MaterialColors.getColor(dialogBinding.root, androidx.appcompat.R.attr.colorPrimary)
+        val colorOutline = MaterialColors.getColor(dialogBinding.root, com.google.android.material.R.attr.colorOutlineVariant)
+        val colorSelectedBg = MaterialColors.getColor(dialogBinding.root, com.google.android.material.R.attr.colorSecondaryContainer)
+        val colorUnselectedBg = MaterialColors.getColor(dialogBinding.root, com.google.android.material.R.attr.colorSurface)
+        val selectedStrokePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.5f, resources.displayMetrics).toInt()
+        val unselectedStrokePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, resources.displayMetrics).toInt()
+
+        var selectedMode = SevenZUpdateMode.ADD_REPLACE
+        val itemBindings = mutableListOf<Pair<SevenZUpdateMode, ItemUpdateModeBinding>>()
+
+        fun updateSelection(mode: SevenZUpdateMode) {
+            selectedMode = mode
+            itemBindings.forEach { (itemMode, itemBinding) ->
+                val isSelected = itemMode == mode
+                itemBinding.updateModeRadio.isChecked = isSelected
+                itemBinding.updateModeCard.strokeColor = if (isSelected) colorPrimary else colorOutline
+                itemBinding.updateModeCard.strokeWidth = if (isSelected) selectedStrokePx else unselectedStrokePx
+                itemBinding.updateModeCard.setCardBackgroundColor(if (isSelected) colorSelectedBg else colorUnselectedBg)
+            }
+        }
+
+        options.forEach { (mode, titleRes, descRes) ->
+            val itemBinding = ItemUpdateModeBinding.inflate(layoutInflater, dialogBinding.updateModeContainer, false)
+            itemBinding.updateModeTitle.setText(titleRes)
+            itemBinding.updateModeDescription.setText(descRes)
+            itemBinding.updateModeCard.setOnClickListener {
+                updateSelection(mode)
+            }
+            itemBindings.add(mode to itemBinding)
+            dialogBinding.updateModeContainer.addView(itemBinding.root)
+        }
+        updateSelection(selectedMode)
+
+        MaterialAlertDialogBuilder(context, R.style.MaterialDialog)
             .setTitle(getString(R.string.update_mode))
-            .setSingleChoiceItems(labels, selected) { _, which -> selected = which }
+            .setView(dialogBinding.root)
             .setNegativeButton(resources.getString(R.string.cancel)) { dialog, _ ->
                 dialog.dismiss()
             }
             .setPositiveButton(resources.getString(R.string.add)) { _, _ ->
-                addFilesToArchive(files, modes[selected])
+                addFilesToArchive(files, selectedMode)
             }
             .show()
     }
