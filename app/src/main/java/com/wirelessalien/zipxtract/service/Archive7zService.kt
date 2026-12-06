@@ -53,6 +53,7 @@ import kotlinx.coroutines.cancel
 import net.sf.sevenzipjbinding.ICryptoGetTextPassword
 import net.sf.sevenzipjbinding.IOutCreateCallback
 import net.sf.sevenzipjbinding.IOutItem7z
+import net.sf.sevenzipjbinding.IOutStream
 import net.sf.sevenzipjbinding.ISequentialInStream
 import net.sf.sevenzipjbinding.SevenZip
 import net.sf.sevenzipjbinding.SevenZipException
@@ -201,6 +202,7 @@ class Archive7zService : Service() {
 
         // Archive file of this run (new name, never an existing file) and whether it was written completely.
         var createdFile: File? = null
+        var volumedOutStream: VolumedOutStream? = null
         var completed = false
         try {
             val firstFile = File(filesToArchive.first())
@@ -230,7 +232,7 @@ class Archive7zService : Service() {
             }
 
             // A stored archive (level 0, solid, names readable) is about as large as its input, so the volume
-            // limit can be checked before compressing. Other settings are checked after compression.
+            // limit can be checked before compressing. Other settings are checked while streaming volumes.
             val storedOnly = compressionLevel == 0 && solid && !(!password.isNullOrEmpty() && headerEncryption)
             if (volumeSize > 0 && storedOnly) {
                 val count = SevenZVolumeSplitter.volumeCount(
@@ -242,14 +244,25 @@ class Archive7zService : Service() {
             var sevenZFile = File(parentDir, "$archiveName.7z")
             var counter = 1
 
-            while (sevenZFile.exists() || SevenZVolumeSplitter.volumeFile(sevenZFile, 1).exists()) {
+            while (sevenZFile.exists() || (volumeSize > 0 && SevenZVolumeSplitter.hasAnyVolume(sevenZFile))) {
                 sevenZFile = File(parentDir, "$archiveName ($counter).7z")
                 counter++
             }
 
-            createdFile = sevenZFile
+            val singleRaf: RandomAccessFile?
+            val outStream: IOutStream
+            if (volumeSize > 0) {
+                singleRaf = null
+                val stream = VolumedOutStream(sevenZFile, volumeSize) { archiveJob?.isActive == false }
+                volumedOutStream = stream
+                outStream = stream
+            } else {
+                createdFile = sevenZFile
+                singleRaf = RandomAccessFile(sevenZFile, "rw")
+                outStream = RandomAccessFileOutStream(singleRaf)
+            }
 
-            RandomAccessFile(sevenZFile, "rw").use { raf ->
+            try {
                 val outArchive = SevenZip.openOutArchive7z()
 
                 if (!password.isNullOrEmpty() && headerEncryption) {
@@ -268,7 +281,7 @@ class Archive7zService : Service() {
 
                 try {
                     outArchive.createArchive(
-                        RandomAccessFileOutStream(raf), filesToArchive.size,
+                        outStream, filesToArchive.size,
                         object : IOutCreateCallback<IOutItem7z>, ICryptoGetTextPassword {
                             override fun cryptoGetTextPassword(): String? {
                                 return password
@@ -331,22 +344,31 @@ class Archive7zService : Service() {
                     openStreams.clear()
                     outArchive.close()
                 }
+            } finally {
+                volumedOutStream?.close()
+                singleRaf?.close()
             }
-            var resultFile = sevenZFile
-            if (volumeSize > 0) {
-                val volumes = SevenZVolumeSplitter.split(sevenZFile, volumeSize) { archiveJob?.isActive == false }
+            val resultFile = if (volumedOutStream != null) {
+                val volumes = volumedOutStream.volumes
                 volumes.forEach { scanForNewFile(it) }
-                resultFile = volumes.first()
+                volumes.first()
             } else {
-                scanForNewFile(resultFile)
+                scanForNewFile(sevenZFile)
+                sevenZFile
             }
             completed = true
             stopForegroundService()
             showCompletionNotification(resultFile)
             EventBus.emit(AppEvent.ArchiveComplete(resultFile.parent, currentTaskId))
         } catch (e: SevenZipException) {
-            if (ExtractionSupport.isCancelled(e) || archiveJob?.isActive == false) {
+            val tooMany = SevenZVolumeSplitter.tooManyVolumesOf(e)
+            if (tooMany != null) {
+                val message = getString(R.string.seven_z_too_many_volumes, tooMany.count, tooMany.limit)
+                showErrorNotification(message)
+                EventBus.emit(AppEvent.ArchiveError(message, currentTaskId))
+            } else if (ExtractionSupport.isCancelled(e) || archiveJob?.isActive == false) {
                 EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
+                stopForegroundService()
             } else {
                 e.printStackTrace()
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
@@ -359,6 +381,7 @@ class Archive7zService : Service() {
         } catch (e: IOException) {
             if (e.message == "Cancelled") {
                 EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
+                stopForegroundService()
                 return
             }
             e.printStackTrace()
@@ -369,7 +392,10 @@ class Archive7zService : Service() {
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         } finally {
-            if (!completed) createdFile?.delete()
+            if (!completed) {
+                createdFile?.delete()
+                volumedOutStream?.deleteVolumes()
+            }
             filesDir.deleteRecursively()
         }
     }

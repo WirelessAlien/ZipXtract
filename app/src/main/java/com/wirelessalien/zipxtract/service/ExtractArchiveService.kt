@@ -815,6 +815,7 @@ class ExtractArchiveService : Service() {
                                 if (extractionJob?.isActive == false) {
                                     ExtractionSupport.discard(destinationDir)
                                     EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                                    stopForegroundService()
                                     return
                                 }
                                 output.write(buffer, 0, n)
@@ -841,6 +842,7 @@ class ExtractArchiveService : Service() {
             if (e.message == "Cancelled" || extractionJob?.isActive == false) {
                 ExtractionSupport.discard(destinationDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                stopForegroundService()
                 return
             }
             e.printStackTrace()
@@ -852,6 +854,7 @@ class ExtractArchiveService : Service() {
             } catch (c: CancellationException) {
                 ExtractionSupport.discard(destinationDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                stopForegroundService()
                 return
             }
             ExtractionSupport.discard(destinationDir)

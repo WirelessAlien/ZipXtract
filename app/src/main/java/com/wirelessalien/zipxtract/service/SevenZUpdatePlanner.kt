@@ -39,8 +39,8 @@ enum class SevenZUpdateMode {
 /** Existing archive entry. [modified] is in epoch milliseconds, or null if unknown. */
 data class SevenZExistingItem(val index: Int, val path: String, val isDir: Boolean, val modified: Long?)
 
-/** File to add. [path] is the path inside the archive. */
-data class SevenZSourceEntry(val path: String, val modified: Long)
+/** File or directory to add. [path] is the path inside the archive. */
+data class SevenZSourceEntry(val path: String, val modified: Long, val isDir: Boolean = false)
 
 /** Result: archive indices to drop and indices into the source list to add. */
 data class SevenZUpdatePlan(val removeIndices: List<Int>, val addSourceIndices: List<Int>)
@@ -58,29 +58,67 @@ object SevenZUpdatePlanner {
         roots: List<String> = emptyList(),
         sourcePaths: Set<String> = emptySet()
     ): SevenZUpdatePlan {
-        val byPath = existing.groupBy { normalize(it.path) }
+        val normalizedExisting = existing.map { it to normalize(it.path) }
+        val byPath = normalizedExisting.groupBy({ it.second }, { it.first })
+        val existingPrefixes = HashSet<String>()
+        for ((_, normPath) in normalizedExisting) {
+            var slash = normPath.indexOf('/')
+            while (slash > 0) {
+                existingPrefixes.add(normPath.substring(0, slash))
+                slash = normPath.indexOf('/', slash + 1)
+            }
+        }
         val remove = sortedSetOf<Int>()
         val add = mutableListOf<Int>()
+
+        fun removeDescendants(dirPath: String) {
+            if (dirPath !in existingPrefixes) return
+            val prefix = "$dirPath/"
+            for ((item, normPath) in normalizedExisting) {
+                if (normPath.startsWith(prefix)) remove.add(item.index)
+            }
+        }
+
+        fun removeConflictingFileAncestors(path: String) {
+            var slash = path.indexOf('/')
+            while (slash > 0) {
+                val ancestor = path.substring(0, slash)
+                byPath[ancestor].orEmpty().filter { !it.isDir }.forEach { remove.add(it.index) }
+                slash = path.indexOf('/', slash + 1)
+            }
+        }
+
         source.forEachIndexed { i, entry ->
-            val matches = byPath[normalize(entry.path)].orEmpty().filter { !it.isDir }
-            if (matches.isEmpty()) {
-                if (mode != SevenZUpdateMode.FRESHEN) add.add(i)
+            val p = normalize(entry.path)
+            if (p.isEmpty()) return@forEachIndexed
+            val exactMatches = byPath[p].orEmpty()
+            val sameTypeMatches = exactMatches.filter { it.isDir == entry.isDir }
+            val conflictingTypeMatches = exactMatches.filter { it.isDir != entry.isDir }
+
+            if (sameTypeMatches.isEmpty()) {
+                if (mode == SevenZUpdateMode.FRESHEN) return@forEachIndexed
+                conflictingTypeMatches.forEach { remove.add(it.index) }
+                if (!entry.isDir) removeDescendants(p)
+                removeConflictingFileAncestors(p)
+                add.add(i)
                 return@forEachIndexed
             }
+
             val replace = when (mode) {
                 SevenZUpdateMode.ADD_REPLACE -> true
-                else -> matches.any { isNewer(entry.modified, it.modified) }
+                else -> sameTypeMatches.any { isNewer(entry.modified, it.modified) }
             }
             if (replace) {
-                matches.forEach { remove.add(it.index) }
+                exactMatches.forEach { remove.add(it.index) }
+                if (!entry.isDir) removeDescendants(p)
+                removeConflictingFileAncestors(p)
                 add.add(i)
             }
         }
         if (mode == SevenZUpdateMode.SYNCHRONIZE) {
             val normalizedSource = sourcePaths.map { normalize(it) }.toSet()
             val normalizedRoots = roots.map { normalize(it) }
-            for (item in existing) {
-                val p = normalize(item.path)
+            for ((item, p) in normalizedExisting) {
                 val underRoot = normalizedRoots.any { p.startsWith("$it/") }
                 if (underRoot && p !in normalizedSource) remove.add(item.index)
             }

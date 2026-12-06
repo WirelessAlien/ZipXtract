@@ -229,8 +229,11 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                             passwordPromptedForUpdate = false
                         }
                         binding.progressBar.visibility = View.GONE
-                        Toast.makeText(requireContext(),
-                            getString(R.string.error_updating_archive), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            requireContext(),
+                            event.errorMessage?.takeIf { it.isNotBlank() } ?: getString(R.string.error_updating_archive),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     is AppEvent.ExtractionLimitExceeded -> {
                         ZipLimitOverrideHelper.showOverrideDialog(

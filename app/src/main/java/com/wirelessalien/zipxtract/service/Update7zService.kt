@@ -129,6 +129,7 @@ class Update7zService : Service() {
         val closeables = ArrayList<Closeable>()
         var tmpFile: File? = null
         var success = false
+        var errorMessage: String? = null
         val openStreams = ConcurrentHashMap<Int, Closeable>()
         try {
             val inStream = RandomAccessFileInStream(RandomAccessFile(archivePath, "r"))
@@ -159,9 +160,6 @@ class Update7zService : Service() {
             val outArchive = inArchive.connectedOutArchive7z
             // Keep the file names encrypted in the updated archive.
             if (headerEncrypted && updatePassword != null) outArchive.setHeaderEncryption(true)
-            tmpFile = File.createTempFile("7z-update", ".tmp")
-            val outStream = RandomAccessFileOutStream(RandomAccessFile(tmpFile, "rw"))
-            closeables.add(outStream)
 
             val itemsToRemoveIndices = mutableListOf<Int>()
             if (itemsToRemovePaths != null) {
@@ -177,7 +175,7 @@ class Update7zService : Service() {
                 }
             }
             var filesToAdd = if (itemsToAdd != null) {
-                getFilesToAdd(itemsToAdd)
+                SevenZUpdateSupport.collectFilesToAdd(itemsToAdd)
             } else {
                 emptyList()
             }
@@ -193,7 +191,7 @@ class Update7zService : Service() {
                 val plan = SevenZUpdatePlanner.plan(
                     updateMode,
                     existingItems,
-                    filesToAdd.map { SevenZSourceEntry(it.second, it.first.lastModified()) },
+                    filesToAdd.map { SevenZSourceEntry(it.second, it.first.lastModified(), it.first.isDirectory) },
                     roots = itemsToAdd.filter { File(it.first).isDirectory }.mapNotNull { it.second },
                     sourcePaths = getSourcePaths(itemsToAdd)
                 )
@@ -205,9 +203,20 @@ class Update7zService : Service() {
             itemsToRemoveIndices.sort()
 
             val numToAdd = filesToAdd.size
-            val newCount = inArchive.numberOfItems - itemsToRemoveIndices.size + numToAdd
+            if (itemsToRemoveIndices.isEmpty() && numToAdd == 0) {
+                inArchive.close()
+                closeables.remove(inArchive)
+                inStream.close()
+                closeables.remove(inStream)
+                success = true
+            } else {
+                tmpFile = File.createTempFile("7z-update", ".tmp")
+                val outStream = RandomAccessFileOutStream(RandomAccessFile(tmpFile, "rw"))
+                closeables.add(outStream)
 
-            outArchive.updateItems(outStream, newCount, object : IOutCreateCallback<IOutItem7z>, ICryptoGetTextPassword {
+                val newCount = inArchive.numberOfItems - itemsToRemoveIndices.size + numToAdd
+
+                outArchive.updateItems(outStream, newCount, object : IOutCreateCallback<IOutItem7z>, ICryptoGetTextPassword {
                 override fun cryptoGetTextPassword(): String? = updatePassword
                 override fun setOperationResult(p0: Boolean) {
                     // Defer stream cleanup until updateItems returns to avoid closing active
@@ -277,19 +286,20 @@ class Update7zService : Service() {
                 }
             })
 
-            inArchive.close()
-            closeables.remove(inArchive)
-            inStream.close()
-            closeables.remove(inStream)
-            outStream.close()
-            closeables.remove(outStream)
+                inArchive.close()
+                closeables.remove(inArchive)
+                inStream.close()
+                closeables.remove(inStream)
+                outStream.close()
+                closeables.remove(outStream)
 
-            SevenZUpdateSupport.replaceSafely(tmpFile, File(archivePath))
+                SevenZUpdateSupport.replaceSafely(tmpFile, File(archivePath))
 
-            success = true
+                success = true
+            }
         } catch (e: Exception) {
             e.printStackTrace()
-            EventBus.emit(AppEvent.ArchiveError(e.message))
+            errorMessage = e.message
         } finally {
             for ((_, stream) in openStreams) {
                 try {
@@ -313,8 +323,9 @@ class Update7zService : Service() {
             showCompletionNotification(File(archivePath))
             EventBus.emit(AppEvent.ArchiveComplete(null))
         } else {
-            showErrorNotification(getString(R.string.error_updating_archive))
-            EventBus.emit(AppEvent.ArchiveError(getString(R.string.error_updating_archive)))
+            val message = errorMessage ?: getString(R.string.error_updating_archive)
+            showErrorNotification(message)
+            EventBus.emit(AppEvent.ArchiveError(message))
         }
         stopForegroundService()
     }
@@ -335,25 +346,6 @@ class Update7zService : Service() {
             }
         }
         return paths
-    }
-
-    private fun getFilesToAdd(
-        itemsToAdd: List<Pair<String, String?>>
-    ): List<Pair<File, String>> {
-        val fileList = mutableListOf<Pair<File, String>>()
-        for ((path, name) in itemsToAdd) {
-            val file = File(path)
-            if (file.isDirectory) {
-                file.walkTopDown().filter { it.isFile }.forEach {
-                    val relativePath = it.absolutePath.substring(file.absolutePath.length).removePrefix("/")
-                    val archivePath = if (relativePath.isEmpty()) name else "$name/$relativePath"
-                    fileList.add(Pair(it, archivePath!!))
-                }
-            } else {
-                fileList.add(Pair(file, name!!))
-            }
-        }
-        return fileList
     }
 
     override fun onDestroy() {

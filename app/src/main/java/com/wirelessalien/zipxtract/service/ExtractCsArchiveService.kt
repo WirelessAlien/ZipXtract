@@ -318,11 +318,6 @@ class ExtractCsArchiveService : Service() {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
-        } catch (e: IOException) {
-            ExtractionSupport.discard(destinationDir)
-            e.printStackTrace()
-            showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
             stopForegroundService()
             if (useAppNameDir) {

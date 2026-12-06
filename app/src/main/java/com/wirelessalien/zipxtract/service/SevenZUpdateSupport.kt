@@ -40,13 +40,16 @@ object SevenZUpdateSupport {
         (0 until inArchive.numberOfItems).any { inArchive.getProperty(it, PropID.ENCRYPTED) == true }
 
     /**
-     * Extracts the first encrypted file to nowhere and returns true when 7-Zip reports OK, which
-     * means [password] is correct. Updating with a wrong password would corrupt the archive.
+     * Tests the cheapest non-zero encrypted file (smallest standalone file or earliest file in the
+     * smallest solid block) and returns true when 7-Zip reports OK, which means [password] is
+     * correct. Updating with a wrong password would corrupt the archive.
      */
     fun verifyPassword(inArchive: IInArchive, password: String?): Boolean {
-        val index = (0 until inArchive.numberOfItems).firstOrNull {
+        val encryptedFiles = (0 until inArchive.numberOfItems).filter {
             inArchive.getProperty(it, PropID.ENCRYPTED) == true && inArchive.getProperty(it, PropID.IS_FOLDER) != true
-        } ?: return true
+        }
+        if (encryptedFiles.isEmpty()) return true
+        val index = pickVerificationIndex(inArchive, encryptedFiles)
         var result: ExtractOperationResult? = null
         val callback = object : IArchiveExtractCallback, ICryptoGetTextPassword {
             override fun getStream(i: Int, mode: ExtractAskMode?): ISequentialOutStream? =
@@ -58,11 +61,66 @@ object SevenZUpdateSupport {
             override fun cryptoGetTextPassword(): String? = password
         }
         return try {
-            inArchive.extract(intArrayOf(index), false, callback)
+            inArchive.extract(intArrayOf(index), true, callback)
             result == ExtractOperationResult.OK
         } catch (e: Exception) {
             false
         }
+    }
+
+    internal fun pickVerificationIndex(inArchive: IInArchive, encryptedFiles: List<Int>): Int {
+        val nonZeroSet = encryptedFiles.filter {
+            ((inArchive.getProperty(it, PropID.SIZE) as? Number)?.toLong() ?: 0L) > 0L
+        }.toHashSet()
+        if (nonZeroSet.isEmpty()) return encryptedFiles.first()
+
+        val blockUnpackedCost = HashMap<Any, Long>()
+        var bestIndex = encryptedFiles.first { it in nonZeroSet }
+        var bestCost = Long.MAX_VALUE
+        for (i in 0 until inArchive.numberOfItems) {
+            if (inArchive.getProperty(i, PropID.IS_FOLDER) == true) continue
+            val size = ((inArchive.getProperty(i, PropID.SIZE) as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+            val block = inArchive.getProperty(i, PropID.BLOCK)
+            val cost = if (block != null) {
+                val updated = (blockUnpackedCost[block] ?: 0L) + size
+                blockUnpackedCost[block] = updated
+                updated
+            } else {
+                size
+            }
+            if (i in nonZeroSet && cost < bestCost) {
+                bestCost = cost
+                bestIndex = i
+            }
+        }
+        return bestIndex
+    }
+
+    /**
+     * Collects all files and directories (including empty directories) from [itemsToAdd] as
+     * pairs of `(diskFile, archivePath)`.
+     */
+    fun collectFilesToAdd(itemsToAdd: List<Pair<String, String?>>): List<Pair<File, String>> {
+        val fileList = mutableListOf<Pair<File, String>>()
+        for ((path, name) in itemsToAdd) {
+            if (name == null) continue
+            val baseName = name.replace("\\", "/").trim('/')
+            if (baseName.isEmpty()) continue
+            val file = File(path)
+            if (!file.exists()) continue
+            if (file.isDirectory) {
+                file.walkTopDown().forEach { entry ->
+                    val relativePath = entry.absolutePath.substring(file.absolutePath.length)
+                        .removePrefix(File.separator)
+                        .replace("\\", "/")
+                    val archivePath = if (relativePath.isEmpty()) baseName else "$baseName/$relativePath"
+                    fileList.add(Pair(entry, archivePath))
+                }
+            } else {
+                fileList.add(Pair(file, baseName))
+            }
+        }
+        return fileList
     }
 
     /**
