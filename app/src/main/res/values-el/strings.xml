@@ -6,10 +6,10 @@
     <string name="privacy_policy">Πολιτική απορρήτου</string>
     <string name="source_code">Κώδικα</string>
     <string name="license">Άδεια χρήσης</string>
-    <string name="report_an_issue">Έκθεση ενός θέματος</string>
+    <string name="report_an_issue">Αναφορά προβλήματος</string>
     <string name="about">Σχετικά</string>
-    <string name="grant_access">Grant Access</string>
-    <string name="storage_access_permission_text">Αυτή η εφαρμογή απαιτεί πρόσβαση στην αποθήκευση της συσκευής σας για σωστή λειτουργικότητα. Σας παραθέτουμε τα απαραίτητα δικαιώματα.</string>
+    <string name="grant_access">Παραχώρηση πρόσβασης</string>
+    <string name="storage_access_permission_text">Αυτή η εφαρμογή χρειάζεται πρόσβαση στον αποθηκευτικό χώρο της συσκευής σας για να λειτουργεί σωστά. Παραχωρήστε τα απαραίτητα δικαιώματα.</string>
     <string name="storage_access_title">Αποθήκευση Access Needed</string>
     <string name="storage_access_description">Η ZipXtract απαιτεί άδεια πρόσβασης στην αποθήκευση της συσκευής σας για να βρείτε, να εξαγάγετε και να οργανώσετε αποτελεσματικά τα αρχεία σας.</string>
     <string name="storage_safety_text">Τα αρχεία σας είναι ασφαλή. Αυτή η εφαρμογή δεν έχει άδεια στο διαδίκτυο, οπότε τα δεδομένα δεν μπορούν να μεταφερθούν σε εξωτερικούς διακομιστές.</string>
