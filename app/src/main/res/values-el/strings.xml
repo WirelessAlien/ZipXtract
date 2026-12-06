@@ -1,3 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="folder">Φάκελος</string>
+    <string name="share">Κοινοποίηση συνδέσμου εφαρμογής</string>
+    <string name="share_file">Κοινοποίηση</string>
+    <string name="privacy_policy">Πολιτική απορρήτου</string>
 </resources>
