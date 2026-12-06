@@ -107,11 +107,12 @@ object SevenZVolumeSplitter {
                 }
             }
             if (volumes.sumOf { it.length() } != length) throw IOException("Volume sizes do not add up to the archive size")
-        } catch (e: Exception) {
+            if (isCancelled()) throw IOException("Cancelled")
+            if (!archive.delete()) throw IOException("Could not delete ${archive.name} after splitting")
+        } catch (t: Throwable) {
             volumes.forEach { it.delete() }
-            throw e
+            throw t
         }
-        if (!archive.delete()) throw IOException("Could not delete ${archive.name} after splitting")
         return volumes
     }
 

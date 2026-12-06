@@ -69,6 +69,34 @@ class ArchiveSplitZipService : Service() {
 
     companion object {
         const val NOTIFICATION_ID = 14
+
+        internal fun splitPartPattern(baseName: String): Regex =
+            Regex("^" + Regex.escape(baseName) + "\\.z\\d+$", RegexOption.IGNORE_CASE)
+
+        internal fun resolveOutputZipFile(parentDir: File, archiveName: String): File {
+            val partRegex = Regex("^(.+)\\.z\\d+$", RegexOption.IGNORE_CASE)
+            val occupiedBaseNames = parentDir.listFiles()
+                ?.mapNotNull { partRegex.matchEntire(it.name)?.groupValues?.get(1)?.lowercase() }
+                ?.toHashSet()
+                .orEmpty()
+            var candidate = File(parentDir, "$archiveName.zip")
+            var counter = 1
+            while (candidate.exists() || candidate.nameWithoutExtension.lowercase() in occupiedBaseNames) {
+                candidate = File(parentDir, "$archiveName ($counter).zip")
+                counter++
+            }
+            return candidate
+        }
+
+        internal fun cleanupSplitParts(parentDir: File?, baseName: String?) {
+            if (parentDir == null || baseName == null) return
+            val partPattern = splitPartPattern(baseName)
+            parentDir.listFiles()?.forEach { part ->
+                if (part.isFile && partPattern.matches(part.name)) {
+                    part.delete()
+                }
+            }
+        }
     }
 
     private var archiveJob: Job? = null
@@ -266,12 +294,7 @@ class ArchiveSplitZipService : Service() {
                     parentDir = firstFile.parentFile ?: Environment.getExternalStorageDirectory()
                 }
             }
-            var outputFile = File(parentDir, "$archiveName.zip")
-            var counter = 1
-            while (outputFile.exists() || File(parentDir, "${outputFile.nameWithoutExtension}.z01").exists()) {
-                outputFile = File(parentDir, "$archiveName ($counter).zip")
-                counter++
-            }
+            val outputFile = resolveOutputZipFile(parentDir, archiveName)
             createdFile = outputFile
             createdParentDir = parentDir
             createdBaseName = outputFile.nameWithoutExtension
@@ -330,16 +353,7 @@ class ArchiveSplitZipService : Service() {
                 while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
                     Thread.sleep(25)
                 }
-                val baseName = createdBaseName
-                val dir = createdParentDir
-                if (dir != null && baseName != null) {
-                    val partPattern = Regex("^" + Regex.escape(baseName) + "\\.z\\d+$", RegexOption.IGNORE_CASE)
-                    dir.listFiles()?.forEach { part ->
-                        if (part.isFile && partPattern.matches(part.name)) {
-                            part.delete()
-                        }
-                    }
-                }
+                cleanupSplitParts(createdParentDir, createdBaseName)
                 ExtractionSupport.discard(createdFile)
             }
         }

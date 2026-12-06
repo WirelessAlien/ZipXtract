@@ -17,6 +17,8 @@
 
 package com.wirelessalien.zipxtract
 
+import com.wirelessalien.zipxtract.service.ArchiveBackupPreservedException
+import com.wirelessalien.zipxtract.service.ArchiveSplitZipService
 import com.wirelessalien.zipxtract.service.ExtractionSupport
 import com.wirelessalien.zipxtract.service.SevenZUpdateSupport
 import com.wirelessalien.zipxtract.service.SevenZVolumeSplitter
@@ -46,6 +48,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.BeforeClass
@@ -54,7 +57,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
+import java.lang.reflect.Proxy
 import java.util.Date
 import java.util.Random
 
@@ -364,5 +369,218 @@ class SevenZSupportAndVolumeTest {
                 }
             }
         }
+    }
+
+    private fun fakeInArchive(
+        items: List<Map<PropID, Any?>>,
+        onExtract: (IntArray?, Boolean, IArchiveExtractCallback) -> Unit = { _, _, _ -> }
+    ): IInArchive {
+        return Proxy.newProxyInstance(
+            IInArchive::class.java.classLoader,
+            arrayOf(IInArchive::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "getNumberOfItems" -> items.size
+                "getProperty" -> {
+                    val idx = args!![0] as Int
+                    val prop = args[1] as PropID
+                    items[idx][prop]
+                }
+                "extract" -> {
+                    onExtract(
+                        args!![0] as IntArray?,
+                        args[1] as Boolean,
+                        args[2] as IArchiveExtractCallback
+                    )
+                    null
+                }
+                "close" -> null
+                else -> throw UnsupportedOperationException(method.name)
+            }
+        } as IInArchive
+    }
+
+    @Test
+    fun verifyPasswordProvidesStreamInTestModeAndFailsOnBadResult() {
+        var observedMode: ExtractAskMode? = null
+        var streamWasNonNull = false
+        val archive = fakeInArchive(
+            items = listOf(
+                mapOf(PropID.ENCRYPTED to true, PropID.IS_FOLDER to false, PropID.SIZE to 16L)
+            ),
+            onExtract = { indices, testMode, callback ->
+                assertTrue(testMode)
+                assertArrayEquals(intArrayOf(0), indices)
+                observedMode = ExtractAskMode.TEST
+                val stream = callback.getStream(0, ExtractAskMode.TEST)
+                streamWasNonNull = stream != null
+                callback.prepareOperation(ExtractAskMode.TEST)
+                if (stream != null) {
+                    // Simulate decryption failure when stream is provided (e.g. wrong password)
+                    callback.setOperationResult(ExtractOperationResult.DATAERROR)
+                } else {
+                    // Simulate JBinding skipping item when stream is null
+                    callback.setOperationResult(ExtractOperationResult.OK)
+                }
+            }
+        )
+
+        assertFalse(SevenZUpdateSupport.verifyPassword(archive, "wrong"))
+        assertEquals(ExtractAskMode.TEST, observedMode)
+        assertTrue("getStream must return a sink for ExtractAskMode.TEST", streamWasNonNull)
+    }
+
+    @Test
+    fun verifyPasswordFailsClosedWhenOnlyZeroByteOrFolderEncryptedItemsExist() {
+        val dir = tempFolder.newFolder("verify_pw_zero")
+        val zeroOnlyArchive = File(dir, "zero_only.7z")
+        RandomAccessFile(zeroOnlyArchive, "rw").use { raf ->
+            create7zArchive(
+                net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream(raf),
+                listOf("empty.txt" to ByteArray(0)),
+                level = 0,
+                solid = false,
+                password = "pw!"
+            )
+        }
+        RandomAccessFile(zeroOnlyArchive, "r").use { raf ->
+            val inArchive = SevenZip.openInArchive(null, RandomAccessFileInStream(raf))
+            try {
+                // Whether 7-Zip marks a 0-byte item encrypted or not, if encrypted items exist without
+                // any non-zero item, verifyPassword must fail closed.
+                val fakeZeroEncrypted = fakeInArchive(
+                    items = listOf(
+                        mapOf(PropID.ENCRYPTED to true, PropID.IS_FOLDER to false, PropID.SIZE to 0L)
+                    )
+                )
+                assertNull(SevenZUpdateSupport.pickVerificationIndex(fakeZeroEncrypted, listOf(0)))
+                assertFalse(SevenZUpdateSupport.verifyPassword(fakeZeroEncrypted, "pw!"))
+                assertFalse(SevenZUpdateSupport.verifyPassword(fakeZeroEncrypted, "wrong"))
+
+                val fakeFolderOnly = fakeInArchive(
+                    items = listOf(
+                        mapOf(PropID.ENCRYPTED to true, PropID.IS_FOLDER to true, PropID.SIZE to 0L)
+                    )
+                )
+                assertFalse(SevenZUpdateSupport.verifyPassword(fakeFolderOnly, "pw!"))
+
+                if (SevenZUpdateSupport.hasEncryptedItems(inArchive)) {
+                    assertFalse(SevenZUpdateSupport.verifyPassword(inArchive, "wrong"))
+                }
+            } finally {
+                inArchive.close()
+            }
+        }
+    }
+
+    @Test
+    fun replaceSafelyPreservesExistingBackupAndRestoresViaCopyBack() {
+        val dir = tempFolder.newFolder("replace_safely")
+        val original = File(dir, "archive.7z")
+        val originalBytes = "original-archive-bytes".toByteArray()
+        original.writeBytes(originalBytes)
+
+        val updated = File(dir, "updated.tmp")
+        val updatedBytes = "updated-archive-bytes-longer".toByteArray()
+        updated.writeBytes(updatedBytes)
+
+        // Pre-existing .backup.tmp must not be deleted or overwritten
+        val existingBackup = File(dir, "archive.7z.backup.tmp")
+        existingBackup.writeBytes("unrelated-backup".toByteArray())
+
+        // Case 1: direct rename refuses, backup swap succeeds
+        SevenZUpdateSupport.replaceSafely(updated, original) { src, dst ->
+            if (dst == original && dst.exists()) false else src.renameTo(dst)
+        }
+        assertArrayEquals(updatedBytes, original.readBytes())
+        assertTrue(existingBackup.exists())
+        assertArrayEquals("unrelated-backup".toByteArray(), existingBackup.readBytes())
+
+        // Short 1-char filename must not fail File.createTempFile prefix length check
+        val shortOriginal = File(dir, "a").apply { writeBytes(originalBytes) }
+        SevenZUpdateSupport.replaceSafely(updated, shortOriginal)
+        assertArrayEquals(updatedBytes, shortOriginal.readBytes())
+
+        // Case 2: sibling -> original fails AND backup -> original rename fails -> copy-back restores original
+        original.writeBytes(originalBytes)
+        try {
+            SevenZUpdateSupport.replaceSafely(updated, original) { src, dst ->
+                when {
+                    src.name.contains(".updating.tmp") && dst == original -> false
+                    src.name.contains(".backup.") && dst == original -> false
+                    else -> src.renameTo(dst)
+                }
+            }
+            fail("Expected IOException when replacement fails")
+        } catch (e: IOException) {
+            assertFalse(e is ArchiveBackupPreservedException)
+            assertTrue("Original must be restored", original.exists())
+            assertArrayEquals(originalBytes, original.readBytes())
+        }
+
+        // Case 3: replacement fails AND both rename and copy-back fail -> backup file preserved and reported
+        original.writeBytes(originalBytes)
+        try {
+            SevenZUpdateSupport.replaceSafely(updated, original) { src, dst ->
+                when {
+                    src.name.contains(".updating.tmp") && dst == original -> false
+                    src == original -> {
+                        val moved = src.renameTo(dst)
+                        if (moved) {
+                            // Block both rename-back and copy-back by placing a directory at original path
+                            original.mkdir()
+                        }
+                        moved
+                    }
+                    else -> false
+                }
+            }
+            fail("Expected ArchiveBackupPreservedException")
+        } catch (e: ArchiveBackupPreservedException) {
+            assertTrue("Backup file must remain on disk", e.backupFile.exists())
+            assertArrayEquals(originalBytes, e.backupFile.readBytes())
+            assertTrue(e.message!!.contains(e.backupFile.absolutePath))
+        } finally {
+            original.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun splitDeletesGeneratedVolumesWhenOriginalArchiveDeleteFails() {
+        val dir = tempFolder.newFolder("split_delete_fail")
+        val archive = File(dir, "sample.7z")
+        archive.writeBytes(ByteArray(25_000) { (it % 251).toByte() })
+
+        val undeletableArchive = object : File(archive.absolutePath) {
+            override fun delete(): Boolean = false
+        }
+
+        try {
+            SevenZVolumeSplitter.split(undeletableArchive, volumeSize = 8 * 1024L)
+            fail("Expected IOException when original archive cannot be deleted")
+        } catch (e: IOException) {
+            assertTrue(archive.exists())
+            assertFalse("Generated volumes must be cleaned up on delete failure", SevenZVolumeSplitter.hasAnyVolume(archive))
+            assertEquals(listOf("sample.7z"), dir.listFiles()?.map { it.name })
+        }
+    }
+
+    @Test
+    fun splitZipOutputNameAvoidsPreExistingTrailingVolumeParts() {
+        val dir = tempFolder.newFolder("split_zip_collision")
+        // Stale incomplete sets without .zip or .z01
+        val staleZ02 = File(dir, "backup.z02").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val staleZ10Upper = File(dir, "backup (1).Z10").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+
+        val chosen = ArchiveSplitZipService.resolveOutputZipFile(dir, "backup")
+        assertEquals("backup (2).zip", chosen.name)
+
+        // Simulating a failed run cleanup on the chosen base name must leave pre-existing parts intact
+        File(dir, "backup (2).z01").writeBytes(byteArrayOf(7))
+        ArchiveSplitZipService.cleanupSplitParts(dir, chosen.nameWithoutExtension)
+
+        assertFalse(File(dir, "backup (2).z01").exists())
+        assertTrue(staleZ02.exists())
+        assertTrue(staleZ10Upper.exists())
     }
 }

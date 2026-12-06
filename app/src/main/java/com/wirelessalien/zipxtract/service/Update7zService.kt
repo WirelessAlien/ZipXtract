@@ -130,11 +130,12 @@ class Update7zService : Service() {
         var tmpFile: File? = null
         var success = false
         var errorMessage: String? = null
+        var opened = false
+        var headerEncrypted = false
         val openStreams = ConcurrentHashMap<Int, Closeable>()
         try {
             val inStream = RandomAccessFileInStream(RandomAccessFile(archivePath, "r"))
             closeables.add(inStream)
-            var headerEncrypted = false
             // The open callback supplies the password, needed when file names (headers) are encrypted.
             val openCallback = object : IArchiveOpenCallback, ICryptoGetTextPassword {
                 override fun setTotal(files: Long?, bytes: Long?) {}
@@ -146,13 +147,17 @@ class Update7zService : Service() {
                 }
             }
             val inArchive = SevenZip.openInArchive(null, inStream, openCallback)
+            opened = true
             closeables.add(inArchive)
 
             // Items with encrypted data need the password; a wrong one would corrupt the updated archive.
             val hasEncrypted = SevenZUpdateSupport.hasEncryptedItems(inArchive)
             if (hasEncrypted) {
-                if (password == null) throw IOException("Password required to update this archive")
-                if (!SevenZUpdateSupport.verifyPassword(inArchive, password)) throw IOException("Wrong password")
+                if (password == null) throw MissingPasswordException()
+                val verifiedByHeader = headerEncrypted && !SevenZUpdateSupport.hasNonZeroEncryptedItem(inArchive)
+                if (!verifiedByHeader && !SevenZUpdateSupport.verifyPassword(inArchive, password)) {
+                    throw WrongPasswordException()
+                }
             }
             val updatePassword = SevenZUpdateSupport.effectivePassword(
                 password, hasEncrypted, headerEncrypted
@@ -299,7 +304,7 @@ class Update7zService : Service() {
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            errorMessage = e.message
+            errorMessage = resolveErrorMessage(e, File(archivePath), opened, headerEncrypted, password)
         } finally {
             for ((_, stream) in openStreams) {
                 try {
@@ -328,6 +333,29 @@ class Update7zService : Service() {
             EventBus.emit(AppEvent.ArchiveError(message))
         }
         stopForegroundService()
+    }
+
+    private fun resolveErrorMessage(
+        e: Exception,
+        archiveFile: File,
+        opened: Boolean,
+        headerEncrypted: Boolean,
+        password: String?
+    ): String = when {
+        e is MissingPasswordException -> getString(R.string.password_cannot_be_empty)
+        e is WrongPasswordException -> getString(R.string.wrong_password)
+        e is ArchiveBackupPreservedException ->
+            "${getString(R.string.error_updating_archive)} (${e.backupFile.absolutePath})"
+        ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD -> getString(R.string.wrong_password)
+        ExtractionSupport.failureOf(e) == ExtractFailure.DAMAGED -> getString(R.string.archive_damaged)
+        !opened && e is SevenZipException && ExtractionSupport.hasSevenZipSignature(archiveFile) -> {
+            if (headerEncrypted && password == null) {
+                getString(R.string.password_cannot_be_empty)
+            } else {
+                getString(R.string.archive_open_failed_encrypted)
+            }
+        }
+        else -> e.message ?: getString(R.string.error_updating_archive)
     }
 
     private fun getSourcePaths(itemsToAdd: List<Pair<String, String?>>): Set<String> {
