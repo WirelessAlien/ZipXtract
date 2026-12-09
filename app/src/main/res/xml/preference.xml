@@ -43,6 +43,13 @@
         android:defaultValue="false"
         android:icon="@drawable/ic_folder"/>
 
+    <SwitchPreferenceCompat
+        android:key="expand_advanced_options"
+        android:title="@string/expand_advanced_options"
+        android:summary="@string/expand_advanced_options_summary"
+        android:defaultValue="false"
+        android:icon="@drawable/ic_settings"/>
+
     <PreferenceCategory>
 
         <Preference

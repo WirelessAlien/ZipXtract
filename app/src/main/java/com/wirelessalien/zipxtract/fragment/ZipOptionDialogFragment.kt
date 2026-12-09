@@ -354,6 +354,12 @@ class ZipOptionDialogFragment : DialogFragment() {
             }
         }
 
+        if (sharedPreferences.getBoolean("expand_advanced_options", false)) {
+            binding.advancedSettingsContainer.visibility = View.VISIBLE
+            binding.securityAdvancedContainer.visibility = View.VISIBLE
+            binding.advancedSettingsChevron.rotation = 180f
+        }
+
         binding.advancedSettingsToggle.setOnClickListener {
             val isExpanded = binding.advancedSettingsContainer.visibility == View.VISIBLE
             val nextVisibility = if (isExpanded) View.GONE else View.VISIBLE
