@@ -221,7 +221,7 @@ class ExtractCsArchiveService : Service() {
             }
         }
 
-        val baseFileName = file.name.substring(0, file.name.lastIndexOf('.'))
+        val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
         var newFileName = baseFileName
         var destinationDir = File(parentDir, newFileName)
         var counter = 1
@@ -290,7 +290,7 @@ class ExtractCsArchiveService : Service() {
                                 }
                                 output.write(buffer, 0, n)
                                 bytesRead += n
-                                val progress = (bytesRead * 100 / totalBytes).toInt()
+                                val progress = if (totalBytes > 0L) (bytesRead * 100 / totalBytes).toInt() else 100
                                 if (progress > lastProgress) {
                                     lastProgress = progress
                                     updateProgress(progress)
@@ -321,7 +321,7 @@ class ExtractCsArchiveService : Service() {
         } finally {
             stopForegroundService()
             if (useAppNameDir) {
-                filesDir.deleteRecursively()
+                FileUtils.deleteInternalFileIfNeeded(this, file)
             }
         }
     }

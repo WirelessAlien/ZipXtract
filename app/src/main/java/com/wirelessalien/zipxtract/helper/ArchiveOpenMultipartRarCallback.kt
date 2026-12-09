@@ -65,11 +65,15 @@ class ArchiveOpenMultipartRarCallback(private val parentDir: File) : IArchiveOpe
         }
     }
 
-    @Throws(IOException::class)
     fun close() {
         for (file in openedRandomAccessFileList.values) {
-            file.close()
+            try {
+                file.close()
+            } catch (e: IOException) {
+                e.printStackTrace()
+            }
         }
+        openedRandomAccessFileList.clear()
     }
 
     @Throws(SevenZipException::class)

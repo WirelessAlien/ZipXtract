@@ -396,7 +396,6 @@ class Archive7zService : Service() {
                 createdFile?.delete()
                 volumedOutStream?.deleteVolumes()
             }
-            filesDir.deleteRecursively()
         }
     }
 

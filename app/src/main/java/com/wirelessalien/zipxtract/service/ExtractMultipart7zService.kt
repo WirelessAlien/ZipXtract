@@ -152,7 +152,9 @@ class ExtractMultipart7zService : Service() {
         val file = File(filePath)
         val fileName = file.name
         val modifiedFileName = when {
-            fileName.matches(Regex(".*\\.7z\\.\\d{3}")) -> fileName.replace(Regex("\\.7z\\.\\d{3}"), ".7z.001")
+            fileName.matches(Regex(".*\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE)) -> {
+                fileName.replace(Regex("\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE), ".7z.001")
+            }
             else -> fileName
         }
 

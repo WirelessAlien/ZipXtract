@@ -237,8 +237,9 @@ class CompressCsArchiveService : Service() {
             counter++
         }
 
-        val fin: InputStream
-        val outStream: OutputStream
+        var completed = false
+        var fin: InputStream? = null
+        var outStream: OutputStream? = null
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -249,33 +250,31 @@ class CompressCsArchiveService : Service() {
                 outStream = FileOutputStream(outputFile)
             }
 
-            val inStream = BufferedInputStream(fin)
-            val bufferedOutStream = BufferedOutputStream(outStream)
-            val compressorOutputStream = CompressorStreamFactory().createCompressorOutputStream(format, bufferedOutStream)
+            BufferedInputStream(fin).use { inStream ->
+                BufferedOutputStream(outStream).use { bufferedOutStream ->
+                    CompressorStreamFactory().createCompressorOutputStream(format, bufferedOutStream).use { compressorOutputStream ->
+                        val totalBytes = file.length()
+                        var bytesRead = 0L
 
-            val totalBytes = file.length()
-            var bytesRead = 0L
-
-            var n: Int
-            var lastProgress = -1
-            while (inStream.read(buffer).also { n = it } != -1) {
-                if (compressionJob?.isActive == false) {
-                    compressorOutputStream.close()
-                    inStream.close()
-                    return
-                }
-                compressorOutputStream.write(buffer, 0, n)
-                bytesRead += n
-                val progress = (bytesRead * 100 / totalBytes).toInt()
-                if (progress > lastProgress) {
-                    lastProgress = progress
-                    updateProgress(progress)
+                        var n: Int
+                        var lastProgress = -1
+                        while (inStream.read(buffer).also { n = it } != -1) {
+                            if (compressionJob?.isActive == false) {
+                                return
+                            }
+                            compressorOutputStream.write(buffer, 0, n)
+                            bytesRead += n
+                            val progress = if (totalBytes > 0L) (bytesRead * 100 / totalBytes).toInt() else 100
+                            if (progress > lastProgress) {
+                                lastProgress = progress
+                                updateProgress(progress)
+                            }
+                        }
+                    }
                 }
             }
 
-            compressorOutputStream.close()
-            inStream.close()
-
+            completed = true
             showCompletionNotification(outputFile)
             scanForNewFile(outputFile)
             EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent, currentTaskId))
@@ -293,6 +292,11 @@ class CompressCsArchiveService : Service() {
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
+            try { fin?.close() } catch (_: IOException) {}
+            try { outStream?.close() } catch (_: IOException) {}
+            if (!completed && outputFile.exists()) {
+                outputFile.delete()
+            }
             stopForegroundService()
         }
     }
@@ -343,37 +347,36 @@ class CompressCsArchiveService : Service() {
             counter++
         }
 
+        var completed = false
         try {
-            val compressor = ZstdOutputStream(FileOutputStream(outputFile)).apply {
+            ZstdOutputStream(FileOutputStream(outputFile)).apply {
                 setLevel(safeLevel)
-            }
+            }.use { compressor ->
+                FileInputStream(file).use { inputStream ->
+                    val buffer = ByteArray(65536)
+                    var bytesRead: Int
+                    val totalBytes = file.length()
+                    var bytesProcessed = 0L
+                    var lastProgress = -1
 
-            FileInputStream(file).use { inputStream ->
-                val buffer = ByteArray(65536)
-                var bytesRead: Int
-                val totalBytes = file.length()
-                var bytesProcessed = 0L
-                var lastProgress = -1
+                    while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                        if (compressionJob?.isActive == false) {
+                            return
+                        }
+                        compressor.write(buffer, 0, bytesRead)
+                        bytesProcessed += bytesRead
 
-                while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                    if (compressionJob?.isActive == false) {
-                        compressor.close()
-                        return
-                    }
-                    compressor.write(buffer, 0, bytesRead)
-                    bytesProcessed += bytesRead
-
-                    // Update progress (0-100%)
-                    val progress = (bytesProcessed * 100 / totalBytes).toInt()
-                    if (progress > lastProgress) {
-                        lastProgress = progress
-                        updateProgress(progress)
+                        // Update progress (0-100%)
+                        val progress = if (totalBytes > 0L) (bytesProcessed * 100 / totalBytes).toInt() else 100
+                        if (progress > lastProgress) {
+                            lastProgress = progress
+                            updateProgress(progress)
+                        }
                     }
                 }
             }
 
-            compressor.close()
-
+            completed = true
             showCompletionNotification(outputFile)
             scanForNewFile(outputFile)
             EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent, currentTaskId))
@@ -383,6 +386,9 @@ class CompressCsArchiveService : Service() {
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
+            if (!completed && outputFile.exists()) {
+                outputFile.delete()
+            }
             stopForegroundService()
         }
     }

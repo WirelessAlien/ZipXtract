@@ -151,9 +151,9 @@ class ExtractRarService : Service() {
         val file = File(filePath)
         val fileName = file.name
 
-        val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$")
-        val rPartRegex = Regex("^(.*)\\.r\\d{2}$")
-        val numPartRegex = Regex("^(.*)\\.\\d{3}$")
+        val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$", RegexOption.IGNORE_CASE)
+        val rPartRegex = Regex("^(.*)\\.r\\d{2}$", RegexOption.IGNORE_CASE)
+        val numPartRegex = Regex("^(.*)\\.\\d{3}$", RegexOption.IGNORE_CASE)
 
         return when {
             fileName.matches(rarPartRegex) -> {
@@ -172,7 +172,8 @@ class ExtractRarService : Service() {
             }
             fileName.matches(rPartRegex) -> {
                 val baseName = rPartRegex.find(fileName)!!.groupValues[1]
-                File(file.parent, "$baseName.r00").path
+                val rarFile = File(file.parent, "$baseName.rar")
+                if (rarFile.exists()) rarFile.path else File(file.parent, "$baseName.r00").path
             }
             fileName.matches(numPartRegex) -> {
                 val baseName = numPartRegex.find(fileName)!!.groupValues[1]
@@ -315,7 +316,7 @@ class ExtractRarService : Service() {
                     inArchive.close()
                     archiveOpenVolumeCallback.close()
                     if (useAppNameDir) {
-                        filesDir.deleteRecursively()
+                        FileUtils.deleteInternalFileIfNeeded(this, file)
                     }
                 }
             }

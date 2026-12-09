@@ -39,10 +39,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class CopyMoveService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val activeJobs = AtomicInteger(0)
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -70,6 +72,7 @@ class CopyMoveService : Service() {
             startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction))
         }
 
+        activeJobs.incrementAndGet()
         serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:CopyMoveWakeLock")
@@ -80,6 +83,9 @@ class CopyMoveService : Service() {
                 fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
+                if (activeJobs.decrementAndGet() <= 0) {
+                    stopForegroundService()
+                }
                 stopSelf(startId)
             }
         }
@@ -105,8 +111,8 @@ class CopyMoveService : Service() {
         for ((file, customName) in files) {
             val targetName = customName ?: file.name
             val destinationFile = File(destinationPath, targetName)
-            if (file.absolutePath == destinationFile.absolutePath) {
-                continue // Skip if the source and destination paths are the same
+            if (FileUtils.isSelfOrSubdirectory(file, destinationFile)) {
+                continue // Skip if destination is the same as source or inside source directory
             }
 
             if (isCopyAction) {
@@ -134,8 +140,6 @@ class CopyMoveService : Service() {
         }
 
         FileUtils.scanFiles(this, pathsToScan)
-
-        stopForegroundService()
     }
 
     private fun createNotificationChannel() {

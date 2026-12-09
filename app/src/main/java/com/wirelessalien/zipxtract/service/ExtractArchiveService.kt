@@ -359,7 +359,7 @@ class ExtractArchiveService : Service() {
             var success = trySevenZip(file, destinationDir, password, itemsToExtract)
             if (success) {
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
@@ -368,7 +368,7 @@ class ExtractArchiveService : Service() {
             success = tryLibArchiveAndroid(file, destinationDir)
             if (success) {
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
@@ -377,7 +377,7 @@ class ExtractArchiveService : Service() {
             success = tryApacheCommonsCompress(file, destinationDir)
             if (success) {
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
@@ -391,9 +391,13 @@ class ExtractArchiveService : Service() {
             showErrorNotification(failureMessage)
             EventBus.emit(AppEvent.ExtractionError(failureMessage, currentTaskId))
             if (useAppNameDir) {
-                filesDir.deleteRecursively()
+                FileUtils.deleteInternalFileIfNeeded(this, file)
             }
 
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            ExtractionSupport.discard(createdDir)
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            stopForegroundService()
         } catch (e: CancellationException) {
             // Operation cancelled, stop service
             ExtractionSupport.discard(createdDir)
@@ -590,7 +594,7 @@ class ExtractArchiveService : Service() {
                         var entry = Archive.readNextHeader(archive)
                         while (entry != 0L) {
                             val entryPath = getEntryPath(entry)
-                            if (!shouldExtractEntry(entryPath, itemsSet)) {
+                            if (entryPath.isBlank() || !shouldExtractEntry(entryPath, itemsSet)) {
                                 entry = Archive.readNextHeader(archive)
                                 continue
                             }
@@ -608,7 +612,7 @@ class ExtractArchiveService : Service() {
 
                             outputFile.parentFile?.mkdirs()
 
-                            if (entryPath.endsWith("/")) {
+                            if (entryPath.endsWith("/") || outputFile.isDirectory) {
                                 outputFile.mkdirs()
                                 directories.add(DirectoryInfo(outputFile.path, lastModifiedTime))
                             } else {
@@ -794,10 +798,10 @@ class ExtractArchiveService : Service() {
             val canonicalDstPath = destinationDir.canonicalPath
             val safeDstPath = if (canonicalDstPath.endsWith(File.separator)) canonicalDstPath else canonicalDstPath + File.separator
 
-            TarArchiveInputStream(FileInputStream(file)).use { tarInput ->
+            TarArchiveInputStream(BufferedInputStream(FileInputStream(file))).use { tarInput ->
                 var entry: TarArchiveEntry? = tarInput.nextEntry
                 while (entry != null) {
-                    val outputFile = File(destinationDir, entry.name)
+                    val outputFile = File(destinationDir, entry.name.replace('\\', '/'))
                     
                     if (!outputFile.canonicalPath.startsWith(safeDstPath) && outputFile.canonicalPath != canonicalDstPath) {
                         throw IOException("Zip Slip detected: ${entry.name}")
@@ -1031,7 +1035,7 @@ class ExtractArchiveService : Service() {
                 EventBus.emit(AppEvent.ExtractionComplete(finalDestinationDir.absolutePath, currentTaskId)) 
 
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
             } else {
                 val exception = progressMonitor!!.exception
@@ -1045,6 +1049,10 @@ class ExtractArchiveService : Service() {
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
 
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            ExtractionSupport.discard(destinationDir)
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            stopForegroundService()
         } catch (e: ZipLimitExceededException) {
             destinationDir?.let { dir ->
                 if (dir.exists() && dir.listFiles().isNullOrEmpty()) {

@@ -159,7 +159,9 @@ class OpenWithActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val filePath = getRealPathFromURI(uri, this@OpenWithActivity)
             withContext(Dispatchers.Main) {
-                progressDialog.dismiss()
+                if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
+                    progressDialog.dismiss()
+                }
             }
 
             if (filePath != null) {
@@ -235,7 +237,9 @@ class OpenWithActivity : AppCompatActivity() {
                                     }
                                 } finally {
                                     withContext(Dispatchers.Main) {
-                                        loadingDialog.dismiss()
+                                        if (!isFinishing && !isDestroyed && loadingDialog.isShowing) {
+                                            loadingDialog.dismiss()
+                                        }
                                     }
                                 }
                             }
@@ -261,7 +265,9 @@ class OpenWithActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val filePath = getRealPathFromURI(uri, this@OpenWithActivity)
             withContext(Dispatchers.Main) {
-                progressDialog.dismiss()
+                if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
+                    progressDialog.dismiss()
+                }
                 if (filePath != null) {
                     showArchiveTypeDialog(listOf(filePath))
                 } else {
@@ -282,7 +288,9 @@ class OpenWithActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val filePaths = getRealPathsFromURIs(uris, this@OpenWithActivity)
             withContext(Dispatchers.Main) {
-                progressDialog.dismiss()
+                if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
+                    progressDialog.dismiss()
+                }
                 if (filePaths.isNotEmpty()) {
                     showArchiveTypeDialog(filePaths)
                 } else {
@@ -369,7 +377,7 @@ class OpenWithActivity : AppCompatActivity() {
             supportedExtensions.any { fileExtension.endsWith(it) } -> {
                 startExtractionCsService(filePath)
             }
-            File(filePath).extension == "rar" -> {
+            File(filePath).extension.equals("rar", ignoreCase = true) -> {
                 startRarExtractionService(filePath, password)
             }
             else -> {

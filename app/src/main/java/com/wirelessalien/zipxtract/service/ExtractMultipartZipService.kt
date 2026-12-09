@@ -236,12 +236,13 @@ class ExtractMultipartZipService : Service() {
 
         try {
 
+            val lowerName = file.name.lowercase()
             val firstPartPath = when {
-                file.name.matches(Regex(".*\\.zip\\.\\d{3}")) -> {
-                    file.absolutePath.replace(Regex("\\.zip\\.\\d{3}$"), ".zip.001")
+                lowerName.matches(Regex(".*\\.zip\\.\\d{3}$")) -> {
+                    file.absolutePath.replace(Regex("\\.zip\\.\\d{3}$", RegexOption.IGNORE_CASE), ".zip.001")
                 }
-                file.name.matches(Regex(".*\\.z\\d{2}")) -> {
-                    file.absolutePath.replace(Regex("\\.z\\d{2}$"), ".z01")
+                lowerName.matches(Regex(".*\\.z\\d{2}$")) -> {
+                    file.absolutePath.replace(Regex("\\.z\\d{2}$", RegexOption.IGNORE_CASE), ".zip")
                 }
                 else -> file.absolutePath
             }

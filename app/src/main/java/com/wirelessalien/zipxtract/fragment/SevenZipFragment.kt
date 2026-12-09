@@ -593,7 +593,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                                 putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
                                 putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
                             }
-                            requireContext().startService(intent)
+                            ContextCompat.startForegroundService(requireContext(), intent)
                             mode?.finish()
                         }
                     }
@@ -726,7 +726,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                     putExtra(ServiceConstants.EXTRA_UPDATE_MODE, updateMode.name)
                     putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
                 }
-                requireContext().startService(intent)
+                ContextCompat.startForegroundService(requireContext(), intent)
             } catch (e: Exception) {
                 e.printStackTrace()
                 Toast.makeText(requireContext(), R.string.general_error_msg, Toast.LENGTH_SHORT).show()

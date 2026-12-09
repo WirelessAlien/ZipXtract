@@ -34,18 +34,18 @@ object MultipartArchiveHelper {
             }
         }
 
-        val fileName = file.name
+        val fileName = file.name.lowercase()
         return fileName.matches(Regex(".*\\.zip\\.\\d{3}")) ||
                 fileName.matches(Regex(".*\\.z\\d{2}"))
     }
 
     fun isMultipart7z(file: File): Boolean {
-        val fileName = file.name
+        val fileName = file.name.lowercase()
         return fileName.matches(Regex(".*\\.7z\\.\\d{3}"))
     }
 
     fun isMultipartRar(file: File): Boolean {
-        val fileName = file.name
+        val fileName = file.name.lowercase()
         val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$")
         val rPartRegex = Regex("^(.*)\\.r\\d{2}$")
         val numPartRegex = Regex("^(.*)\\.\\d{3}$")

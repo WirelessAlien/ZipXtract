@@ -44,12 +44,13 @@ object EncryptionCheckHelper {
     }
 
     private fun checkZip(file: File): Boolean {
+        val lowerName = file.name.lowercase()
         val firstPartPath = when {
-            file.name.matches(Regex(".*\\.zip\\.\\d{3}")) -> {
-                file.absolutePath.replace(Regex("\\.zip\\.\\d{3}$"), ".zip.001")
+            lowerName.matches(Regex(".*\\.zip\\.\\d{3}$")) -> {
+                file.absolutePath.replace(Regex("\\.zip\\.\\d{3}$", RegexOption.IGNORE_CASE), ".zip.001")
             }
-            file.name.matches(Regex(".*\\.z\\d{2}")) -> {
-                file.absolutePath.replace(Regex("\\.z\\d{2}$"), ".z01")
+            lowerName.matches(Regex(".*\\.z\\d{2}$")) -> {
+                file.absolutePath.replace(Regex("\\.z\\d{2}$", RegexOption.IGNORE_CASE), ".zip")
             }
             else -> file.absolutePath
         }
@@ -70,9 +71,9 @@ object EncryptionCheckHelper {
         try {
 
             val fileName = file.name
-            val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$")
-            val rPartRegex = Regex("^(.*)\\.r\\d{2}$")
-            val numPartRegex = Regex("^(.*)\\.\\d{3}$")
+            val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$", RegexOption.IGNORE_CASE)
+            val rPartRegex = Regex("^(.*)\\.r\\d{2}$", RegexOption.IGNORE_CASE)
+            val numPartRegex = Regex("^(.*)\\.\\d{3}$", RegexOption.IGNORE_CASE)
 
             val modifiedFileName = when {
                 fileName.matches(rarPartRegex) -> {
@@ -85,7 +86,8 @@ object EncryptionCheckHelper {
                 }
                 fileName.matches(rPartRegex) -> {
                     val baseName = rPartRegex.find(fileName)!!.groupValues[1]
-                    "$baseName.r00"
+                    val rarFile = "$baseName.rar"
+                    if (File(file.parent, rarFile).exists()) rarFile else "$baseName.r00"
                 }
                 fileName.matches(numPartRegex) -> {
                     val baseName = numPartRegex.find(fileName)!!.groupValues[1]
@@ -120,7 +122,9 @@ object EncryptionCheckHelper {
         try {
             val fileName = file.name
             val modifiedFileName = when {
-                fileName.matches(Regex(".*\\.7z\\.\\d{3}")) -> fileName.replace(Regex("\\.7z\\.\\d{3}"), ".7z.001")
+                fileName.matches(Regex(".*\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE)) -> {
+                    fileName.replace(Regex("\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE), ".7z.001")
+                }
                 else -> fileName
             }
 

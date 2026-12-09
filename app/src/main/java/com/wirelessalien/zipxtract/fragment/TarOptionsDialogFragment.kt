@@ -94,7 +94,7 @@ class TarOptionsDialogFragment : DialogFragment() {
 
         binding.progressIndicator.visibility = View.VISIBLE
 
-        CoroutineScope(Dispatchers.Main).launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             if (!::selectedFilePaths.isInitialized) {
                 if (adapter != null) {
                     selectedFilePaths = withContext(Dispatchers.IO) {
