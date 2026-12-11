@@ -25,6 +25,21 @@ ZipXtract is a fully open-source Android application designed for comprehensive 
 *   **Encryption Options:** Secure your archives with password protection for ZIP and 7z formats.
 *   **Split Archives:** Create split ZIP archives for easier sharing of large files.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot1.png" alt="Screenshot 1" width="200" /></td>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot2.png" alt="Screenshot 2" width="200" /></td>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot3.png" alt="Screenshot 3" width="200" /></td>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot4.png" alt="Screenshot 4" width="200" /></td>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot5.png" alt="Screenshot 5" width="200" /></td>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot6.png" alt="Screenshot 6" width="200" /></td>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot7.png" alt="Screenshot 7" width="200" /></td>
+    <td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/Screenshot8.png" alt="Screenshot 8" width="200" /></td>
+  </tr>
+</table>
+
 ## Installation
 
 Get ZipXtract from your preferred source:
