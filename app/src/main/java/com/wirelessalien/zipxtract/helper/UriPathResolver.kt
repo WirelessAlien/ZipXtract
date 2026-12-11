@@ -241,19 +241,53 @@ object UriPathResolver {
         val parts = docId.split(":", limit = 2)
         if (parts.size != 2) return null
         val type = parts[0]
-        val relativePath = parts[1].trimStart('/')
-        return when {
-            type.equals("primary", ignoreCase = true) -> {
-                if (relativePath.isEmpty()) primaryRoot else "$primaryRoot/$relativePath"
+        if (type.isBlank() ||
+            type == "." ||
+            type == ".." ||
+            type.contains('/') ||
+            type.contains('\\') ||
+            type.contains('\u0000')
+        ) {
+            return null
+        }
+
+        val rawRelative = parts[1]
+        if (rawRelative.contains('\u0000') || rawRelative.contains('\\')) {
+            return null
+        }
+
+        val rawSegments = rawRelative.split('/')
+        if (rawSegments.any { it == ".." }) {
+            return null
+        }
+        val normalizedRelative = rawSegments
+            .filter { it.isNotEmpty() && it != "." }
+            .joinToString("/")
+
+        val storageRoot = when {
+            type.equals("primary", ignoreCase = true) -> primaryRoot
+            type.equals("home", ignoreCase = true) -> "$primaryRoot/${Environment.DIRECTORY_DOCUMENTS}"
+            else -> "/storage/$type"
+        }
+
+        val rootFile = File(storageRoot)
+        val targetFile = if (normalizedRelative.isEmpty()) rootFile else File(rootFile, normalizedRelative)
+        return try {
+            val canonicalRoot = rootFile.canonicalFile
+            val canonicalTarget = targetFile.canonicalFile
+            val rootPath = canonicalRoot.path
+            val targetPath = canonicalTarget.path
+            val rootPrefix = if (rootPath.endsWith(File.separator)) rootPath else rootPath + File.separator
+            val isContained = targetPath == rootPath || targetPath.startsWith(rootPrefix)
+            if (!isContained) {
+                null
+            } else if (normalizedRelative.isEmpty()) {
+                storageRoot
+            } else {
+                "$storageRoot/$normalizedRelative"
             }
-            type.equals("home", ignoreCase = true) -> {
-                val docsRoot = "$primaryRoot/${Environment.DIRECTORY_DOCUMENTS}"
-                if (relativePath.isEmpty()) docsRoot else "$docsRoot/$relativePath"
-            }
-            type.isNotBlank() -> {
-                if (relativePath.isEmpty()) "/storage/$type" else "/storage/$type/$relativePath"
-            }
-            else -> null
+        } catch (_: Exception) {
+            null
         }
     }
 

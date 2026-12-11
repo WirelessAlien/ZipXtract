@@ -44,6 +44,7 @@ import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.OngoingTaskManager
 import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
@@ -236,18 +237,9 @@ class ExtractMultipartZipService : Service() {
 
         try {
 
-            val lowerName = file.name.lowercase()
-            val firstPartPath = when {
-                lowerName.matches(Regex(".*\\.zip\\.\\d{3}$")) -> {
-                    file.absolutePath.replace(Regex("\\.zip\\.\\d{3}$", RegexOption.IGNORE_CASE), ".zip.001")
-                }
-                lowerName.matches(Regex(".*\\.z\\d{2}$")) -> {
-                    file.absolutePath.replace(Regex("\\.z\\d{2}$", RegexOption.IGNORE_CASE), ".zip")
-                }
-                else -> file.absolutePath
-            }
+            val firstPartFile = MultipartArchiveHelper.resolveFirstZipVolume(file)
 
-            val zipFile = ZipFile(File(firstPartPath))
+            val zipFile = ZipFile(firstPartFile)
             zipFile.isRunInThread = true
 
             if (!password.isNullOrEmpty()) {

@@ -46,6 +46,7 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -148,39 +149,7 @@ class ExtractRarService : Service() {
     }
 
     private fun getModifiedFilePath(filePath: String): String {
-        val file = File(filePath)
-        val fileName = file.name
-
-        val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$", RegexOption.IGNORE_CASE)
-        val rPartRegex = Regex("^(.*)\\.r\\d{2}$", RegexOption.IGNORE_CASE)
-        val numPartRegex = Regex("^(.*)\\.\\d{3}$", RegexOption.IGNORE_CASE)
-
-        return when {
-            fileName.matches(rarPartRegex) -> {
-                val baseName = rarPartRegex.find(fileName)!!.groupValues[1]
-                val part001File = File(file.parent, "$baseName.part001.rar")
-                if (part001File.exists()) {
-                    part001File.path
-                } else {
-                    val part01File = File(file.parent, "$baseName.part01.rar")
-                    if (part01File.exists()) {
-                        part01File.path
-                    } else {
-                        File(file.parent, "$baseName.part1.rar").path
-                    }
-                }
-            }
-            fileName.matches(rPartRegex) -> {
-                val baseName = rPartRegex.find(fileName)!!.groupValues[1]
-                val rarFile = File(file.parent, "$baseName.rar")
-                if (rarFile.exists()) rarFile.path else File(file.parent, "$baseName.r00").path
-            }
-            fileName.matches(numPartRegex) -> {
-                val baseName = numPartRegex.find(fileName)!!.groupValues[1]
-                File(file.parent, "$baseName.001").path
-            }
-            else -> filePath
-        }
+        return MultipartArchiveHelper.resolveFirstRarVolume(File(filePath)).path
     }
 
     override fun onDestroy() {

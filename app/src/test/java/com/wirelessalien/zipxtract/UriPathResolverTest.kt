@@ -75,4 +75,52 @@ class UriPathResolverTest {
             UriPathResolver.extractStoragePathFromUriPath("/my_files/Download/sample.zip")
         )
     }
+
+    @Test
+    fun resolveExternalStorageDocPath_rejectsPathTraversalInPrimary() {
+        assertNull(
+            UriPathResolver.resolveExternalStorageDocPath(
+                "primary:Download/../../Android/data/evil",
+                "/storage/emulated/0"
+            )
+        )
+        assertNull(
+            UriPathResolver.resolveExternalStorageDocPath(
+                "primary:../0/Download/archive.zip",
+                "/storage/emulated/0"
+            )
+        )
+    }
+
+    @Test
+    fun resolveExternalStorageDocPath_rejectsPathTraversalInRemovableAndType() {
+        assertNull(
+            UriPathResolver.resolveExternalStorageDocPath(
+                "1234-5678:Backups/../../emulated/0",
+                "/storage/emulated/0"
+            )
+        )
+        assertNull(
+            UriPathResolver.resolveExternalStorageDocPath(
+                "../../data:local/tmp",
+                "/storage/emulated/0"
+            )
+        )
+        assertNull(
+            UriPathResolver.resolveExternalStorageDocPath(
+                "..:Download/archive.zip",
+                "/storage/emulated/0"
+            )
+        )
+    }
+
+    @Test
+    fun resolveExternalStorageDocPath_rejectsBackslashes() {
+        assertNull(
+            UriPathResolver.resolveExternalStorageDocPath(
+                "primary:Download\\..\\archive.zip",
+                "/storage/emulated/0"
+            )
+        )
+    }
 }

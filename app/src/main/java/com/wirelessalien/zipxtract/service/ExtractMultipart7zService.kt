@@ -46,6 +46,7 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -149,16 +150,7 @@ class ExtractMultipart7zService : Service() {
     }
 
     private fun getModifiedFilePath(filePath: String): String {
-        val file = File(filePath)
-        val fileName = file.name
-        val modifiedFileName = when {
-            fileName.matches(Regex(".*\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE)) -> {
-                fileName.replace(Regex("\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE), ".7z.001")
-            }
-            else -> fileName
-        }
-
-        return File(file.parent, modifiedFileName).path
+        return MultipartArchiveHelper.resolveFirst7zVolume(File(filePath)).path
     }
 
     override fun onDestroy() {
