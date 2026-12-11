@@ -13,7 +13,7 @@
     <string name="encryption_method">Método de cifra</string>
     <string name="compression_level">Nível de compressão</string>
     <string name="compression_method">Método de compressão</string>
-    <string name="settings_info_text">O método de criptografia padrão para arquivos é AES, que fornece um alto nível de segurança. No entanto, esteja ciente de que a criptografia AES pode ser demorada, especialmente em dispositivos de baixo custo.\n\nPara usuários com dispositivos menos potentes, uma alternativa como ZIP_STANDARD pode ser usada. No entanto, observe que este método não oferece o mesmo nível de segurança que o AES.\n\nSe a segurança for sua principal preocupação, recomendamos fortemente o uso do AES, apesar do tempo de processamento mais longo.</string>
+    <string name="settings_info_text">O método de criptografia predefinida para ficheiros é AES, que fornece um alto nível de segurança. No entanto, esteja ciente de que a criptografia AES pode ser demorada, especialmente em dispositivos de baixo custo.\n\nPara utilizadores com dispositivos menos potentes, uma alternativa como ZIP_STANDARD pode ser usada. No entanto, observe que este método não oferece o mesmo nível de segurança que o AES.\n\nSe a segurança for a sua preocupação principal, recomendamos fortemente o uso do AES, apesar do tempo de processamento mais longo.</string>
     <string name="ok">OK</string>
     <string name="open_folder">Abrir pasta</string>
     <string name="copied_to_clipboard">Copiado para a área de transferência</string>
