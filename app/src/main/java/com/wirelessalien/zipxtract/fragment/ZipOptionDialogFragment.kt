@@ -66,6 +66,7 @@ class ZipOptionDialogFragment : DialogFragment() {
     private lateinit var filePathAdapter: FilePathAdapter
     private var launchedWithFilePaths = false
     private var jobId: String? = null
+    private var defaultOutputDirPath: String? = null
     private lateinit var fileOperationsDao: FileOperationsDao
 
 
@@ -74,6 +75,7 @@ class ZipOptionDialogFragment : DialogFragment() {
         fileOperationsDao = FileOperationsDao(requireContext())
         arguments?.let {
             jobId = it.getString(ARG_JOB_ID)
+            defaultOutputDirPath = it.getString(ARG_OUTPUT_DIR_PATH)
             if (jobId != null) {
                 selectedFilePaths = fileOperationsDao.getFilesForJob(jobId!!).toMutableList()
                 launchedWithFilePaths = true
@@ -240,7 +242,8 @@ class ZipOptionDialogFragment : DialogFragment() {
         }
 
         if (FileUtils.isInternalPath(requireContext(), parentPath)) {
-            parentPath = Environment.getExternalStorageDirectory().absolutePath
+            parentPath = defaultOutputDirPath?.takeIf { it.isNotBlank() }
+                ?: Environment.getExternalStorageDirectory().absolutePath
         }
 
         val defaultColor = binding.okButton.backgroundTintList
@@ -629,6 +632,7 @@ class ZipOptionDialogFragment : DialogFragment() {
 
     companion object {
         private const val ARG_JOB_ID = "arg_job_id"
+        private const val ARG_OUTPUT_DIR_PATH = "arg_output_dir_path"
         private const val MAX_MULTI_ZIP_PARTS = 100L
 
         fun newInstance(adapter: FileAdapter): ZipOptionDialogFragment {
@@ -638,10 +642,13 @@ class ZipOptionDialogFragment : DialogFragment() {
             return fragment
         }
 
-        fun newInstance(jobId: String): ZipOptionDialogFragment {
+        fun newInstance(jobId: String, defaultOutputDirPath: String? = null): ZipOptionDialogFragment {
             val fragment = ZipOptionDialogFragment()
             val args = Bundle()
             args.putString(ARG_JOB_ID, jobId)
+            if (!defaultOutputDirPath.isNullOrBlank()) {
+                args.putString(ARG_OUTPUT_DIR_PATH, defaultOutputDirPath)
+            }
             fragment.arguments = args
             return fragment
         }

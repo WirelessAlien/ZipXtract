@@ -486,11 +486,15 @@ class MainActivity : AppCompatActivity() {
             ACTION_CREATE_ARCHIVE -> {
                 val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
                 val archiveType = intent.getStringExtra(EXTRA_ARCHIVE_TYPE)
+                val outputDirPath = intent.getStringExtra(EXTRA_OUTPUT_DIR_PATH)
                 if (jobId != null && archiveType != null) {
                     val mainFragment = MainFragment().apply {
                         arguments = Bundle().apply {
                             putString(MainFragment.ARG_JOB_ID, jobId)
                             putString(MainFragment.ARG_ARCHIVE_TYPE, archiveType)
+                            if (!outputDirPath.isNullOrBlank()) {
+                                putString(MainFragment.ARG_OUTPUT_DIR_PATH, outputDirPath)
+                            }
                         }
                     }
                     loadFragment(mainFragment)
@@ -592,6 +596,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val ACTION_CREATE_ARCHIVE = "com.wirelessalien.zipxtract.ACTION_CREATE_ARCHIVE"
         const val EXTRA_ARCHIVE_TYPE = "com.wirelessalien.zipxtract.EXTRA_ARCHIVE_TYPE"
+        const val EXTRA_OUTPUT_DIR_PATH = "com.wirelessalien.zipxtract.EXTRA_OUTPUT_DIR_PATH"
         const val ACTION_OPEN_DIRECTORY = "com.wirelessalien.zipxtract.ACTION_OPEN_DIRECTORY"
         const val EXTRA_DIRECTORY_PATH = "com.wirelessalien.zipxtract.EXTRA_DIRECTORY_PATH"
     }

@@ -34,6 +34,14 @@ object BroadcastConstants {
 
     const val PREFERENCE_EXTRACT_DIR_PATH = "key_extract_path"
     const val PREFERENCE_ARCHIVE_DIR_PATH = "key_archive_path"
+    const val PREFERENCE_OPEN_WITH_EXTRACT_MODE = "key_open_with_extract_mode"
+    const val EXTRACT_MODE_DEFAULT_FOLDER = "default_folder"
+    const val EXTRACT_MODE_CURRENT_FOLDER = "current_folder"
+    const val PREFERENCE_OPEN_WITH_ASK_EXTRACT_PATH = "key_open_with_ask_extract_path"
+    const val PREFERENCE_SEND_INTENT_ONLY_ARCHIVE = "key_send_intent_only_archive"
+    const val PREFERENCE_SHARED_ARCHIVE_ACTION = "key_shared_archive_action"
+    const val SHARED_ARCHIVE_ACTION_ASK = "ask"
+    const val SHARED_ARCHIVE_ACTION_EXTRACT_AUTO = "extract_auto"
 
     const val ACTION_CANCEL_OPERATION = "ACTION_CANCEL_OPERATION"
 }

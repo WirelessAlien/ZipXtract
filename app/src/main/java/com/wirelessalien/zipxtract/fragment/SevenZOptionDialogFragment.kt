@@ -61,6 +61,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
     private lateinit var filePathAdapter: FilePathAdapter
     private var launchedWithFilePaths = false
     private var jobId: String? = null
+    private var defaultOutputDirPath: String? = null
     private lateinit var fileOperationsDao: FileOperationsDao
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +69,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
         fileOperationsDao = FileOperationsDao(requireContext())
         arguments?.let {
             jobId = it.getString(ARG_JOB_ID)
+            defaultOutputDirPath = it.getString(ARG_OUTPUT_DIR_PATH)
             if (jobId != null) {
                 selectedFilePaths = fileOperationsDao.getFilesForJob(jobId!!).toMutableList()
                 launchedWithFilePaths = true
@@ -220,7 +222,8 @@ class SevenZOptionDialogFragment : DialogFragment() {
         }
 
         if (FileUtils.isInternalPath(requireContext(), parentPath)) {
-            parentPath = Environment.getExternalStorageDirectory().absolutePath
+            parentPath = defaultOutputDirPath?.takeIf { it.isNotBlank() }
+                ?: Environment.getExternalStorageDirectory().absolutePath
         }
 
         val defaultColor = binding.okButton.backgroundTintList
@@ -481,6 +484,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
 
     companion object {
         private const val ARG_JOB_ID = "arg_job_id"
+        private const val ARG_OUTPUT_DIR_PATH = "arg_output_dir_path"
 
         fun newInstance(adapter: FileAdapter): SevenZOptionDialogFragment {
             val fragment = SevenZOptionDialogFragment()
@@ -489,10 +493,13 @@ class SevenZOptionDialogFragment : DialogFragment() {
             return fragment
         }
 
-        fun newInstance(jobId: String): SevenZOptionDialogFragment {
+        fun newInstance(jobId: String, defaultOutputDirPath: String? = null): SevenZOptionDialogFragment {
             val fragment = SevenZOptionDialogFragment()
             val args = Bundle()
             args.putString(ARG_JOB_ID, jobId)
+            if (!defaultOutputDirPath.isNullOrBlank()) {
+                args.putString(ARG_OUTPUT_DIR_PATH, defaultOutputDirPath)
+            }
             fragment.arguments = args
             return fragment
         }

@@ -29,4 +29,20 @@
         <item>MB</item>
         <item>GB</item>
     </array>
+    <string-array name="open_with_extract_mode_entries">
+        <item>@string/open_with_extract_mode_default</item>
+        <item>@string/open_with_extract_mode_current</item>
+    </string-array>
+    <string-array name="open_with_extract_mode_values">
+        <item>default_folder</item>
+        <item>current_folder</item>
+    </string-array>
+    <string-array name="shared_archive_action_entries">
+        <item>@string/shared_archive_action_ask</item>
+        <item>@string/shared_archive_action_extract_auto</item>
+    </string-array>
+    <string-array name="shared_archive_action_values">
+        <item>ask</item>
+        <item>extract_auto</item>
+    </string-array>
 </resources>

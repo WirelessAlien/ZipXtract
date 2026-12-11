@@ -15,7 +15,8 @@
   ~     along with this program.  If not, see <https://www.gnu.org/licenses/>.
   -->
 
-<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <com.wirelessalien.zipxtract.preference.LongClickablePreference
         android:key="key_extract_path"
@@ -49,6 +50,39 @@
         android:summary="@string/expand_advanced_options_summary"
         android:defaultValue="false"
         android:icon="@drawable/ic_settings"/>
+
+    <PreferenceCategory
+        android:title="@string/external_intents_category">
+
+        <ListPreference
+            android:key="key_open_with_extract_mode"
+            android:title="@string/open_with_extract_mode_title"
+            android:entries="@array/open_with_extract_mode_entries"
+            android:entryValues="@array/open_with_extract_mode_values"
+            android:defaultValue="default_folder"
+            android:icon="@drawable/ic_folder_2"
+            app:useSimpleSummaryProvider="true"/>
+
+        <SwitchPreferenceCompat
+            android:key="key_open_with_ask_extract_path"
+            android:title="@string/open_with_ask_extract_path_title"
+            android:summary="@string/open_with_ask_extract_path_summary"
+            android:defaultValue="false"/>
+
+        <SwitchPreferenceCompat
+            android:key="key_send_intent_only_archive"
+            android:title="@string/send_intent_only_archive_title"
+            android:summary="@string/send_intent_only_archive_summary"
+            android:defaultValue="false"/>
+
+        <ListPreference
+            android:key="key_shared_archive_action"
+            android:title="@string/shared_archive_action_title"
+            android:entries="@array/shared_archive_action_entries"
+            android:entryValues="@array/shared_archive_action_values"
+            android:defaultValue="ask"
+            app:useSimpleSummaryProvider="true"/>
+    </PreferenceCategory>
 
     <PreferenceCategory>
 
