@@ -7,6 +7,8 @@
     <string name="settings_info_text">Dosyalar için varsayılan şifreleme yöntemi, yüksek düzeyde güvenlik sağlayan AES\'dir. Ancak, AES şifrelemenin özellikle düşük kaliteli cihazlarda zaman alıcı olabileceğini lütfen unutmayın.\n\nDaha az güçlü cihazlara sahip kullanıcılar için ZIP_STANDARD gibi bir alternatif kullanılabilir. Ancak, bu yöntemin AES ile aynı güvenlik seviyesini sunmadığını lütfen unutmayın.\n\nGüvenlik birincil endişenizse, daha uzun işlem süresine rağmen AES kullanmanızı şiddetle tavsiye ederiz.</string>
     <string name="ok">TAMAM</string>
     <string name="enter_password">Parola Giriniz</string>
+    <string name="password_encryption_note">Arşivler, kuantum bilgisayarlara karşı da dayanıklı kabul edilen AES-256 ile şifrelenir. Zayıf nokta parolanızdır: uzun bir parola ifadesi kullanın (en az 6 rastgele kelime veya 16+ karakter) ve başka yerde kullanmayın.</string>
+    <string name="zip_password_encryption_note">En güçlü koruma için, kuantum bilgisayarlara karşı da dayanıklı kabul edilen AES-256\'yı seçin. Zayıf nokta parolanızdır: uzun bir parola ifadesi kullanın (en az 6 rastgele kelime veya 16+ karakter) ve başka yerde kullanmayın. 7-Zip gibi diğer uygulamaların arşivi açabilmesi için yalnızca İngilizce harfler, rakamlar ve yaygın simgeler kullanın.</string>
     <string name="permission_denied">İzin Reddedildi</string>
     <string name="zip_creation_failed">ZIP dosyası arşivlenirken hata oluştu</string>
     <string name="zip_creation_success">ZIP dosyası başarıyla arşivlendi</string>
