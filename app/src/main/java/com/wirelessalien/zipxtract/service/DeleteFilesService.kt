@@ -39,10 +39,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class DeleteFilesService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val activeJobs = AtomicInteger(0)
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -67,6 +69,7 @@ class DeleteFilesService : Service() {
             startForeground(NOTIFICATION_ID, createNotification(0, 0))
         }
 
+        activeJobs.incrementAndGet()
         serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:DeleteFilesWakeLock")
@@ -79,6 +82,9 @@ class DeleteFilesService : Service() {
                 e.printStackTrace()
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
+                if (activeJobs.decrementAndGet() <= 0) {
+                    stopForegroundService()
+                }
                 stopSelf(startId)
             }
         }
@@ -110,8 +116,6 @@ class DeleteFilesService : Service() {
         }
 
         FileUtils.scanFiles(this, pathsToScan)
-
-        stopForegroundService()
     }
 
     private fun createNotificationChannel() {

@@ -69,6 +69,34 @@ class ArchiveSplitZipService : Service() {
 
     companion object {
         const val NOTIFICATION_ID = 14
+
+        internal fun splitPartPattern(baseName: String): Regex =
+            Regex("^" + Regex.escape(baseName) + "\\.z\\d+$", RegexOption.IGNORE_CASE)
+
+        internal fun resolveOutputZipFile(parentDir: File, archiveName: String): File {
+            val partRegex = Regex("^(.+)\\.z\\d+$", RegexOption.IGNORE_CASE)
+            val occupiedBaseNames = parentDir.listFiles()
+                ?.mapNotNull { partRegex.matchEntire(it.name)?.groupValues?.get(1)?.lowercase() }
+                ?.toHashSet()
+                .orEmpty()
+            var candidate = File(parentDir, "$archiveName.zip")
+            var counter = 1
+            while (candidate.exists() || candidate.nameWithoutExtension.lowercase() in occupiedBaseNames) {
+                candidate = File(parentDir, "$archiveName ($counter).zip")
+                counter++
+            }
+            return candidate
+        }
+
+        internal fun cleanupSplitParts(parentDir: File?, baseName: String?) {
+            if (parentDir == null || baseName == null) return
+            val partPattern = splitPartPattern(baseName)
+            parentDir.listFiles()?.forEach { part ->
+                if (part.isFile && partPattern.matches(part.name)) {
+                    part.delete()
+                }
+            }
+        }
     }
 
     private var archiveJob: Job? = null
@@ -228,6 +256,10 @@ class ArchiveSplitZipService : Service() {
             return
         }
 
+        var createdFile: File? = null
+        var createdParentDir: File? = null
+        var createdBaseName: String? = null
+        var completed = false
         try {
             val zipParameters = ZipParameters().apply {
                 this.compressionMethod = compressionMethod
@@ -262,7 +294,10 @@ class ArchiveSplitZipService : Service() {
                     parentDir = firstFile.parentFile ?: Environment.getExternalStorageDirectory()
                 }
             }
-            val outputFile = File(parentDir, "$archiveName.zip")
+            val outputFile = resolveOutputZipFile(parentDir, archiveName)
+            createdFile = outputFile
+            createdParentDir = parentDir
+            createdBaseName = outputFile.nameWithoutExtension
 
             val zipFile = ZipFile(outputFile)
             if (isEncrypted) {
@@ -291,11 +326,12 @@ class ArchiveSplitZipService : Service() {
                 }
 
                 if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
+                    completed = true
                     showCompletionNotification(outputFile)
                     scanForNewFile(outputFile)
                     EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent, currentTaskId))
                 } else if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                    // Do nothing
+                    // Partial output is cleaned up in finally
                 } else {
                     showErrorNotification(getString(R.string.zip_creation_failed))
                     EventBus.emit(AppEvent.ArchiveError(progressMonitor!!.result.toString(), currentTaskId))
@@ -311,6 +347,15 @@ class ArchiveSplitZipService : Service() {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
+        } finally {
+            if (!completed) {
+                val deadline = System.currentTimeMillis() + 5000L
+                while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25)
+                }
+                cleanupSplitParts(createdParentDir, createdBaseName)
+                ExtractionSupport.discard(createdFile)
+            }
         }
     }
 

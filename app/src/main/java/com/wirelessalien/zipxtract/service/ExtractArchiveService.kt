@@ -140,6 +140,7 @@ class ExtractArchiveService : Service() {
     private var extractionJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
     private var currentTaskId: Long? = null
+    private var sevenZipFailure: ExtractFailure? = null
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -309,6 +310,8 @@ class ExtractArchiveService : Service() {
             }
         }
 
+        // Destination directory of this run. It did not exist before, so it is safe to delete on cancel or error.
+        var createdDir: File? = null
         try {
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
             val extractPath = sharedPreferences.getString(PREFERENCE_EXTRACT_DIR_PATH, null)
@@ -350,42 +353,58 @@ class ExtractArchiveService : Service() {
                 destinationDir = File(parentDir, newFileName)
                 counter++
             }
+            createdDir = destinationDir
+            sevenZipFailure = null
 
             var success = trySevenZip(file, destinationDir, password, itemsToExtract)
             if (success) {
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
 
+            ExtractionSupport.discard(destinationDir)
             success = tryLibArchiveAndroid(file, destinationDir)
             if (success) {
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
 
+            ExtractionSupport.discard(destinationDir)
             success = tryApacheCommonsCompress(file, destinationDir)
             if (success) {
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
 
-            showErrorNotification(getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(getString(R.string.general_error_msg), currentTaskId))
+            ExtractionSupport.discard(destinationDir)
+            val failureMessage = when (sevenZipFailure) {
+                ExtractFailure.DAMAGED -> getString(R.string.archive_damaged)
+                ExtractFailure.UNREADABLE_HEADER -> getString(R.string.archive_open_failed_encrypted)
+                else -> getString(R.string.general_error_msg)
+            }
+            showErrorNotification(failureMessage)
+            EventBus.emit(AppEvent.ExtractionError(failureMessage, currentTaskId))
             if (useAppNameDir) {
-                filesDir.deleteRecursively()
+                FileUtils.deleteInternalFileIfNeeded(this, file)
             }
 
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            ExtractionSupport.discard(createdDir)
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            stopForegroundService()
         } catch (e: CancellationException) {
             // Operation cancelled, stop service
+            ExtractionSupport.discard(createdDir)
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
         } catch (e: Exception) {
+            ExtractionSupport.discard(createdDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
@@ -429,10 +448,13 @@ class ExtractArchiveService : Service() {
                     return true
                 }
             } catch (e: SevenZipException) {
-                if (e.message == "Cancelled") {
+                if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                     throw CancellationException("Cancelled")
-                } else if (e.message == "WrongPasswordDetected") {
-                    throw FatalExtractionException(getString(R.string.wrong_password))
+                }
+                when (ExtractionSupport.failureOf(e)) {
+                    ExtractFailure.WRONG_PASSWORD -> throw FatalExtractionException(getString(R.string.wrong_password))
+                    ExtractFailure.DAMAGED -> sevenZipFailure = ExtractFailure.DAMAGED
+                    else -> {}
                 }
                 e.printStackTrace()
                 return false
@@ -444,6 +466,12 @@ class ExtractArchiveService : Service() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (extractionJob?.isActive == false) {
+                throw CancellationException("Cancelled")
+            }
+            if (e is SevenZipException && ExtractionSupport.hasSevenZipSignature(file)) {
+                sevenZipFailure = ExtractFailure.UNREADABLE_HEADER
+            }
             e.printStackTrace()
             return false
         } finally {
@@ -499,7 +527,7 @@ class ExtractArchiveService : Service() {
                                     buffer.clear()
                                     try {
                                         if (extractionJob?.isActive == false) {
-                                            throw IOException("Cancelled")
+                                            throw ExtractionCancelledException()
                                         }
                                         val bytesRead = Os.read(clientData, buffer)
                                         bytesProcessed += bytesRead
@@ -510,11 +538,8 @@ class ExtractArchiveService : Service() {
                                         }
                                         buffer.flip()
                                         return buffer
-                                    } catch (e: IOException) {
-                                        if (e.message == "Cancelled") {
-                                            throw e
-                                        }
-                                        Log.e("ExtractArchiveService", "Read error", e)
+                                    } catch (e: ExtractionCancelledException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         Log.e("ExtractArchiveService", "Read error", e)
                                     }
@@ -569,7 +594,7 @@ class ExtractArchiveService : Service() {
                         var entry = Archive.readNextHeader(archive)
                         while (entry != 0L) {
                             val entryPath = getEntryPath(entry)
-                            if (!shouldExtractEntry(entryPath, itemsSet)) {
+                            if (entryPath.isBlank() || !shouldExtractEntry(entryPath, itemsSet)) {
                                 entry = Archive.readNextHeader(archive)
                                 continue
                             }
@@ -587,7 +612,7 @@ class ExtractArchiveService : Service() {
 
                             outputFile.parentFile?.mkdirs()
 
-                            if (entryPath.endsWith("/")) {
+                            if (entryPath.endsWith("/") || outputFile.isDirectory) {
                                 outputFile.mkdirs()
                                 directories.add(DirectoryInfo(outputFile.path, lastModifiedTime))
                             } else {
@@ -618,7 +643,9 @@ class ExtractArchiveService : Service() {
                         
                         return true
                     } catch (e: Exception) {
-                        if (e.message == "Cancelled" || (e is IOException && e.message == "Cancelled")) {
+                        if (e is CancellationException) {
+                            throw e
+                        } else if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                             throw CancellationException("Cancelled")
                         } else {
                             e.printStackTrace()
@@ -632,6 +659,8 @@ class ExtractArchiveService : Service() {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             e.printStackTrace()
             return false
@@ -769,10 +798,10 @@ class ExtractArchiveService : Service() {
             val canonicalDstPath = destinationDir.canonicalPath
             val safeDstPath = if (canonicalDstPath.endsWith(File.separator)) canonicalDstPath else canonicalDstPath + File.separator
 
-            TarArchiveInputStream(FileInputStream(file)).use { tarInput ->
+            TarArchiveInputStream(BufferedInputStream(FileInputStream(file))).use { tarInput ->
                 var entry: TarArchiveEntry? = tarInput.nextEntry
                 while (entry != null) {
-                    val outputFile = File(destinationDir, entry.name)
+                    val outputFile = File(destinationDir, entry.name.replace('\\', '/'))
                     
                     if (!outputFile.canonicalPath.startsWith(safeDstPath) && outputFile.canonicalPath != canonicalDstPath) {
                         throw IOException("Zip Slip detected: ${entry.name}")
@@ -788,7 +817,10 @@ class ExtractArchiveService : Service() {
                             var n: Int
                             while (tarInput.read(buffer).also { n = it } != -1) {
                                 if (extractionJob?.isActive == false) {
-                                    throw IOException("Cancelled")
+                                    ExtractionSupport.discard(destinationDir)
+                                    EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                                    stopForegroundService()
+                                    return
                                 }
                                 output.write(buffer, 0, n)
                                 bytesRead += n
@@ -811,16 +843,28 @@ class ExtractArchiveService : Service() {
             showCompletionNotification(destinationDir)
             EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
         } catch (e: IOException) {
-            if (e.message == "Cancelled") {
+            if (e.message == "Cancelled" || extractionJob?.isActive == false) {
+                ExtractionSupport.discard(destinationDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-            } else {
-                e.printStackTrace()
-                if (tryLibArchiveAndroid(file, destinationDir)) return
-                if (tryApacheCommonsCompress(file, destinationDir)) return
-                if (extractionJob?.isActive == false) return
-                showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-                EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
+                stopForegroundService()
+                return
             }
+            e.printStackTrace()
+            try {
+                ExtractionSupport.discard(destinationDir)
+                if (tryLibArchiveAndroid(file, destinationDir)) return
+                ExtractionSupport.discard(destinationDir)
+                if (tryApacheCommonsCompress(file, destinationDir)) return
+            } catch (c: CancellationException) {
+                ExtractionSupport.discard(destinationDir)
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                stopForegroundService()
+                return
+            }
+            ExtractionSupport.discard(destinationDir)
+            if (extractionJob?.isActive == false) return
+            showErrorNotification(e.message ?: getString(R.string.general_error_msg))
+            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         }
     }
 
@@ -833,6 +877,7 @@ class ExtractArchiveService : Service() {
         bypassZipLimits: Boolean = false
     ) {
         var destinationDir: File? = null
+        var completed = false
         try {
             val zipFile = ZipFile(file)
 
@@ -980,15 +1025,17 @@ class ExtractArchiveService : Service() {
             }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
+                ExtractionSupport.discard(destinationDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
+                completed = true
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(finalDestinationDir)
                 showCompletionNotification(finalDestinationDir)
                 EventBus.emit(AppEvent.ExtractionComplete(finalDestinationDir.absolutePath, currentTaskId)) 
 
                 if (useAppNameDir) {
-                    filesDir.deleteRecursively()
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
             } else {
                 val exception = progressMonitor!!.exception
@@ -997,10 +1044,15 @@ class ExtractArchiveService : Service() {
                 } else {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
+                ExtractionSupport.discard(destinationDir)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
 
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            ExtractionSupport.discard(destinationDir)
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            stopForegroundService()
         } catch (e: ZipLimitExceededException) {
             destinationDir?.let { dir ->
                 if (dir.exists() && dir.listFiles().isNullOrEmpty()) {
@@ -1023,9 +1075,24 @@ class ExtractArchiveService : Service() {
         } catch (e: ZipException) {
             e.printStackTrace()
             if (e.type == ZipException.Type.UNKNOWN_COMPRESSION_METHOD && destinationDir != null) {
-                if (tryLibArchiveAndroid(file, destinationDir, itemsToExtract)) return
-                if (tryApacheCommonsCompress(file, destinationDir, itemsToExtract)) return
+                try {
+                    ExtractionSupport.discard(destinationDir)
+                    if (tryLibArchiveAndroid(file, destinationDir, itemsToExtract)) {
+                        completed = true
+                        return
+                    }
+                    ExtractionSupport.discard(destinationDir)
+                    if (tryApacheCommonsCompress(file, destinationDir, itemsToExtract)) {
+                        completed = true
+                        return
+                    }
+                } catch (c: CancellationException) {
+                    ExtractionSupport.discard(destinationDir)
+                    EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                    return
+                }
             }
+            ExtractionSupport.discard(destinationDir)
 
             val errorMessage = when (e.type) {
                 ZipException.Type.WRONG_PASSWORD -> getString(R.string.wrong_password)
@@ -1035,6 +1102,14 @@ class ExtractArchiveService : Service() {
             }
             showErrorNotification(errorMessage)
             EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+        } finally {
+            if (!completed) {
+                val deadline = System.currentTimeMillis() + 5000L
+                while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25)
+                }
+                ExtractionSupport.discard(destinationDir)
+            }
         }
     }
 
@@ -1058,6 +1133,7 @@ class ExtractArchiveService : Service() {
         private var currentFileIndex: Int = -1
         private var currentUnpackedFile: File? = null
         private var currentItemFailed: Boolean = false
+        private var currentEncrypted = false
         var hasUnsupportedMethod = false
         var hasError = false
         val directories = mutableListOf<DirectoryInfo>()
@@ -1087,15 +1163,14 @@ class ExtractArchiveService : Service() {
                     hasError = true
                     cleanupCurrentFile()
                 }
-                ExtractOperationResult.WRONG_PASSWORD -> {
+                ExtractOperationResult.WRONG_PASSWORD, ExtractOperationResult.DATAERROR, ExtractOperationResult.CRCERROR, ExtractOperationResult.UNAVAILABLE, ExtractOperationResult.HEADERS_ERROR, ExtractOperationResult.UNEXPECTED_END -> {
+                    // Stop at the first failed item so that no further garbage is written. The caller deletes the output.
                     hasError = true
                     cleanupCurrentFile()
-                    if (!errorBroadcasted) {
-                        errorBroadcasted = true
-                    }
-                    throw SevenZipException("WrongPasswordDetected")
+                    val failure = ExtractionSupport.classify(p0, currentEncrypted) ?: ExtractFailure.DAMAGED
+                    throw ExtractionSupport.exceptionFor(failure)
                 }
-                ExtractOperationResult.DATAERROR, ExtractOperationResult.CRCERROR, ExtractOperationResult.UNAVAILABLE, ExtractOperationResult.HEADERS_ERROR, ExtractOperationResult.UNEXPECTED_END, ExtractOperationResult.UNKNOWN_OPERATION_RESULT -> {
+                ExtractOperationResult.UNKNOWN_OPERATION_RESULT -> {
                     hasError = true
                     cleanupCurrentFile()
                     if (!errorBroadcasted) {
@@ -1153,6 +1228,7 @@ class ExtractArchiveService : Service() {
         override fun getStream(p0: Int, p1: ExtractAskMode?): ISequentialOutStream {
             this.currentFileIndex = p0
             this.currentItemFailed = false
+            this.currentEncrypted = inArchive.getProperty(p0, PropID.ENCRYPTED) == true
 
             if (p1 != null && p1 != ExtractAskMode.EXTRACT) {
                 return ISequentialOutStream { data -> data.size }
@@ -1218,7 +1294,7 @@ class ExtractArchiveService : Service() {
 
         override fun setCompleted(complete: Long) {
             if (extractionJob?.isActive == false) {
-                throw SevenZipException("Cancelled")
+                throw ExtractionCancelledException()
             }
             if (hasError) return
             val progress = if (totalSize > 0) ((complete.toDouble() / totalSize) * 100).toInt().coerceIn(0, 100) else 0

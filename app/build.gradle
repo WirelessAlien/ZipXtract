@@ -109,7 +109,7 @@ dependencies {
     implementation 'net.lingala.zip4j:zip4j:2.11.5'
 
     //7-Zip-Jbinding-android
-    implementation 'com.github.WirelessAlien:sevenzipjbinding:Release-26.06-2.5-android'
+	implementation 'com.github.WirelessAlien:sevenzipjbinding:v-26.06-2.3.1-android'
 
     //libarchive
     implementation 'me.zhanghai.android.libarchive:library:1.1.6'
@@ -118,6 +118,9 @@ dependencies {
     implementation 'androidx.coordinatorlayout:coordinatorlayout:1.3.0'
 
     testImplementation 'junit:junit:4.13.2'
+    // Desktop 7-Zip-JBinding (26.06 engine), unit tests only, for interoperability tests against 7z.exe
+    testImplementation 'net.sf.sevenzipjbinding:sevenzipjbinding:26.06-2.3'
+    testImplementation 'net.sf.sevenzipjbinding:sevenzipjbinding-all-platforms:26.06-2.3'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
 

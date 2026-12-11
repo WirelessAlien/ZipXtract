@@ -28,9 +28,47 @@ import java.io.OutputStream
 object FileUtils {
 
     fun isInternalPath(context: Context, path: String): Boolean {
-        val filesDir = context.filesDir.absolutePath
-        val cacheDir = context.cacheDir.absolutePath
-        return path.startsWith(filesDir) || path.startsWith(cacheDir)
+        val canonicalPath = try {
+            File(path).canonicalPath
+        } catch (_: Exception) {
+            File(path).absolutePath
+        }
+        val filesDir = try {
+            context.filesDir.canonicalPath
+        } catch (_: Exception) {
+            context.filesDir.absolutePath
+        }
+        val cacheDir = try {
+            context.cacheDir.canonicalPath
+        } catch (_: Exception) {
+            context.cacheDir.absolutePath
+        }
+        return canonicalPath == filesDir ||
+            canonicalPath.startsWith(filesDir + File.separator) ||
+            canonicalPath == cacheDir ||
+            canonicalPath.startsWith(cacheDir + File.separator)
+    }
+
+    fun deleteInternalFileIfNeeded(context: Context, file: File) {
+        if (isInternalPath(context, file.absolutePath) && file.exists()) {
+            file.delete()
+        }
+    }
+
+    /**
+     * Returns true if [destination] is the same as [source] or inside [source] (for directories),
+     * which would cause infinite recursion or data loss during copy/move.
+     */
+    fun isSelfOrSubdirectory(source: File, destination: File): Boolean {
+        return try {
+            val srcCanonical = source.canonicalPath
+            val dstCanonical = destination.canonicalPath
+            dstCanonical == srcCanonical || dstCanonical.startsWith(srcCanonical + File.separator)
+        } catch (_: Exception) {
+            val srcAbs = source.absolutePath
+            val dstAbs = destination.absolutePath
+            dstAbs == srcAbs || dstAbs.startsWith(srcAbs + File.separator)
+        }
     }
 
     fun setLastModifiedTime(directories: List<DirectoryInfo>) {

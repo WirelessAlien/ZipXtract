@@ -489,6 +489,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     private fun handleOpenWithIntent() {
         val jobId = arguments?.getString(ARG_JOB_ID)
         val archiveType = arguments?.getString(ARG_ARCHIVE_TYPE)
+        val outputDirPath = arguments?.getString(ARG_OUTPUT_DIR_PATH)
 
         if (jobId != null && archiveType != null) {
             val filePathsStringList = fileOperationsDao.getFilesForJob(jobId)
@@ -501,6 +502,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 // Clear arguments even if no valid files, to prevent re-processing
                 arguments?.remove(ARG_JOB_ID)
                 arguments?.remove(ARG_ARCHIVE_TYPE)
+                arguments?.remove(ARG_OUTPUT_DIR_PATH)
                 updateAdapterWithFullList()
                 return
             }
@@ -510,9 +512,9 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN)
 
             val newFragment = when (archiveType) {
-                "ZIP" -> ZipOptionDialogFragment.newInstance(jobId)
-                "7Z" -> SevenZOptionDialogFragment.newInstance(jobId)
-                "TAR" -> TarOptionsDialogFragment.newInstance(jobId)
+                "ZIP" -> ZipOptionDialogFragment.newInstance(jobId, outputDirPath)
+                "7Z" -> SevenZOptionDialogFragment.newInstance(jobId, outputDirPath)
+                "TAR" -> TarOptionsDialogFragment.newInstance(jobId, outputDirPath)
                 else -> null
             }
 
@@ -524,6 +526,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
             arguments?.remove(ARG_JOB_ID)
             arguments?.remove(ARG_ARCHIVE_TYPE)
+            arguments?.remove(ARG_OUTPUT_DIR_PATH)
 
             Handler(Looper.getMainLooper()).postDelayed({
                 if (isAdded) {
@@ -2199,7 +2202,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         return if (remainder > 0) division + 1 else division
     }
 
-    fun startSevenZService(password: String?, archiveName: String, compressionLevel: Int, solid: Boolean, threadCount: Int, filesToArchive: List<String>, destinationPath: String? = null, headerEncryption: Boolean = false) {
+    fun startSevenZService(password: String?, archiveName: String, compressionLevel: Int, solid: Boolean, threadCount: Int, filesToArchive: List<String>, destinationPath: String? = null, headerEncryption: Boolean = false, volumeSizeBytes: Long = 0L) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
         aProgressDialog.show()
         val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
@@ -2209,6 +2212,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
             putExtra(ServiceConstants.EXTRA_SOLID, solid)
+            putExtra(ServiceConstants.EXTRA_VOLUME_SIZE_BYTES, volumeSizeBytes)
             putExtra(ServiceConstants.EXTRA_THREAD_COUNT, threadCount)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
             putExtra(ServiceConstants.EXTRA_HEADER_ENCRYPTION, headerEncryption)
@@ -2666,6 +2670,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     companion object {
         const val ARG_JOB_ID = "com.wirelessalien.zipxtract.ARG_JOB_ID"
         const val ARG_ARCHIVE_TYPE = "com.wirelessalien.zipxtract.ARG_ARCHIVE_TYPE"
+        const val ARG_OUTPUT_DIR_PATH = "com.wirelessalien.zipxtract.ARG_OUTPUT_DIR_PATH"
         const val ARG_DIRECTORY_PATH = "com.wirelessalien.zipxtract.ARG_DIRECTORY_PATH"
         const val ARG_HIGHLIGHT_FILE_PATH = "com.wirelessalien.zipxtract.ARG_HIGHLIGHT_FILE_PATH"
     }

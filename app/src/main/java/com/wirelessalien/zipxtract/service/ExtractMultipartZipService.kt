@@ -44,6 +44,7 @@ import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.OngoingTaskManager
 import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
@@ -230,20 +231,15 @@ class ExtractMultipartZipService : Service() {
         }
 
         val file = File(filePath)
+        // Destination directory of this run. It did not exist before, so it is safe to delete on cancel or error.
+        var createdDir: File? = null
+        var completed = false
 
         try {
 
-            val firstPartPath = when {
-                file.name.matches(Regex(".*\\.zip\\.\\d{3}")) -> {
-                    file.absolutePath.replace(Regex("\\.zip\\.\\d{3}$"), ".zip.001")
-                }
-                file.name.matches(Regex(".*\\.z\\d{2}")) -> {
-                    file.absolutePath.replace(Regex("\\.z\\d{2}$"), ".z01")
-                }
-                else -> file.absolutePath
-            }
+            val firstPartFile = MultipartArchiveHelper.resolveFirstZipVolume(file)
 
-            val zipFile = ZipFile(File(firstPartPath))
+            val zipFile = ZipFile(firstPartFile)
             zipFile.isRunInThread = true
 
             if (!password.isNullOrEmpty()) {
@@ -287,6 +283,7 @@ class ExtractMultipartZipService : Service() {
             val fileHeaders = zipFile.fileHeaders
             ZipSecurityHelper.validateZipEntries(fileHeaders, extractDir, bypassLimits = bypassZipLimits)
             extractDir.mkdirs()
+            createdDir = extractDir
             val unzipParameters = ZipSecurityHelper.createSafeUnzipParameters()
             val initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(extractDir)
 
@@ -335,8 +332,10 @@ class ExtractMultipartZipService : Service() {
             }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
+                ExtractionSupport.discard(extractDir)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
+                completed = true
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(extractDir)
                 showCompletionNotification(extractDir)
@@ -348,6 +347,7 @@ class ExtractMultipartZipService : Service() {
                 } else {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
+                ExtractionSupport.discard(extractDir)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
@@ -366,9 +366,23 @@ class ExtractMultipartZipService : Service() {
             showLimitExceededNotification(event)
             EventBus.emit(event)
         } catch (e: ZipException) {
+            ExtractionSupport.discard(createdDir)
             e.printStackTrace()
+            if (e.type == ZipException.Type.WRONG_PASSWORD) {
+                showErrorNotification(getString(R.string.wrong_password))
+                EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
+                return
+            }
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
+        } finally {
+            if (!completed) {
+                val deadline = System.currentTimeMillis() + 5000L
+                while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25)
+                }
+                ExtractionSupport.discard(createdDir)
+            }
         }
     }
 

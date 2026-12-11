@@ -226,6 +226,8 @@ class ArchiveZipService : Service() {
             return
         }
 
+        var createdFile: File? = null
+        var completed = false
         try {
             val zipParameters = ZipParameters().apply {
                 this.compressionMethod = compressionMethod
@@ -271,6 +273,7 @@ class ArchiveZipService : Service() {
             }
 
             val zipFile = ZipFile(outputFile)
+            createdFile = outputFile
             if (isEncrypted) {
                 zipFile.setPassword(password?.toCharArray())
             }
@@ -297,11 +300,12 @@ class ArchiveZipService : Service() {
                 }
 
                 if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
+                    completed = true
                     showCompletionNotification(outputFile)
                     scanForNewFile(outputFile)
                     EventBus.emit(AppEvent.ArchiveComplete(outputFile.parent, currentTaskId))
                 } else if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                    // Do nothing, service stopped
+                    // Partial output is cleaned up in finally
                 } else {
                     showErrorNotification(progressMonitor!!.result.toString())
                     EventBus.emit(AppEvent.ArchiveError(progressMonitor!!.result.toString(), currentTaskId))
@@ -317,6 +321,14 @@ class ArchiveZipService : Service() {
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
+        } finally {
+            if (!completed) {
+                val deadline = System.currentTimeMillis() + 5000L
+                while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25)
+                }
+                ExtractionSupport.discard(createdFile)
+            }
         }
     }
 

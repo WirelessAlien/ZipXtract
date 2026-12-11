@@ -28,6 +28,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.isGone
@@ -60,6 +61,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
     private lateinit var filePathAdapter: FilePathAdapter
     private var launchedWithFilePaths = false
     private var jobId: String? = null
+    private var defaultOutputDirPath: String? = null
     private lateinit var fileOperationsDao: FileOperationsDao
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,6 +69,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
         fileOperationsDao = FileOperationsDao(requireContext())
         arguments?.let {
             jobId = it.getString(ARG_JOB_ID)
+            defaultOutputDirPath = it.getString(ARG_OUTPUT_DIR_PATH)
             if (jobId != null) {
                 selectedFilePaths = fileOperationsDao.getFilesForJob(jobId!!).toMutableList()
                 launchedWithFilePaths = true
@@ -93,7 +96,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
 
         binding.progressIndicator.visibility = View.VISIBLE
 
-        CoroutineScope(Dispatchers.Main).launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             if (!::selectedFilePaths.isInitialized) {
                 if (adapter != null) {
                     selectedFilePaths = withContext(Dispatchers.IO) {
@@ -219,7 +222,8 @@ class SevenZOptionDialogFragment : DialogFragment() {
         }
 
         if (FileUtils.isInternalPath(requireContext(), parentPath)) {
-            parentPath = Environment.getExternalStorageDirectory().absolutePath
+            parentPath = defaultOutputDirPath?.takeIf { it.isNotBlank() }
+                ?: Environment.getExternalStorageDirectory().absolutePath
         }
 
         val defaultColor = binding.okButton.backgroundTintList
@@ -311,6 +315,11 @@ class SevenZOptionDialogFragment : DialogFragment() {
             }
         }
 
+        if (sharedPreferences.getBoolean("expand_advanced_options", false)) {
+            binding.advancedSettingsContainer.visibility = View.VISIBLE
+            binding.advancedSettingsChevron.rotation = 180f
+        }
+
         binding.advancedSettingsToggle.setOnClickListener {
             val isExpanded = binding.advancedSettingsContainer.visibility == View.VISIBLE
             binding.advancedSettingsContainer.visibility = if (isExpanded) View.GONE else View.VISIBLE
@@ -366,6 +375,23 @@ class SevenZOptionDialogFragment : DialogFragment() {
             }
         }
 
+        val volumeSizeUnits = arrayOf("KB", "MB", "GB")
+        val volumeSizeUnitAdapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            volumeSizeUnits
+        )
+        binding.volumeSizeUnitAutoComplete.setAdapter(volumeSizeUnitAdapter)
+        binding.volumeSizeUnitAutoComplete.setText(volumeSizeUnits[1], false)
+
+        binding.splitVolumesSwitch.setOnCheckedChangeListener { _, isChecked ->
+            binding.splitVolumesContainer.visibility = if (isChecked) View.VISIBLE else View.GONE
+            if (!isChecked) {
+                binding.volumeSizeEditText.text?.clear()
+                binding.volumeSizeEditText.error = null
+            }
+        }
+
         val mainFragment = parentFragmentManager.findFragmentById(R.id.container) as? MainFragment
 
         binding.okButton.setOnClickListener {
@@ -404,6 +430,39 @@ class SevenZOptionDialogFragment : DialogFragment() {
             val destinationPath = binding.outputPathInput.text.toString()
             val headerEncryption = binding.headerEncryptionSwitch.isChecked && password.isNotBlank()
 
+            var volumeSizeBytes = 0L
+            if (binding.splitVolumesSwitch.isChecked) {
+                fun failVolumeSize(): Nothing? {
+                    if (binding.advancedSettingsContainer.visibility != View.VISIBLE) {
+                        binding.advancedSettingsContainer.visibility = View.VISIBLE
+                        binding.advancedSettingsChevron.rotation = 180f
+                    }
+                    binding.volumeSizeEditText.error = getString(R.string.invalid_value)
+                    return null
+                }
+
+                val volumeSizeText = binding.volumeSizeEditText.text.toString().trim()
+                val volumeSizeNumber = volumeSizeText.toLongOrNull()
+                if (volumeSizeNumber == null || volumeSizeNumber <= 0L) {
+                    failVolumeSize()
+                    return@setOnClickListener
+                }
+                val unit = binding.volumeSizeUnitAutoComplete.text.toString()
+                val multiplier = when (unit) {
+                    "KB" -> 1024L
+                    "MB" -> 1024L * 1024
+                    "GB" -> 1024L * 1024 * 1024
+                    else -> 1024L
+                }
+                volumeSizeBytes = try {
+                    Math.multiplyExact(volumeSizeNumber, multiplier)
+                } catch (e: ArithmeticException) {
+                    failVolumeSize()
+                    return@setOnClickListener
+                }
+            }
+            binding.volumeSizeEditText.error = null
+
             mainFragment?.startSevenZService(
                 password.ifBlank { null },
                 archiveName,
@@ -412,7 +471,8 @@ class SevenZOptionDialogFragment : DialogFragment() {
                 threadCount,
                 selectedFilePaths,
                 destinationPath,
-                headerEncryption
+                headerEncryption,
+                volumeSizeBytes
             )
             dismiss()
         }
@@ -424,6 +484,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
 
     companion object {
         private const val ARG_JOB_ID = "arg_job_id"
+        private const val ARG_OUTPUT_DIR_PATH = "arg_output_dir_path"
 
         fun newInstance(adapter: FileAdapter): SevenZOptionDialogFragment {
             val fragment = SevenZOptionDialogFragment()
@@ -432,10 +493,13 @@ class SevenZOptionDialogFragment : DialogFragment() {
             return fragment
         }
 
-        fun newInstance(jobId: String): SevenZOptionDialogFragment {
+        fun newInstance(jobId: String, defaultOutputDirPath: String? = null): SevenZOptionDialogFragment {
             val fragment = SevenZOptionDialogFragment()
             val args = Bundle()
             args.putString(ARG_JOB_ID, jobId)
+            if (!defaultOutputDirPath.isNullOrBlank()) {
+                args.putString(ARG_OUTPUT_DIR_PATH, defaultOutputDirPath)
+            }
             fragment.arguments = args
             return fragment
         }

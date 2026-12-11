@@ -46,6 +46,7 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -148,38 +149,7 @@ class ExtractRarService : Service() {
     }
 
     private fun getModifiedFilePath(filePath: String): String {
-        val file = File(filePath)
-        val fileName = file.name
-
-        val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$")
-        val rPartRegex = Regex("^(.*)\\.r\\d{2}$")
-        val numPartRegex = Regex("^(.*)\\.\\d{3}$")
-
-        return when {
-            fileName.matches(rarPartRegex) -> {
-                val baseName = rarPartRegex.find(fileName)!!.groupValues[1]
-                val part001File = File(file.parent, "$baseName.part001.rar")
-                if (part001File.exists()) {
-                    part001File.path
-                } else {
-                    val part01File = File(file.parent, "$baseName.part01.rar")
-                    if (part01File.exists()) {
-                        part01File.path
-                    } else {
-                        File(file.parent, "$baseName.part1.rar").path
-                    }
-                }
-            }
-            fileName.matches(rPartRegex) -> {
-                val baseName = rPartRegex.find(fileName)!!.groupValues[1]
-                File(file.parent, "$baseName.r00").path
-            }
-            fileName.matches(numPartRegex) -> {
-                val baseName = numPartRegex.find(fileName)!!.groupValues[1]
-                File(file.parent, "$baseName.001").path
-            }
-            else -> filePath
-        }
+        return MultipartArchiveHelper.resolveFirstRarVolume(File(filePath)).path
     }
 
     override fun onDestroy() {
@@ -289,6 +259,7 @@ class ExtractRarService : Service() {
 
                     if (extractCallback.hasError) {
                         // Error already handled in callback
+                        ExtractionSupport.discard(destinationDir)
                     } else {
                         FileUtils.setLastModifiedTime(extractCallback.directories)
                         scanForNewFiles(destinationDir)
@@ -296,10 +267,15 @@ class ExtractRarService : Service() {
                         EventBus.emit(AppEvent.ExtractionComplete(destinationDir.path, currentTaskId))
                     }
                 } catch (e: SevenZipException) {
-                    if (e.message == "Cancelled") {
+                    ExtractionSupport.discard(destinationDir)
+                    if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                         EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-                    } else if (e.message == "WrongPasswordDetected") {
-                        // Error already handled in callback
+                    } else if (ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD) {
+                        showErrorNotification(getString(R.string.wrong_password))
+                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
+                    } else if (ExtractionSupport.failureOf(e) == ExtractFailure.DAMAGED) {
+                        showErrorNotification(getString(R.string.archive_damaged))
+                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.archive_damaged), currentTaskId))
                     } else {
                         e.printStackTrace()
                         showErrorNotification(e.message ?: getString(R.string.general_error_msg))
@@ -309,11 +285,17 @@ class ExtractRarService : Service() {
                     inArchive.close()
                     archiveOpenVolumeCallback.close()
                     if (useAppNameDir) {
-                        filesDir.deleteRecursively()
+                        FileUtils.deleteInternalFileIfNeeded(this, file)
                     }
                 }
             }
+        } catch (e: SevenZipException) {
+            ExtractionSupport.discard(destinationDir)
+            e.printStackTrace()
+            showErrorNotification(e.message ?: getString(R.string.general_error_msg))
+            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } catch (e: IOException) {
+            ExtractionSupport.discard(destinationDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
@@ -331,6 +313,7 @@ class ExtractRarService : Service() {
         private var currentFileIndex: Int = -1
         private var currentUnpackedFile: File? = null
         private var currentItemFailed: Boolean = false
+        private var currentEncrypted = false
         val directories = mutableListOf<DirectoryInfo>()
         private val dstDirCanonicalPath: String
         var hasError = false
@@ -353,17 +336,14 @@ class ExtractRarService : Service() {
             }
 
             when (p0) {
-                ExtractOperationResult.WRONG_PASSWORD -> {
+                ExtractOperationResult.WRONG_PASSWORD, ExtractOperationResult.DATAERROR, ExtractOperationResult.CRCERROR, ExtractOperationResult.UNAVAILABLE, ExtractOperationResult.HEADERS_ERROR, ExtractOperationResult.UNEXPECTED_END -> {
+                    // Stop at the first failed item so that no further garbage is written. The catch block deletes the output.
                     hasError = true
                     cleanupCurrentFile()
-                    if (!errorBroadcasted) {
-                        showErrorNotification(getString(R.string.wrong_password))
-                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
-                        errorBroadcasted = true
-                    }
-                    throw SevenZipException("WrongPasswordDetected")
+                    val failure = ExtractionSupport.classify(p0, currentEncrypted) ?: ExtractFailure.DAMAGED
+                    throw ExtractionSupport.exceptionFor(failure)
                 }
-                ExtractOperationResult.DATAERROR, ExtractOperationResult.UNSUPPORTEDMETHOD, ExtractOperationResult.CRCERROR, ExtractOperationResult.UNAVAILABLE, ExtractOperationResult.HEADERS_ERROR, ExtractOperationResult.UNEXPECTED_END, ExtractOperationResult.UNKNOWN_OPERATION_RESULT -> {
+                ExtractOperationResult.UNSUPPORTEDMETHOD, ExtractOperationResult.UNKNOWN_OPERATION_RESULT -> {
                     hasError = true
                     cleanupCurrentFile()
                     if (!errorBroadcasted) {
@@ -430,6 +410,7 @@ class ExtractRarService : Service() {
         override fun getStream(p0: Int, p1: ExtractAskMode?): ISequentialOutStream {
             this.currentFileIndex = p0
             this.currentItemFailed = false
+            this.currentEncrypted = inArchive.getProperty(p0, PropID.ENCRYPTED) == true
 
             if (p1 != null && p1 != ExtractAskMode.EXTRACT) {
                 return ISequentialOutStream { data -> data.size }
@@ -494,7 +475,7 @@ class ExtractRarService : Service() {
 
         override fun setCompleted(complete: Long) {
             if (extractionJob?.isActive == false) {
-                throw SevenZipException("Cancelled")
+                throw ExtractionCancelledException()
             }
             if (hasError) return
             val progress = if (totalSize > 0) ((complete.toDouble() / totalSize) * 100).toInt().coerceIn(0, 100) else 0

@@ -148,6 +148,8 @@
     <string name="fast_search_summary">Use Android\'s media index for faster search</string>
     <string name="show_hidden_files">Show hidden files</string>
     <string name="show_hidden_files_summary">Show files starting with a dot</string>
+    <string name="expand_advanced_options">Expand advanced options</string>
+    <string name="expand_advanced_options_summary">Automatically expand advanced options in archive dialogs</string>
 
     <!-- ZIP archive options -->
     <string name="create_zip">Archive ZIP</string>
@@ -337,4 +339,40 @@
     <string name="zip_limit_exceeded_title">Archive Limit Exceeded</string>
     <string name="zip_limit_exceeded_message">%1$s\n\nExtracting this archive may consume excessive storage or resources. Do you want to extract anyway?</string>
     <string name="extract_anyway">Extract Anyway</string>
+    <string name="update_mode">Update mode</string>
+    <string name="update_mode_add_replace">Add and replace files</string>
+    <string name="update_mode_update_add">Update and add files</string>
+    <string name="update_mode_freshen">Freshen existing files</string>
+    <string name="update_mode_synchronize">Synchronize files</string>
+    <string name="update_mode_add_replace_desc">Adds new files and replaces files with the same path</string>
+    <string name="update_mode_update_add_desc">Adds new files and replaces only older files in the archive</string>
+    <string name="update_mode_freshen_desc">Replaces only older files that already exist in the archive</string>
+    <string name="update_mode_synchronize_desc">Same as update and add, and removes archive files missing from the added folders</string>
+    <string name="split_to_volumes">Split to volumes</string>
+    <string name="seven_z_too_many_volumes">Too many volumes (%1$d). The limit is %2$d. Use a larger volume size.</string>
+    <string name="password_cannot_be_empty">Enter a password</string>
+    <string name="archive_damaged">Archive is damaged or corrupt. Nothing was extracted.</string>
+    <string name="archive_open_failed_encrypted">Cannot open the archive. The password is wrong or the archive is damaged.</string>
+
+    <!-- External intents & Open With preferences / dialogs -->
+    <string name="external_intents_category">Open With &amp; Share</string>
+    <string name="open_with_extract_mode_title">External archive extraction folder</string>
+    <string name="open_with_extract_mode_default">Use default extract folder</string>
+    <string name="open_with_extract_mode_current">Use same folder as archive</string>
+    <string name="open_with_ask_extract_path_title">Ask extraction folder every time</string>
+    <string name="open_with_ask_extract_path_summary">Prompt to choose current folder or another folder when opening archives externally</string>
+    <string name="send_intent_only_archive_title">Always archive shared files</string>
+    <string name="send_intent_only_archive_summary">Always create an archive when sharing files. Use \"Open with\" to extract archives directly.</string>
+    <string name="shared_archive_action_title">When an archive is shared</string>
+    <string name="shared_archive_action_ask">Ask whether to extract or archive</string>
+    <string name="shared_archive_action_extract_auto">Extract automatically</string>
+    <string name="choose_extract_location_title">Choose Extraction Folder</string>
+    <string name="extract_to_current_folder">Same folder as archive</string>
+    <string name="extract_to_default_folder">Default extract folder</string>
+    <string name="select_folder">Select folder…</string>
+    <string name="current_folder_unavailable">Archive folder could not be resolved from the source app</string>
+    <string name="extract_or_archive_title">Archive Shared</string>
+    <string name="extract_or_archive_message">What would you like to do with %1$s?\n\nTip: You can also use \"Open with\" from your file manager to extract archives directly.</string>
+    <string name="extract_action">Extract</string>
+    <string name="create_archive_action">Create Archive</string>
 </resources>

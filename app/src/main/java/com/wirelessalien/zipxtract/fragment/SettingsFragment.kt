@@ -28,10 +28,13 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.FragmentTransaction
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
 import com.wirelessalien.zipxtract.R
+import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.preference.LongClickablePreference
 
 class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeListener {
@@ -139,6 +142,18 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
             }
         }
 
+        updateSharedArchiveActionEnabled(
+            PreferenceManager.getDefaultSharedPreferences(requireContext())
+        )
+    }
+
+    private fun updateSharedArchiveActionEnabled(sharedPreferences: SharedPreferences) {
+        val sendIntentOnlyArchive = sharedPreferences.getBoolean(
+            BroadcastConstants.PREFERENCE_SEND_INTENT_ONLY_ARCHIVE,
+            false
+        )
+        findPreference<ListPreference>(BroadcastConstants.PREFERENCE_SHARED_ARCHIVE_ACTION)
+            ?.isEnabled = !sendIntentOnlyArchive
     }
 
 //    private fun grantRootAccess(keyRootAccess: SwitchPreferenceCompat) {
@@ -183,6 +198,8 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
-
+        if (key == BroadcastConstants.PREFERENCE_SEND_INTENT_ONLY_ARCHIVE) {
+            updateSharedArchiveActionEnabled(sharedPreferences)
+        }
     }
 }

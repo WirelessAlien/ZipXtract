@@ -185,4 +185,18 @@
         <item quantity="one">%d Element</item>
         <item quantity="other">%d Elemente</item>
     </plurals>
+    <string name="update_mode">Aktualisierungsmodus</string>
+    <string name="update_mode_add_replace">Dateien hinzufügen und ersetzen</string>
+    <string name="update_mode_update_add">Dateien aktualisieren und hinzufügen</string>
+    <string name="update_mode_freshen">Vorhandene Dateien auffrischen</string>
+    <string name="update_mode_synchronize">Dateien synchronisieren</string>
+    <string name="update_mode_add_replace_desc">Fügt neue Dateien hinzu und ersetzt Dateien mit demselben Pfad</string>
+    <string name="update_mode_update_add_desc">Fügt neue Dateien hinzu und ersetzt nur ältere Dateien im Archiv</string>
+    <string name="update_mode_freshen_desc">Ersetzt nur ältere Dateien, die bereits im Archiv vorhanden sind</string>
+    <string name="update_mode_synchronize_desc">Wie Aktualisieren und hinzufügen, entfernt aber Archivdateien, die in den hinzugefügten Ordnern fehlen</string>
+    <string name="split_to_volumes">In Teilarchive aufteilen</string>
+    <string name="password_cannot_be_empty">Geben Sie ein Passwort ein</string>
+    <string name="seven_z_too_many_volumes">Zu viele Teilarchive (%1$d). Das Limit ist %2$d. Verwenden Sie eine größere Teilarchivgröße.</string>
+    <string name="archive_damaged">Das Archiv ist beschädigt oder fehlerhaft. Es wurde nichts entpackt.</string>
+    <string name="archive_open_failed_encrypted">Das Archiv kann nicht geöffnet werden. Das Passwort ist falsch oder das Archiv ist beschädigt.</string>
 </resources>

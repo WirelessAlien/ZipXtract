@@ -44,17 +44,7 @@ object EncryptionCheckHelper {
     }
 
     private fun checkZip(file: File): Boolean {
-        val firstPartPath = when {
-            file.name.matches(Regex(".*\\.zip\\.\\d{3}")) -> {
-                file.absolutePath.replace(Regex("\\.zip\\.\\d{3}$"), ".zip.001")
-            }
-            file.name.matches(Regex(".*\\.z\\d{2}")) -> {
-                file.absolutePath.replace(Regex("\\.z\\d{2}$"), ".z01")
-            }
-            else -> file.absolutePath
-        }
-
-        val zipFileToCheck = File(firstPartPath)
+        val zipFileToCheck = MultipartArchiveHelper.resolveFirstZipVolume(file)
         // If constructed zip path doesn't exist, try original file as fallback or fail safe
         val fileToOpen = if (zipFileToCheck.exists()) zipFileToCheck else file
 
@@ -69,30 +59,7 @@ object EncryptionCheckHelper {
 
         try {
 
-            val fileName = file.name
-            val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$")
-            val rPartRegex = Regex("^(.*)\\.r\\d{2}$")
-            val numPartRegex = Regex("^(.*)\\.\\d{3}$")
-
-            val modifiedFileName = when {
-                fileName.matches(rarPartRegex) -> {
-                    val baseName = rarPartRegex.find(fileName)!!.groupValues[1]
-                    val part001 = "$baseName.part001.rar"
-                    val part01 = "$baseName.part01.rar"
-                    if (File(file.parent, part001).exists()) part001
-                    else if (File(file.parent, part01).exists()) part01
-                    else "$baseName.part1.rar"
-                }
-                fileName.matches(rPartRegex) -> {
-                    val baseName = rPartRegex.find(fileName)!!.groupValues[1]
-                    "$baseName.r00"
-                }
-                fileName.matches(numPartRegex) -> {
-                    val baseName = numPartRegex.find(fileName)!!.groupValues[1]
-                    "$baseName.001"
-                }
-                else -> fileName
-            }
+            val modifiedFileName = MultipartArchiveHelper.resolveFirstRarVolume(file).name
 
             val inStream = callback.getStream(modifiedFileName) ?: return true // Fail safe
 
@@ -118,11 +85,7 @@ object EncryptionCheckHelper {
         val callback = ArchiveOpenMultipart7zCallback(file.absoluteFile.parentFile ?: file)
 
         try {
-            val fileName = file.name
-            val modifiedFileName = when {
-                fileName.matches(Regex(".*\\.7z\\.\\d{3}")) -> fileName.replace(Regex("\\.7z\\.\\d{3}"), ".7z.001")
-                else -> fileName
-            }
+            val modifiedFileName = MultipartArchiveHelper.resolveFirst7zVolume(file).name
 
             // VolumedArchiveInStream handles the glue logic for 7z volumes
             val inStream = VolumedArchiveInStream(modifiedFileName, callback)

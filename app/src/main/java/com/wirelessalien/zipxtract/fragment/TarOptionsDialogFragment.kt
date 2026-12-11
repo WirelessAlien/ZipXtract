@@ -61,6 +61,7 @@ class TarOptionsDialogFragment : DialogFragment() {
     private var selectedCompressionFormat: String =
         org.apache.commons.compress.compressors.CompressorStreamFactory.ZSTANDARD
     private var jobId: String? = null
+    private var defaultOutputDirPath: String? = null
     private lateinit var fileOperationsDao: FileOperationsDao
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +69,7 @@ class TarOptionsDialogFragment : DialogFragment() {
         fileOperationsDao = FileOperationsDao(requireContext())
         arguments?.let {
             jobId = it.getString(ARG_JOB_ID)
+            defaultOutputDirPath = it.getString(ARG_OUTPUT_DIR_PATH)
             if (jobId != null) {
                 selectedFilePaths = fileOperationsDao.getFilesForJob(jobId!!).toMutableList()
                 launchedWithFilePaths = true
@@ -94,7 +96,7 @@ class TarOptionsDialogFragment : DialogFragment() {
 
         binding.progressIndicator.visibility = View.VISIBLE
 
-        CoroutineScope(Dispatchers.Main).launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             if (!::selectedFilePaths.isInitialized) {
                 if (adapter != null) {
                     selectedFilePaths = withContext(Dispatchers.IO) {
@@ -220,7 +222,8 @@ class TarOptionsDialogFragment : DialogFragment() {
         }
 
         if (FileUtils.isInternalPath(requireContext(), parentPath)) {
-            parentPath = Environment.getExternalStorageDirectory().absolutePath
+            parentPath = defaultOutputDirPath?.takeIf { it.isNotBlank() }
+                ?: Environment.getExternalStorageDirectory().absolutePath
         }
 
         val defaultColor = binding.okButton.backgroundTintList
@@ -310,6 +313,11 @@ class TarOptionsDialogFragment : DialogFragment() {
             } else if (binding.presetChipGroup.checkedChipId != presetChipId) {
                 binding.presetChipGroup.check(presetChipId)
             }
+        }
+
+        if (sharedPreferences.getBoolean("expand_advanced_options", false)) {
+            binding.advancedSettingsContainer.visibility = View.VISIBLE
+            binding.advancedSettingsChevron.rotation = 180f
         }
 
         binding.advancedSettingsToggle.setOnClickListener {
@@ -403,6 +411,7 @@ class TarOptionsDialogFragment : DialogFragment() {
 
     companion object {
         private const val ARG_JOB_ID = "arg_job_id"
+        private const val ARG_OUTPUT_DIR_PATH = "arg_output_dir_path"
 
         fun newInstance(adapter: FileAdapter): TarOptionsDialogFragment {
             val fragment = TarOptionsDialogFragment()
@@ -411,10 +420,13 @@ class TarOptionsDialogFragment : DialogFragment() {
             return fragment
         }
 
-        fun newInstance(jobId: String): TarOptionsDialogFragment {
+        fun newInstance(jobId: String, defaultOutputDirPath: String? = null): TarOptionsDialogFragment {
             val fragment = TarOptionsDialogFragment()
             val args = Bundle()
             args.putString(ARG_JOB_ID, jobId)
+            if (!defaultOutputDirPath.isNullOrBlank()) {
+                args.putString(ARG_OUTPUT_DIR_PATH, defaultOutputDirPath)
+            }
             fragment.arguments = args
             return fragment
         }

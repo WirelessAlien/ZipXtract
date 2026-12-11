@@ -19,6 +19,7 @@ package com.wirelessalien.zipxtract
 
 import com.wirelessalien.zipxtract.helper.ConflictResolutionHelper
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -188,5 +189,28 @@ class FileUtilsTest {
             assertTrue("Fallback should stay inside targetDir for '$invalid'", fallback.canonicalPath.startsWith(canonicalPrefix))
             assertTrue("Fallback should have generated prefix for '$invalid'", fallback.name.startsWith("shared_file_"))
         }
+    }
+
+    @Test
+    fun testIsSelfOrSubdirectory() {
+        val root = tempFolder.newFolder("self_sub_root")
+        val sub = File(root, "sub").apply { mkdir() }
+        val sibling = File(root.parentFile, "${root.name}_other")
+
+        assertTrue(FileUtils.isSelfOrSubdirectory(root, root))
+        assertTrue(FileUtils.isSelfOrSubdirectory(root, File(sub, root.name)))
+        assertFalse(FileUtils.isSelfOrSubdirectory(root, sibling))
+        assertFalse(FileUtils.isSelfOrSubdirectory(sub, root))
+    }
+
+    @Test
+    fun testMultipartArchiveHelperCaseInsensitive() {
+        assertTrue(MultipartArchiveHelper.isMultipartZip(File("ARCHIVE.ZIP.001")))
+        assertTrue(MultipartArchiveHelper.isMultipartZip(File("ARCHIVE.Z01")))
+        assertTrue(MultipartArchiveHelper.isMultipart7z(File("ARCHIVE.7Z.001")))
+        assertTrue(MultipartArchiveHelper.isMultipartRar(File("ARCHIVE.PART1.RAR")))
+        assertTrue(MultipartArchiveHelper.isMultipartRar(File("ARCHIVE.R00")))
+        assertFalse(MultipartArchiveHelper.isMultipartRar(File("ARCHIVE.7Z.001")))
+        assertFalse(MultipartArchiveHelper.isMultipartRar(File("ARCHIVE.ZIP.001")))
     }
 }

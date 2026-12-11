@@ -221,7 +221,7 @@ class ExtractCsArchiveService : Service() {
             }
         }
 
-        val baseFileName = file.name.substring(0, file.name.lastIndexOf('.'))
+        val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
         var newFileName = baseFileName
         var destinationDir = File(parentDir, newFileName)
         var counter = 1
@@ -252,6 +252,7 @@ class ExtractCsArchiveService : Service() {
                     try {
                         CompressorStreamFactory().createCompressorInputStream(bi)
                     } catch (e: CompressorException) {
+                        ExtractionSupport.discard(destinationDir)
                         showErrorNotification(getString(R.string.unsupported_compression_format))
                         EventBus.emit(AppEvent.ExtractionError(getString(R.string.unsupported_compression_format), currentTaskId))
                         return
@@ -265,6 +266,7 @@ class ExtractCsArchiveService : Service() {
                 var lastProgress = -1
                 while (entry != null) {
                     if (extractionJob?.isActive == false) {
+                        ExtractionSupport.discard(destinationDir)
                         return
                     }
                     val outputFile = File(destinationDir, entry.name)
@@ -283,11 +285,12 @@ class ExtractCsArchiveService : Service() {
                             var n: Int
                             while (tarInput.read(buffer).also { n = it } != -1) {
                                 if (extractionJob?.isActive == false) {
+                                    ExtractionSupport.discard(destinationDir)
                                     return
                                 }
                                 output.write(buffer, 0, n)
                                 bytesRead += n
-                                val progress = (bytesRead * 100 / totalBytes).toInt()
+                                val progress = if (totalBytes > 0L) (bytesRead * 100 / totalBytes).toInt() else 100
                                 if (progress > lastProgress) {
                                     lastProgress = progress
                                     updateProgress(progress)
@@ -306,21 +309,19 @@ class ExtractCsArchiveService : Service() {
             showCompletionNotification(destinationDir)
             EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
         } catch (e: CompressorException) {
+            ExtractionSupport.discard(destinationDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } catch (e: Exception) {
-            e.printStackTrace()
-            showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
-        } catch (e: IOException) {
+            ExtractionSupport.discard(destinationDir)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
             stopForegroundService()
             if (useAppNameDir) {
-                filesDir.deleteRecursively()
+                FileUtils.deleteInternalFileIfNeeded(this, file)
             }
         }
     }
