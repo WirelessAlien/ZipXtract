@@ -355,13 +355,13 @@
     <string name="archive_open_failed_encrypted">Cannot open the archive. The password is wrong or the archive is damaged.</string>
 
     <!-- External intents & Open With preferences / dialogs -->
-    <string name="external_intents_category">External Intents &amp; Share</string>
+    <string name="external_intents_category">Open With &amp; Share</string>
     <string name="open_with_extract_mode_title">External archive extraction folder</string>
     <string name="open_with_extract_mode_default">Use default extract folder</string>
     <string name="open_with_extract_mode_current">Use same folder as archive</string>
     <string name="open_with_ask_extract_path_title">Ask extraction folder every time</string>
     <string name="open_with_ask_extract_path_summary">Prompt to choose current folder or another folder when opening archives externally</string>
-    <string name="send_intent_only_archive_title">Share intent only creates archives</string>
+    <string name="send_intent_only_archive_title">Always archive shared files</string>
     <string name="send_intent_only_archive_summary">Always create an archive when sharing files. Use \"Open with\" to extract archives directly.</string>
     <string name="shared_archive_action_title">When an archive is shared</string>
     <string name="shared_archive_action_ask">Ask whether to extract or archive</string>
