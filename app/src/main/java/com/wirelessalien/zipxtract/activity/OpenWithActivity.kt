@@ -227,6 +227,18 @@ class OpenWithActivity : AppCompatActivity() {
         showChooseExtractLocationDialog(resolvedSourceDir, extractMode, onResolved)
     }
 
+    private fun getDefaultExtractFolderPath(): String {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val extractPath = prefs.getString(BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH, null)
+        return if (!extractPath.isNullOrEmpty()) {
+            val file = File(extractPath)
+            if (file.isAbsolute) file.absolutePath
+            else File(android.os.Environment.getExternalStorageDirectory(), extractPath).absolutePath
+        } else {
+            File(android.os.Environment.getExternalStorageDirectory(), getString(R.string.app_name)).absolutePath
+        }
+    }
+
     private fun showChooseExtractLocationDialog(
         resolvedSourceDir: String?,
         defaultExtractMode: String,
@@ -264,9 +276,10 @@ class OpenWithActivity : AppCompatActivity() {
             radioGroup.addView(unavailableHint)
         }
 
+        val defaultExtractPath = getDefaultExtractFolderPath()
         val radioDefault = RadioButton(this).apply {
             id = View.generateViewId()
-            text = getString(R.string.extract_to_default_folder)
+            text = "${getString(R.string.extract_to_default_folder)}\n${PathUtils.formatPath(defaultExtractPath, this@OpenWithActivity)}"
         }
         radioGroup.addView(radioDefault)
 
