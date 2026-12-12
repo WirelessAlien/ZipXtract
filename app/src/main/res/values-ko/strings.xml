@@ -274,7 +274,7 @@
     <string name="extract_or_archive_message"></string>
     <string name="send_intent_only_archive_title"></string>
     <string name="undo"></string>
-    <string name="btn_close"></string>
+    <string name="btn_close">닫기</string>
     <string name="multi_rename_error_regex"></string>
     <string name="update_mode_add_replace"></string>
     <string name="send_intent_only_archive_summary"></string>
@@ -283,7 +283,7 @@
     <string name="multi_rename_preview"></string>
     <string name="archive_open_failed_encrypted"></string>
     <string name="rename_error_invalid_chars"></string>
-    <string name="extract_action"></string>
+    <string name="extract_action">압축 해제</string>
     <string name="external_intents_category"></string>
     <string name="files_deleted_count"></string>
     <string name="zip_limit_exceeded_message"></string>
@@ -291,7 +291,7 @@
     <string name="multi_rename_keep_extension"></string>
     <string name="gzip" translatable="false"></string>
     <string name="task_extracting"></string>
-    <string name="conflict_dialog_title"></string>
+    <string name="conflict_dialog_title">파일이 이미 존재합니다</string>
     <string name="extract_to_current_folder"></string>
     <string name="multi_rename_start"></string>
     <string name="update_mode_synchronize"></string>
