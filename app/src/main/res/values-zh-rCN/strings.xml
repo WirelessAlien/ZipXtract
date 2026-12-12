@@ -265,7 +265,7 @@
     <string name="operation_cancelled_all_skipped">取消的行动:所有文件都经过微调</string>
     <string name="send_intent_only_archive_title">共享档案</string>
     <string name="undo">撤销</string>
-    <string name="btn_close"></string>
+    <string name="btn_close">关闭</string>
     <string name="multi_rename_error_regex">无效的经常表达</string>
     <string name="update_mode_add_replace">文件的添加和替换</string>
     <string name="send_intent_only_archive_summary">Always在分享档案时建立了档案。 利用“有效”直接提取档案.</string>
@@ -275,7 +275,7 @@
     <string name="multi_rename_preview">预 案</string>
     <string name="archive_open_failed_encrypted">不能打开档案。 密码是错误的,档案被损坏.</string>
     <string name="rename_error_invalid_chars">姓名不能包含或包含.</string>
-    <string name="extract_action"></string>
+    <string name="extract_action">解压</string>
     <string name="create_7z_action">创建7z</string>
     <string name="external_intents_category">开放和分享</string>
     <string name="files_deleted_count">%1$d 删除的项目</string>
@@ -288,7 +288,7 @@
     <string name="multi_rename_find">查找</string>
     <string name="shared_archive_action_ask">是否提取或存档</string>
     <string name="task_extracting">摘录:%1$s</string>
-    <string name="conflict_dialog_title"></string>
+    <string name="conflict_dialog_title">文件已存在</string>
     <string name="extract_to_current_folder">4. 档案的样本</string>
     <string name="create_7z_desc">高度压缩,头盔加密</string>
     <string name="multi_rename_start">开始</string>
