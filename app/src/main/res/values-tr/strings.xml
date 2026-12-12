@@ -216,4 +216,5 @@
     <string name="update_mode_freshen_desc">Arşivlerde var olan sadece eski dosyaları değiştirir</string>
     <string name="multi_rename_suffix">Suffix</string>
     <string name="extract_selected">Seçilmiş</string>
+    <string name="btn_close">Kapat</string>
 </resources>
