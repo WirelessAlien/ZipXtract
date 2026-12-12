@@ -4,7 +4,7 @@
     <string name="extract">பிரித்தெடுக்கவும்</string>
     <string name="create_zip">காப்பக சிப்</string>
     <string name="no_file_selected">எந்தக் கோப்பும் தேர்வு செய்யப் படவில்லை</string>
-    <string name="liberapay">லிபர்பே</string>
+    <string name="liberapay" translatable="false">லிபர்பே</string>
     <string name="folder">கோப்புறை</string>
     <string name="encryption_method">குறியாக்க முறை</string>
     <string name="compression_level">சுருக்க நிலை</string>
