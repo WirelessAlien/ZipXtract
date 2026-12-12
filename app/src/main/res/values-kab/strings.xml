@@ -312,4 +312,6 @@
     <string name="choose_extract_location_title"></string>
     <string name="multi_rename_case_upper"></string>
     <string name="zip_creation_success"></string>
+    <string name="extract_path_summary"></string>
+    <string name="archive_path_summary"></string>
 </resources>
