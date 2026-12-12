@@ -3,11 +3,7 @@
     <string name="extract">Extrair</string>
     <string name="compression_method">Método de Compressão</string>
     <string name="copied_to_clipboard">Copiado para a área de transferência</string>
-    <string name="settings_info_text">O método de criptografia padrão para arquivos é o AES, que oferece um alto nível de segurança. No entanto, esteja ciente de que a criptografia AES pode ser demorada, principalmente em dispositivos de baixa performance.
-\n
-\nPara usuários com dispositivos menos potentes, é possível usar uma alternativa como o ZIP_STANDARD. No entanto, saiba que esse método não oferece o mesmo nível de segurança que o AES.
-\n
-\nSe a segurança for sua principal preocupação, recomendamos fortemente o uso do AES, apesar de seu tempo de processamento mais longo.</string>
+    <string name="settings_info_text">O método de criptografia padrão para arquivos é o AES, que oferece um alto nível de segurança. No entanto, esteja ciente de que a criptografia AES pode ser demorada, principalmente em dispositivos de baixa performance. \n \nPara usuários com dispositivos menos potentes, é possível usar uma alternativa como o ZIP_STANDARD. No entanto, saiba que esse método não oferece o mesmo nível de segurança que o AES. \n \nSe a segurança for sua principal preocupação, recomendamos fortemente o uso do AES, apesar de seu tempo de processamento mais longo.</string>
     <string name="folder">Pasta</string>
     <string name="no_file_selected">Nenhum Arquivo Selecionado</string>
     <string name="compression_level">Nível de Compressão</string>
