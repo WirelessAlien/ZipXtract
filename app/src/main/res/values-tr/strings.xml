@@ -189,4 +189,31 @@
     <string name="multi_rename_replace">Değişimle</string>
     <string name="zip_limit_exceeded_title">Archive Limit Exceeded</string>
     <string name="select_folder">Klasörü seçin..</string>
+    <string name="task_archiving">Archiving: %1$s</string>
+    <string name="multi_rename_case_unchanged">Unchanged</string>
+    <string name="share_url">https://play.google.com/store/apps/details?id=com.tellessalien.zipxtract.ps</string>
+    <string name="archive_damaged">Archive zarar görmüş veya bozulmuştur. Hiçbir şey çıkarıldı.</string>
+    <string name="multi_rename_pattern_hint">Desen (e.g. {name} {n:02}</string>
+    <string name="current_folder_unavailable">Arşiv klasörü kaynak uygulamadan çözülemedi</string>
+    <string name="update_mode_add_replace_desc">Yeni dosyaları ekleyin ve aynı yolda dosyaları değiştirir</string>
+    <string name="search_directory">Arama rehberi</string>
+    <string name="delete_confirmation_title">Delete %1$d %2$s?</string>
+    <string name="multi_rename_result_summary">Renamed %1$d item(s)</string>
+    <string name="open_with_extract_mode_default">Varsayılan ekstra klasör kullanın</string>
+    <string name="delete_confirmation_desc">Bu eylem, seçilen öğeyi kalıcı olarak silinecektir (s).</string>
+    <string name="multi_rename_prefix">Prefix</string>
+    <string name="external_intents_category">Open With &amp; Share</string>
+    <string name="rename_new_name">Yeni adı</string>
+    <string name="archive_open_failed_encrypted">Arşivleri açamaz. Şifre yanlış veya arşiv zarar görür.</string>
+    <string name="multi_rename_error_regex">Invalid düzenli ifade</string>
+    <string name="multi_rename_step">Adım</string>
+    <string name="rename_error_empty">İsim boş olamaz</string>
+    <string name="extract_anyway">Her neyse</string>
+    <string name="send_intent_only_archive_summary">Her zaman dosyaları paylaşan bir arşiv oluşturun. Doğrudan arşivleri çıkarmak için \"Açık\" kullanın.</string>
+    <string name="selection_status_format">%1$d %2$s</string>
+    <string name="create_archive_action">Create Archive</string>
+    <string name="rename_success">%1$s</string>
+    <string name="update_mode_freshen_desc">Arşivlerde var olan sadece eski dosyaları değiştirir</string>
+    <string name="multi_rename_suffix">Suffix</string>
+    <string name="extract_selected">Seçilmiş</string>
 </resources>
