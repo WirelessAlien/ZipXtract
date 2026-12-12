@@ -20,7 +20,7 @@
     <string name="no_file_selected">Nessun file selezionato</string>
     <string name="donate">Dona</string>
     <string name="folder">Cartella</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="settings_info_text">Il metodo di crittografia predefinito per i file è AES, che garantisce un elevato livello di sicurezza. Tuttavia, tieni presente che la crittografia AES può richiedere tempo, in particolare sui dispositivi di fascia bassa.\n\nPer gli utenti con dispositivi meno potenti, è possibile utilizzare un\'alternativa come ZIP_STANDARD. Ricorda però che questo metodo non offre lo stesso livello di sicurezza di AES.\n\nSe la sicurezza è la tua priorità assoluta, ti consigliamo vivamente di utilizzare AES, nonostante i tempi di elaborazione più lunghi.</string>
     <string name="ok">OK</string>
     <string name="enter_password">Inserisci password</string>
