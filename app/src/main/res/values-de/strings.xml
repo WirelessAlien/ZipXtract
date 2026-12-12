@@ -6,7 +6,7 @@
     <string name="folder">Verzeichnis</string>
     <string name="no_file_selected">Keine Datei ausgewählt</string>
     <string name="compression_level">Kompressionslevel</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="no_password">Kein Passwort</string>
     <string name="ok">OK</string>
     <string name="create_zip">ZIP-Archiv erstellen</string>
