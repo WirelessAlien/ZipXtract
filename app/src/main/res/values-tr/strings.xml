@@ -20,7 +20,7 @@
     <string name="extract">Çıkar</string>
     <string name="create_zip">ZIP Arşivle</string>
     <string name="donate">Bağış</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="compression_level">Sıkıştırma Seviyesi</string>
     <string name="copied_to_clipboard">Panoya kopyalandı</string>
     <string name="cancel">İptal</string>
