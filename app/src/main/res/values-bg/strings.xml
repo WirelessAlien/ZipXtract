@@ -4,7 +4,7 @@
     <string name="create_zip">ZIP архив</string>
     <string name="folder">Папка</string>
     <string name="donate">Дарение</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="compression_method">Метод на компресиране</string>
     <string name="ok">Добре</string>
     <string name="enter_password">Въведете парола</string>
