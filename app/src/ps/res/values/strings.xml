@@ -17,4 +17,5 @@
   -->
 <resources>
     <string name="show_donation">false</string>
+    <string name="donate">Support</string>
 </resources>
