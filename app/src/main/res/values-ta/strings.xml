@@ -118,4 +118,7 @@
     <string name="file_already_exists">கோப்பு ஏற்கனவே உள்ளது</string>
     <string name="select">தேர்ந்தெடு</string>
     <string name="compression_settings">சுருக்க அமைப்புகள்</string>
+    <string name="btn_close">மூடு</string>
+    <string name="conflict_dialog_title">கோப்பு ஏற்கனவே உள்ளது</string>
+    <string name="extract_action">பிரித்தெடுக்கவும்</string>
 </resources>
