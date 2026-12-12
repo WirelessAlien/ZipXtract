@@ -23,6 +23,8 @@
     <!-- General strings -->
     <string name="folder">Folder</string>
     <string name="share">Share App Link</string>
+    <string name="share_url">https://play.google.com/store/apps/details?id=com.wirelessalien.zipxtract.ps</string>
+    <string name="show_donation" translatable="false">true</string>
     <string name="share_file">Share</string>
     <string name="privacy_policy">Privacy Policy</string>
     <string name="source_code">Source Code</string>
@@ -52,6 +54,7 @@
     <string name="directory_selection_disabled">Folder cannot be selected, select the files inside it.</string>
     <string name="select_file">Select File…</string>
     <string name="select_directory">Select Directory…</string>
+    <string name="search_directory">Search directory</string>
     <string name="output_path">Output path</string>
     <string name="select">Select</string>
     <string name="select_files">Add (%d)</string>
@@ -97,7 +100,12 @@
     <string name="ok">OK</string>
     <string name="please_wait">Please wait…</string>
     <string name="enter_password">Enter Password</string>
+    <string name="password_encryption_note">Archives use AES-256, which is considered resistant to quantum computers. Your password is the weak point: use a long passphrase (at least 6 random words or 16+ characters) and do not reuse it.</string>
+    <string name="zip_password_encryption_note">For the strongest protection choose AES-256, which is considered resistant to quantum computers. Your password is the weak point: use a long passphrase (at least 6 random words or 16+ characters) and do not reuse it. Use only English letters, digits and common symbols so that other apps such as 7-Zip can open the archive.</string>
     <string name="extract">Extract</string>
+    <string name="extract_selected">Extract Selected</string>
+    <string name="search_archive">Search archive</string>
+    <string name="no_matching_files">No matching files found</string>
     <string name="file_info">File info</string>
     <string name="multi_part_extract">Multi Part Extract:</string>
     <string name="copy_text">Copy</string>
@@ -136,12 +144,14 @@
     <!-- Settings -->
     <string name="extract_path">Extracted files folder</string>
     <string name="archive_path">Archived files folder</string>
-    <string name="archive_path_summary">Modify the default extract folder. \nDefault is \"parent folder\"</string>
-    <string name="extract_path_summary">Modify the default extract folder. \nDefault is \"parent folder\" or Internal Storage/ZipXtract (for \"Open With\" menu extracted archive)</string>
+    <string name="archive_path_summary">Choose where created archives are saved.\nDefault: parent folder (long-press to reset)</string>
+    <string name="extract_path_summary">Choose where extracted files are saved.\nDefault: parent folder, or Internal Storage/ZipXtract for \"Open With\" (long-press to reset)</string>
     <string name="fast_search">Fast Search</string>
     <string name="fast_search_summary">Use Android\'s media index for faster search</string>
     <string name="show_hidden_files">Show hidden files</string>
     <string name="show_hidden_files_summary">Show files starting with a dot</string>
+    <string name="expand_advanced_options">Expand advanced options</string>
+    <string name="expand_advanced_options_summary">Automatically expand advanced options in archive dialogs</string>
 
     <!-- ZIP archive options -->
     <string name="create_zip">Archive ZIP</string>
@@ -166,6 +176,9 @@
     <string name="automatic_threads_subtitle">Uses maximum CPU for fastest speeds</string>
     <string name="automatic_threads_warning">Warning: Uses all CPU cores. Device may become unresponsive during archive operation.</string>
     <string name="solid_compression_subtitle">Improves ratio for many small files but extraction time will increase</string>
+    <string name="enable_header_encryption">Enable header encryption</string>
+    <string name="enable_header_encryption_subtitle">Encrypt file names and directory structure</string>
+    <string name="password_required_for_header_encryption">Password is required for header encryption</string>
     <string name="destination">General</string>
     <string name="compression_settings">Compression Settings</string>
     <string name="security">Security</string>
@@ -249,4 +262,119 @@
     <string name="sha1" translatable="false">SHA-1</string>
     <string name="sha256" translatable="false">SHA-256</string>
     <string name="change_unc" translatable="false">\u2699</string>
+
+    <!-- New Archive Modal Bottom Sheet & Task Banner strings -->
+    <string name="new_archive">New Archive</string>
+    <string name="create_zip_action">Create ZIP</string>
+    <string name="create_zip_desc">Fast, standard compatibility</string>
+    <string name="create_7z_action">Create 7z</string>
+    <string name="create_7z_desc">High compression, header encryption</string>
+    <string name="create_tar_action">Create TAR</string>
+    <string name="create_tar_desc">.tar, .tar.gz, .tar.xz, .tar.zst</string>
+    <string name="ongoing_process">Ongoing Process</string>
+    <string name="expand">Expand</string>
+    <string name="task_completed">Completed: %1$s</string>
+    <string name="task_extracting">Extracting: %1$s</string>
+    <string name="task_archiving">Archiving: %1$s</string>
+    <string name="tap_to_open_folder">Tap to open folder</string>
+    <string name="in_progress">In progress…</string>
+    <string name="btn_open">Open</string>
+    <string name="btn_close">Close</string>
+
+    <!-- File Management & Interaction Refinements -->
+    <string name="invert_selection">Invert selection</string>
+    <string name="selection_status_format">%1$d %2$s \u2022 %3$s</string>
+    <string name="item">item</string>
+    <string name="items">items</string>
+    <string name="undo">Undo</string>
+    <string name="files_deleted_count">%1$d items deleted</string>
+    <string name="delete_confirmation_title">Delete %1$d %2$s?</string>
+    <string name="delete_confirmation_desc">This action will permanently delete the selected item(s).</string>
+    <string name="conflict_dialog_title">File already exists</string>
+    <string name="conflict_dialog_message">File \"%1$s\" already exists in the destination.</string>
+    <string name="conflict_skip">Skip</string>
+    <string name="conflict_replace">Replace</string>
+    <string name="conflict_keep_both">Keep Both (Rename)</string>
+    <string name="conflict_do_for_all">Do for all</string>
+    <string name="operation_cancelled_all_skipped">Operation cancelled: all files skipped</string>
+
+    <!-- Compression Presets & Advanced Settings -->
+    <string name="compression_preset">Compression Preset</string>
+    <string name="preset_fast">Fast</string>
+    <string name="preset_balanced">Balanced</string>
+    <string name="preset_maximum">Maximum</string>
+    <string name="preset_store">Store</string>
+    <string name="advanced_settings">Advanced Settings</string>
+
+    <!-- Rename & Multi-Rename -->
+    <string name="rename_new_name">New name</string>
+    <string name="rename_error_empty">Name cannot be empty</string>
+    <string name="rename_error_invalid_chars">Name cannot contain / or \\ or be . or ..</string>
+    <string name="rename_error_exists">An item with this name already exists</string>
+    <string name="rename_failed">Failed to rename</string>
+    <string name="rename_success">Renamed to %1$s</string>
+    <string name="multi_rename_title">Multi Rename (%1$d items)</string>
+    <string name="multi_rename_mode_pattern">Pattern</string>
+    <string name="multi_rename_mode_replace">Replace</string>
+    <string name="multi_rename_mode_add_case">Add / Case</string>
+    <string name="multi_rename_pattern_hint">Pattern (e.g. {name}_{n:02})</string>
+    <string name="multi_rename_start">Start</string>
+    <string name="multi_rename_step">Step</string>
+    <string name="multi_rename_find">Find</string>
+    <string name="multi_rename_replace">Replace with</string>
+    <string name="multi_rename_case_sensitive">Case sensitive</string>
+    <string name="multi_rename_use_regex">Use regex</string>
+    <string name="multi_rename_prefix">Prefix</string>
+    <string name="multi_rename_suffix">Suffix</string>
+    <string name="multi_rename_case_label">Case</string>
+    <string name="multi_rename_case_unchanged">Unchanged</string>
+    <string name="multi_rename_case_lower">lowercase</string>
+    <string name="multi_rename_case_upper">UPPERCASE</string>
+    <string name="multi_rename_case_title">Title Case</string>
+    <string name="multi_rename_keep_extension">Keep file extension</string>
+    <string name="multi_rename_preview">Preview</string>
+    <string name="multi_rename_action">Rename (%1$d)</string>
+    <string name="multi_rename_error_duplicate">Duplicate target name in selection</string>
+    <string name="multi_rename_error_regex">Invalid regular expression</string>
+    <string name="multi_rename_result_summary">Renamed %1$d item(s)</string>
+    <string name="multi_rename_result_partial">Renamed %1$d, failed %2$d</string>
+    <string name="zip_limit_exceeded_title">Archive Limit Exceeded</string>
+    <string name="zip_limit_exceeded_message">%1$s\n\nExtracting this archive may consume excessive storage or resources. Do you want to extract anyway?</string>
+    <string name="extract_anyway">Extract Anyway</string>
+    <string name="update_mode">Update mode</string>
+    <string name="update_mode_add_replace">Add and replace files</string>
+    <string name="update_mode_update_add">Update and add files</string>
+    <string name="update_mode_freshen">Freshen existing files</string>
+    <string name="update_mode_synchronize">Synchronize files</string>
+    <string name="update_mode_add_replace_desc">Adds new files and replaces files with the same path</string>
+    <string name="update_mode_update_add_desc">Adds new files and replaces only older files in the archive</string>
+    <string name="update_mode_freshen_desc">Replaces only older files that already exist in the archive</string>
+    <string name="update_mode_synchronize_desc">Same as update and add, and removes archive files missing from the added folders</string>
+    <string name="split_to_volumes">Split to volumes</string>
+    <string name="seven_z_too_many_volumes">Too many volumes (%1$d). The limit is %2$d. Use a larger volume size.</string>
+    <string name="password_cannot_be_empty">Enter a password</string>
+    <string name="archive_damaged">Archive is damaged or corrupt. Nothing was extracted.</string>
+    <string name="archive_open_failed_encrypted">Cannot open the archive. The password is wrong or the archive is damaged.</string>
+
+    <!-- External intents & Open With preferences / dialogs -->
+    <string name="external_intents_category">Open With &amp; Share</string>
+    <string name="open_with_extract_mode_title">External archive extraction folder</string>
+    <string name="open_with_extract_mode_default">Use default extract folder</string>
+    <string name="open_with_extract_mode_current">Use same folder as archive</string>
+    <string name="open_with_ask_extract_path_title">Ask extraction folder every time</string>
+    <string name="open_with_ask_extract_path_summary">Prompt to choose current folder or another folder when opening archives externally</string>
+    <string name="send_intent_only_archive_title">Always archive shared files</string>
+    <string name="send_intent_only_archive_summary">Always create an archive when sharing files. Use \"Open with\" to extract archives directly.</string>
+    <string name="shared_archive_action_title">When an archive is shared</string>
+    <string name="shared_archive_action_ask">Ask whether to extract or archive</string>
+    <string name="shared_archive_action_extract_auto">Extract automatically</string>
+    <string name="choose_extract_location_title">Choose Extraction Folder</string>
+    <string name="extract_to_current_folder">Same folder as archive</string>
+    <string name="extract_to_default_folder">Default extract folder</string>
+    <string name="select_folder">Select folder…</string>
+    <string name="current_folder_unavailable">Archive folder could not be resolved from the source app</string>
+    <string name="extract_or_archive_title">Archive Shared</string>
+    <string name="extract_or_archive_message">What would you like to do with %1$s?\n\nTip: You can also use \"Open with\" from your file manager to extract archives directly.</string>
+    <string name="extract_action">Extract</string>
+    <string name="create_archive_action">Create Archive</string>
 </resources>
