@@ -250,71 +250,71 @@
     <string name="multi_rename_title">نام (X14X)</string>
     <string name="shared_archive_action_title"></string>
     <string name="send_intent_only_archive_summary"></string>
-    <string name="advanced_settings"></string>
-    <string name="multi_rename_case_title"></string>
-    <string name="conflict_replace"></string>
+    <string name="advanced_settings">تنظیمات پیشرفته</string>
+    <string name="multi_rename_case_title">عنوان: Case</string>
+    <string name="conflict_replace">جایگزین</string>
     <string name="bzip2" translatable="false"></string>
-    <string name="rename_new_name"></string>
+    <string name="rename_new_name">نام جدید</string>
     <string name="show_donation" translatable="false"></string>
-    <string name="no_matching_files"></string>
+    <string name="no_matching_files">بدون فایل های تطبیق یافته</string>
     <string name="change_unc" translatable="false"></string>
-    <string name="conflict_do_for_all"></string>
-    <string name="multi_rename_result_partial"></string>
+    <string name="conflict_do_for_all">برای همه</string>
+    <string name="multi_rename_result_partial">نام (X8X) شکست خورده %2$d</string>
     <string name="sha1" translatable="false"></string>
-    <string name="update_mode_freshen"></string>
-    <string name="rename_error_exists"></string>
-    <string name="zip_limit_exceeded_title"></string>
+    <string name="update_mode_freshen">فایل های موجود</string>
+    <string name="rename_error_exists">یک آیتم با این نام در حال حاضر وجود دارد</string>
+    <string name="zip_limit_exceeded_title">آرشیوهای برچسب: Limit Exceed</string>
     <string name="sha256" translatable="false"></string>
-    <string name="shared_archive_action_extract_auto"></string>
+    <string name="shared_archive_action_extract_auto">استخراج خودکار</string>
     <string name="xz" translatable="false"></string>
-    <string name="rename_failed"></string>
-    <string name="open_with_extract_mode_current"></string>
-    <string name="preset_fast"></string>
+    <string name="rename_failed">شکست برای تغییر</string>
+    <string name="open_with_extract_mode_current">استفاده از همان پوشه به عنوان آرشیو</string>
+    <string name="preset_fast">سریع</string>
     <string name="rar" translatable="false"></string>
-    <string name="extract_anyway"></string>
-    <string name="tap_to_open_folder"></string>
-    <string name="items"></string>
-    <string name="multi_rename_case_sensitive"></string>
-    <string name="delete_confirmation_title"></string>
-    <string name="item"></string>
-    <string name="update_mode_freshen_desc"></string>
-    <string name="multi_rename_suffix"></string>
+    <string name="extract_anyway">به هر حال استخراج</string>
+    <string name="tap_to_open_folder">ضربه به پوشه باز</string>
+    <string name="items">اقلام</string>
+    <string name="multi_rename_case_sensitive">ماده حساس</string>
+    <string name="delete_confirmation_title">حذف (X7X)?</string>
+    <string name="item">آیتم</string>
+    <string name="update_mode_freshen_desc">جایگزین تنها فایل های قدیمی که در حال حاضر در آرشیو وجود دارد</string>
+    <string name="multi_rename_suffix">Suffix</string>
     <string name="zip" translatable="false"></string>
-    <string name="invert_selection"></string>
+    <string name="invert_selection">انتخاب بی طرف</string>
     <string name="liberapay" translatable="false"></string>
-    <string name="multi_rename_error_duplicate"></string>
-    <string name="create_zip_action"></string>
-    <string name="multi_rename_mode_pattern"></string>
-    <string name="enable_header_encryption"></string>
+    <string name="multi_rename_error_duplicate">نام هدف تکراری در انتخاب</string>
+    <string name="create_zip_action">ایجاد Zip</string>
+    <string name="multi_rename_mode_pattern">الگو</string>
+    <string name="enable_header_encryption">گزینه header Encrypt</string>
     <string name="author_wirelessalien" translatable="false"></string>
-    <string name="seven_z_too_many_volumes"></string>
-    <string name="password_encryption_note"></string>
+    <string name="seven_z_too_many_volumes">حجم بسیار زیاد (X18X) محدودیت (X38X) از حجم بیشتری استفاده کنید.</string>
+    <string name="password_encryption_note">آرشیو ها از AES-256 استفاده می کنند که نسبت به کامپیوترهای کوانتومی مقاوم هستند. رمز عبور شما نقطه ضعف است: از یک passphrase طولانی (حداقل 6 کلمه تصادفی یا 16+ کاراکتر) استفاده کنید و از آن استفاده نکنید.</string>
     <string name="md5" translatable="false"></string>
-    <string name="password_cannot_be_empty"></string>
+    <string name="password_cannot_be_empty">یک رمز عبور را وارد کنید</string>
     <string name="lzma" translatable="false"></string>
-    <string name="multi_rename_case_label"></string>
-    <string name="operation_cancelled_all_skipped"></string>
-    <string name="undo"></string>
-    <string name="btn_close"></string>
+    <string name="multi_rename_case_label">پرونده موردی</string>
+    <string name="operation_cancelled_all_skipped">عملیات لغو شده: تمام فایل های از دست رفته</string>
+    <string name="undo">Undo</string>
+    <string name="btn_close">نزدیک</string>
     <string name="_7z" translatable="false"></string>
-    <string name="delete_confirmation_desc"></string>
-    <string name="select_folder"></string>
-    <string name="multi_rename_preview"></string>
-    <string name="create_7z_action"></string>
-    <string name="update_mode_update_add_desc"></string>
-    <string name="zip_limit_exceeded_message"></string>
+    <string name="delete_confirmation_desc">این اقدام به طور دائمی آیتم انتخاب شده (بازدید کنندگان) را حذف خواهد کرد.</string>
+    <string name="select_folder">پوشه انتخاب کنید ..</string>
+    <string name="multi_rename_preview">Preview</string>
+    <string name="create_7z_action">ساخت 7</string>
+    <string name="update_mode_update_add_desc">اضافه کردن فایل های جدید و جایگزینی فقط فایل های قدیمی تر در آرشیو</string>
+    <string name="zip_limit_exceeded_message">%1$s\n\nاستخراج این آرشیو ممکن است ذخیره سازی یا منابع بیش از حد را مصرف کند. آیا می خواهید به هر حال استخراج کنید؟?</string>
     <string name="zstd" translatable="false"></string>
-    <string name="multi_rename_keep_extension"></string>
-    <string name="enable_header_encryption_subtitle"></string>
+    <string name="multi_rename_keep_extension">Keep file extension</string>
+    <string name="enable_header_encryption_subtitle">نام فایل های رمزگذاری و ساختار دایرکتوری</string>
     <string name="gzip" translatable="false"></string>
-    <string name="shared_archive_action_ask"></string>
-    <string name="create_7z_desc"></string>
-    <string name="update_mode_synchronize"></string>
-    <string name="preset_store"></string>
-    <string name="expand"></string>
-    <string name="open_with_extract_mode_default"></string>
-    <string name="search_archive"></string>
-    <string name="expand_advanced_options"></string>
-    <string name="current_folder_unavailable"></string>
+    <string name="shared_archive_action_ask">بپرسید که آیا استخراج یا آرشیو</string>
+    <string name="create_7z_desc">فشرده سازی بالا، رمزگذاری هدر</string>
+    <string name="update_mode_synchronize">اشتراک فایل ها</string>
+    <string name="preset_store">فروشگاه Store</string>
+    <string name="expand">گسترش</string>
+    <string name="open_with_extract_mode_default">استفاده از پیش فرض</string>
+    <string name="search_archive">آرشیو جستجو</string>
+    <string name="expand_advanced_options">گزینه های پیشرفته</string>
+    <string name="current_folder_unavailable">پوشه Archive را نمی توان از برنامه منبع حل کرد</string>
     <string name="app_name" translatable="false"></string>
 </resources>
