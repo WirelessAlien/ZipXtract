@@ -224,7 +224,7 @@
     <string name="root_access"></string>
     <string name="send_intent_only_archive_title"></string>
     <string name="undo"></string>
-    <string name="btn_close"></string>
+    <string name="btn_close">Mdel</string>
     <string name="archive_success"></string>
     <string name="multi_rename_error_regex"></string>
     <string name="update_mode_add_replace"></string>
@@ -238,7 +238,7 @@
     <string name="error_opening_archive"></string>
     <string name="archive_open_failed_encrypted"></string>
     <string name="rename_error_invalid_chars"></string>
-    <string name="extract_action"></string>
+    <string name="extract_action">Ssef</string>
     <string name="create_7z_action"></string>
     <string name="update_archive_service"></string>
     <string name="please_wait"></string>
@@ -258,7 +258,7 @@
     <string name="multi_rename_find"></string>
     <string name="shared_archive_action_ask"></string>
     <string name="task_extracting"></string>
-    <string name="conflict_dialog_title"></string>
+    <string name="conflict_dialog_title">Afaylu-a yella yakan</string>
     <string name="extract_to_current_folder"></string>
     <string name="zip_creation_failed"></string>
     <string name="output_path"></string>
