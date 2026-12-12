@@ -307,4 +307,5 @@
     <string name="extract_or_archive_title">Архив</string>
     <string name="extract_or_archive_message">Что бы вы хотели сделать с %1$s?\n\nСовет: Вы также можете использовать «Open with» из своего файлового менеджера для извлечения архивов напрямую.</string>
     <string name="create_archive_action">Создать архив</string>
+    <string name="extract_action">Распаковать</string>
 </resources>
