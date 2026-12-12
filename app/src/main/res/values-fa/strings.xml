@@ -248,6 +248,73 @@
     <string name="multi_rename_pattern_hint">الگو (به عنوان مثال {name} {n:02)</string>
     <string name="external_intents_category">Open With &amp; Share</string>
     <string name="multi_rename_title">نام (X14X)</string>
-    <string name="shared_archive_action_title">هنگامی که یک آرشیو به اشتراک گذاشته می شود</string>
-    <string name="send_intent_only_archive_summary">همیشه یک آرشیو در هنگام به اشتراک گذاری فایل ایجاد کنید. استفاده از “Open with” برای استخراج به طور مستقیم.</string>
+    <string name="shared_archive_action_title"></string>
+    <string name="send_intent_only_archive_summary"></string>
+    <string name="advanced_settings"></string>
+    <string name="multi_rename_case_title"></string>
+    <string name="conflict_replace"></string>
+    <string name="bzip2" translatable="false"></string>
+    <string name="rename_new_name"></string>
+    <string name="show_donation" translatable="false"></string>
+    <string name="no_matching_files"></string>
+    <string name="change_unc" translatable="false"></string>
+    <string name="conflict_do_for_all"></string>
+    <string name="multi_rename_result_partial"></string>
+    <string name="sha1" translatable="false"></string>
+    <string name="update_mode_freshen"></string>
+    <string name="rename_error_exists"></string>
+    <string name="zip_limit_exceeded_title"></string>
+    <string name="sha256" translatable="false"></string>
+    <string name="shared_archive_action_extract_auto"></string>
+    <string name="xz" translatable="false"></string>
+    <string name="rename_failed"></string>
+    <string name="open_with_extract_mode_current"></string>
+    <string name="preset_fast"></string>
+    <string name="rar" translatable="false"></string>
+    <string name="extract_anyway"></string>
+    <string name="tap_to_open_folder"></string>
+    <string name="items"></string>
+    <string name="multi_rename_case_sensitive"></string>
+    <string name="delete_confirmation_title"></string>
+    <string name="item"></string>
+    <string name="update_mode_freshen_desc"></string>
+    <string name="multi_rename_suffix"></string>
+    <string name="zip" translatable="false"></string>
+    <string name="invert_selection"></string>
+    <string name="liberapay" translatable="false"></string>
+    <string name="multi_rename_error_duplicate"></string>
+    <string name="create_zip_action"></string>
+    <string name="multi_rename_mode_pattern"></string>
+    <string name="enable_header_encryption"></string>
+    <string name="author_wirelessalien" translatable="false"></string>
+    <string name="seven_z_too_many_volumes"></string>
+    <string name="password_encryption_note"></string>
+    <string name="md5" translatable="false"></string>
+    <string name="password_cannot_be_empty"></string>
+    <string name="lzma" translatable="false"></string>
+    <string name="multi_rename_case_label"></string>
+    <string name="operation_cancelled_all_skipped"></string>
+    <string name="undo"></string>
+    <string name="btn_close"></string>
+    <string name="_7z" translatable="false"></string>
+    <string name="delete_confirmation_desc"></string>
+    <string name="select_folder"></string>
+    <string name="multi_rename_preview"></string>
+    <string name="create_7z_action"></string>
+    <string name="update_mode_update_add_desc"></string>
+    <string name="zip_limit_exceeded_message"></string>
+    <string name="zstd" translatable="false"></string>
+    <string name="multi_rename_keep_extension"></string>
+    <string name="enable_header_encryption_subtitle"></string>
+    <string name="gzip" translatable="false"></string>
+    <string name="shared_archive_action_ask"></string>
+    <string name="create_7z_desc"></string>
+    <string name="update_mode_synchronize"></string>
+    <string name="preset_store"></string>
+    <string name="expand"></string>
+    <string name="open_with_extract_mode_default"></string>
+    <string name="search_archive"></string>
+    <string name="expand_advanced_options"></string>
+    <string name="current_folder_unavailable"></string>
+    <string name="app_name" translatable="false"></string>
 </resources>
