@@ -303,4 +303,5 @@
     <string name="invert_selection">Wybór powszechny</string>
     <string name="conflict_dialog_message">File (X6X) już istnieje.</string>
     <string name="shared_archive_action_extract_auto">Automatycznie</string>
+    <string name="extract_action">Wypakuj</string>
 </resources>
