@@ -6,7 +6,7 @@
     <string name="folder">文件夹</string>
     <string name="no_file_selected">未选择文件</string>
     <string name="compression_level">压缩级别</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="no_password">无密码</string>
     <string name="ok">好</string>
     <string name="create_zip">ZIP 压缩</string>
