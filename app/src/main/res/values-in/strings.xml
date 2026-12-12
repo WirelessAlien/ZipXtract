@@ -298,4 +298,7 @@
     <string name="zip_limit_exceeded_title">Database</string>
     <string name="expand_advanced_options_summary">Secara otomatis memperluas opsi canggih dalam dialog arsip</string>
     <string name="multi_rename_pattern_hint">Pola (misalnya {name} {n:02})</string>
+    <string name="btn_close">Tutup</string>
+    <string name="extract_action">Ekstrak</string>
+    <string name="conflict_dialog_title">File sudah ada</string>
 </resources>
