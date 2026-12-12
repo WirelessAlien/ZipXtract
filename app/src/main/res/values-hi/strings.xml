@@ -185,49 +185,33 @@
         <item quantity="one">%d आइटम</item>
         <item quantity="other">%d आइटम</item>
     </plurals>
-    <string name="multi_rename_prefix"></string>
     <string name="conflict_dialog_message">फ़ाइल \"%1$s\" पहले से ही गंतव्य में मौजूद है।।</string>
     <string name="multi_rename_replace">साथ बदलें</string>
-    <string name="bzip2" translatable="false"></string>
     <string name="multi_rename_case_lower">लोअरकेस</string>
-    <string name="show_donation" translatable="false"></string>
     <string name="no_matching_files">कोई मेलिंग फाइल नहीं मिला</string>
-    <string name="change_unc" translatable="false"></string>
-    <string name="sha1" translatable="false"></string>
-    <string name="sha256" translatable="false"></string>
-    <string name="xz" translatable="false"></string>
-    <string name="rar" translatable="false"></string>
     <string name="multi_rename_action">Rename (%1$d)</string>
     <string name="conflict_skip">लॉग इन</string>
     <string name="open_with_ask_extract_path_title">हर बार निष्कर्षण फ़ोल्डर पूछो</string>
     <string name="update_mode_add_replace_desc">नई फ़ाइलों को जोड़ता है और समान पथ के साथ फ़ाइलों को प्रतिस्थापित करता है</string>
     <string name="extract_selected">चयनित निकालें</string>
     <string name="multi_rename_suffix">Suffix</string>
-    <string name="zip" translatable="false"></string>
     <string name="create_zip_action">ZIP</string>
     <string name="extract_or_archive_title">संग्रह साझा</string>
     <string name="enable_header_encryption">हेडर एन्क्रिप्शन सक्षम करें</string>
-    <string name="author_wirelessalien" translatable="false"></string>
     <string name="seven_z_too_many_volumes">बहुत सारे वॉल्यूम (%1$d)। सीमा %2$d है। एक बड़ी मात्रा में आकार का प्रयोग करें।।</string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
     <string name="create_zip_desc">तेजी से, मानक संगतता</string>
     <string name="undo">हिन्दी</string>
     <string name="multi_rename_error_regex">अमान्य नियमित अभिव्यक्ति</string>
     <string name="update_mode_add_replace">फ़ाइलें जोड़ें और बदलें</string>
-    <string name="_7z" translatable="false"></string>
     <string name="select_folder">फ़ोल्डर चुनें..</string>
     <string name="external_intents_category">और साझा करें</string>
     <string name="zip_limit_exceeded_message">%1$s\n\nइस संग्रह को निकालने से अत्यधिक भंडारण या संसाधनों का उपभोग हो सकता है। क्या आप किसी भी तरह से निकालना चाहते हैं?</string>
-    <string name="zstd" translatable="false"></string>
     <string name="multi_rename_keep_extension">फ़ाइल एक्सटेंशन रखें</string>
     <string name="enable_header_encryption_subtitle">फ़ाइल नाम और निर्देशिका संरचना एन्क्रिप्ट करें</string>
-    <string name="gzip" translatable="false"></string>
     <string name="multi_rename_start">प्रारंभ करना</string>
     <string name="create_tar_desc">टार, .tar.gz, .tar.xz, .tar.zst</string>
     <string name="split_to_volumes">वॉल्यूम में विभाजित</string>
     <string name="extract_to_default_folder">डिफ़ॉल्ट निकालने फ़ोल्डर</string>
-    <string name="app_name" translatable="false"></string>
     <string name="items">आइटम</string>
     <string name="multi_rename_case_sensitive">केस संवेदनशील</string>
     <string name="open_with_ask_extract_path_summary">बाह्य रूप से अभिलेखागार खोलने के दौरान वर्तमान फ़ोल्डर या किसी अन्य फ़ोल्डर चुनने का प्रस्ताव</string>

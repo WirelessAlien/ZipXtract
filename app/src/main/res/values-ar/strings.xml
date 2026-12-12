@@ -305,20 +305,4 @@
     <string name="btn_close">إغلاق</string>
     <string name="extract_action">استخراج</string>
     <string name="conflict_dialog_title">الملف موجود بالفعل</string>
-    <string name="bzip2" translatable="false"></string>
-    <string name="show_donation" translatable="false"></string>
-    <string name="change_unc" translatable="false"></string>
-    <string name="sha1" translatable="false"></string>
-    <string name="sha256" translatable="false"></string>
-    <string name="xz" translatable="false"></string>
-    <string name="rar" translatable="false"></string>
-    <string name="zip" translatable="false"></string>
-    <string name="liberapay" translatable="false"></string>
-    <string name="author_wirelessalien" translatable="false"></string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
-    <string name="_7z" translatable="false"></string>
-    <string name="zstd" translatable="false"></string>
-    <string name="gzip" translatable="false"></string>
-    <string name="app_name" translatable="false"></string>
 </resources>

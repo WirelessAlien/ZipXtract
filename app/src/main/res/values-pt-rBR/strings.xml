@@ -303,19 +303,4 @@
     <string name="extract_or_archive_message">O que você gostaria de fazer com %1$s?\n\nDica: Você também pode usar \"Open with\" do seu gerenciador de arquivos para extrair arquivos diretamente.</string>
     <string name="create_archive_action">Criar arquivo</string>
     <string name="extract_action">Extrair</string>
-    <string name="bzip2" translatable="false"></string>
-    <string name="show_donation" translatable="false"></string>
-    <string name="change_unc" translatable="false"></string>
-    <string name="sha1" translatable="false"></string>
-    <string name="sha256" translatable="false"></string>
-    <string name="xz" translatable="false"></string>
-    <string name="rar" translatable="false"></string>
-    <string name="zip" translatable="false"></string>
-    <string name="author_wirelessalien" translatable="false"></string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
-    <string name="_7z" translatable="false"></string>
-    <string name="zstd" translatable="false"></string>
-    <string name="gzip" translatable="false"></string>
-    <string name="app_name" translatable="false"></string>
 </resources>

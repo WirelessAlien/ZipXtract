@@ -188,30 +188,19 @@
     </plurals>
     <string name="task_completed">Complété : %1$s</string>
     <string name="conflict_dialog_message">Fichier \"%1$s\" existe déjà dans la destination.</string>
-    <string name="bzip2" translatable="false"></string>
     <string name="multi_rename_case_lower">minuscule</string>
-    <string name="show_donation" translatable="false"></string>
     <string name="multi_rename_mode_add_case">Add / Case</string>
-    <string name="change_unc" translatable="false"></string>
     <string name="update_mode_update_add">Mettre à jour et ajouter des fichiers</string>
-    <string name="sha1" translatable="false"></string>
-    <string name="sha256" translatable="false"></string>
-    <string name="xz" translatable="false"></string>
     <string name="in_progress">En cours..</string>
     <string name="rename_failed">Failed to rename</string>
-    <string name="rar" translatable="false"></string>
     <string name="extract_anyway">Extrait de toute façon</string>
     <string name="multi_rename_pattern_hint">Pattern (par exemple {name} {n:02})</string>
     <string name="open_with_ask_extract_path_title">Demandez le dossier d\'extraction chaque fois</string>
     <string name="update_mode_freshen_desc">Remplace seulement les fichiers plus anciens qui existent déjà dans l\'archive</string>
     <string name="extract_selected">Extrait choisi</string>
-    <string name="zip" translatable="false"></string>
     <string name="multi_rename_error_duplicate">Nom de cible double dans la sélection</string>
     <string name="rename_success">Renommé %1$s</string>
-    <string name="author_wirelessalien" translatable="false"></string>
     <string name="seven_z_too_many_volumes">Trop de volumes (%1$d). La limite est %2$d. Utilisez une taille de volume plus grande.</string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
     <string name="password_encryption_note">Les archives utilisent AES-256, qui est considéré comme résistant aux ordinateurs quantiques. Votre mot de passe est le point faible : utilisez un long passphrase (au moins 6 mots aléatoires ou 16 caractères +) et ne le réutilisez pas.</string>
     <string name="password_required_for_header_encryption">Le mot de passe est requis pour le chiffrement de l\'en-tête</string>
     <string name="create_tar_desc">.tar, .tar.gz, .tar.xz</string>
@@ -299,13 +288,9 @@
     <string name="multi_rename_case_sensitive">Cas sensible</string>
     <string name="conflict_do_for_all">Faites pour tous</string>
     <string name="ongoing_process">Processus en cours</string>
-    <string name="current_folder_unavailable"></string>
     <string name="multi_rename_case_label">Affaire</string>
     <string name="create_zip_desc">Compatibilité rapide et standard</string>
-    <string name="_7z" translatable="false"></string>
     <string name="multi_rename_preview">Aperçu</string>
-    <string name="zstd" translatable="false"></string>
-    <string name="gzip" translatable="false"></string>
     <string name="task_extracting">Extrait: %1$s</string>
     <string name="conflict_dialog_title">Le fichier existe déjà</string>
     <string name="multi_rename_start">Commencez</string>
@@ -316,6 +301,5 @@
     <string name="new_archive">Nouvelle Archive</string>
     <string name="preset_maximum">Maximum</string>
     <string name="split_to_volumes">Divisé en volumes</string>
-    <string name="app_name" translatable="false"></string>
     <string name="extract_action">Extraire</string>
 </resources>

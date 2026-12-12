@@ -186,35 +186,20 @@
         <item quantity="many">%d elementos</item>
         <item quantity="other">%d elementos</item>
     </plurals>
-    <string name="bzip2" translatable="false"></string>
-    <string name="show_donation" translatable="false"></string>
-    <string name="change_unc" translatable="false"></string>
-    <string name="sha1" translatable="false"></string>
     <string name="update_mode_freshen">Nuevos archivos existentes</string>
-    <string name="sha256" translatable="false"></string>
-    <string name="xz" translatable="false"></string>
     <string name="rename_failed">Failed to rename</string>
     <string name="preset_fast">Rápido</string>
-    <string name="rar" translatable="false"></string>
     <string name="shared_archive_action_title">Cuando un archivo es compartido</string>
-    <string name="zip" translatable="false"></string>
     <string name="multi_rename_case_unchanged">Sin cambios</string>
     <string name="rename_success">Renombrado a %1$s</string>
-    <string name="author_wirelessalien" translatable="false"></string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
     <string name="operation_cancelled_all_skipped">Operación cancelada: todos los archivos saltados</string>
-    <string name="_7z" translatable="false"></string>
     <string name="delete_confirmation_desc">Esta acción eliminará permanentemente los elementos seleccionados.</string>
     <string name="multi_rename_preview">Vista previa</string>
     <string name="rename_error_invalid_chars">El nombre no puede contener / o \\ o ser . o ..</string>
     <string name="update_mode_update_add_desc">Añade nuevos archivos y reemplaza sólo archivos antiguos en el archivo</string>
-    <string name="zstd" translatable="false"></string>
-    <string name="gzip" translatable="false"></string>
     <string name="task_extracting">Extracción: %1$s</string>
     <string name="create_tar_desc">.tar, .tar.gz, .tar.xz, .tar.zst</string>
     <string name="split_to_volumes">Dividido a volúmenes</string>
-    <string name="app_name" translatable="false"></string>
     <string name="multi_rename_case_upper">UPPERCASE</string>
     <string name="zip_password_encryption_note">Para la protección más fuerte elija AES-256, que se considera resistente a las computadoras cuánticas. Su contraseña es el punto débil: use una contraseña larga (al menos 6 palabras al azar o 16 caracteres) y no la reutiliza. Utilice sólo letras, dígitos y símbolos comunes en inglés para que otras aplicaciones como 7-Zip puedan abrir el archivo.</string>
     <string name="enable_header_encryption">Enable cifrado de cabecera</string>

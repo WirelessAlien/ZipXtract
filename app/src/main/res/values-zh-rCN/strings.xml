@@ -191,27 +191,21 @@
     <string name="multi_rename_case_title">标题</string>
     <string name="conflict_replace">替换</string>
     <string name="multi_rename_replace">替换</string>
-    <string name="bzip2" translatable="false"></string>
     <string name="multi_rename_case_lower">降低</string>
     <string name="rename_new_name">新名称</string>
-    <string name="show_donation" translatable="false"></string>
     <string name="no_matching_files">无对称文件</string>
     <string name="multi_rename_mode_add_case">增 编/案件</string>
-    <string name="change_unc" translatable="false"></string>
     <string name="create_archive_action">创建档案</string>
     <string name="conflict_do_for_all">人人共享</string>
     <string name="update_mode_update_add">更新和增加档案</string>
     <string name="multi_rename_result_partial">改名%1$d,失败%2$d</string>
-    <string name="sha1" translatable="false"></string>
     <string name="update_mode_freshen">1. 更新现有档案</string>
     <string name="rename_error_exists">有一个名字已经存在的项目</string>
     <string name="update_mode_synchronize_desc">更新和补充,从添加的夹中删除档案档案</string>
     <string name="zip_limit_exceeded_title">档案许可证</string>
-    <string name="sha256" translatable="false"></string>
     <string name="shared_archive_action_extract_auto">自动提取</string>
     <string name="multi_rename_title">多名称(%1$d项)</string>
     <string name="compression_preset">抑郁症</string>
-    <string name="xz" translatable="false"></string>
     <string name="archive_damaged">档案遭到破坏或腐败。 无.</string>
     <string name="zip_password_encryption_note">最为强大的保护选择AES-256, 认为这不利于硬质计算机。 你的口号是软弱的:使用长效法(至少6个随机字或16个+字体),不重复使用。 只使用英文字母、数字和通用符号,以便其他像7-Zip这样的数据能够打开档案.</string>
     <string name="in_progress">进行中…</string>
@@ -219,7 +213,6 @@
     <string name="open_with_extract_mode_current">2. 使用与档案相同的文件</string>
     <string name="preset_fast">快速</string>
     <string name="open_with_extract_mode_title">外部档案提取文件夹</string>
-    <string name="rar" translatable="false"></string>
     <string name="multi_rename_action">姓名(%1$d)</string>
     <string name="conflict_skip">传真</string>
     <string name="extract_anyway">1. 取道</string>
@@ -242,7 +235,6 @@
     <string name="extract_selected">摘录</string>
     <string name="open_with_ask_extract_path_summary">在外部开放档案时,宜选择现有文件夹或另一文件夹</string>
     <string name="multi_rename_suffix">后缀</string>
-    <string name="zip" translatable="false"></string>
     <string name="invert_selection">无意甄选</string>
     <string name="multi_rename_error_duplicate">甄选中的重复目标名称</string>
     <string name="multi_rename_case_unchanged">改动</string>
@@ -252,13 +244,10 @@
     <string name="multi_rename_mode_pattern">模式</string>
     <string name="extract_or_archive_title">档案共享</string>
     <string name="enable_header_encryption">通用头盔加密</string>
-    <string name="author_wirelessalien" translatable="false"></string>
     <string name="preset_balanced">结余</string>
     <string name="seven_z_too_many_volumes">数量太多(%1$d)。 限额为%2$d。 使用较大的体积.</string>
     <string name="password_encryption_note">档案使用AES-256, 被认为抗拒数量电脑。 你的口号是软弱的:使用长效法(至少6个随机字或16个+字体),不重复使用.</string>
-    <string name="md5" translatable="false"></string>
     <string name="password_cannot_be_empty">进入密码</string>
-    <string name="lzma" translatable="false"></string>
     <string name="multi_rename_case_label">案件</string>
     <string name="create_zip_desc">快速、标准兼容性</string>
     <string name="extract_or_archive_message">你们希望与%1$s做些什么?\n\n提普:你还可以从档案管理员那里直接提取档案.</string>
@@ -269,7 +258,6 @@
     <string name="multi_rename_error_regex">无效的经常表达</string>
     <string name="update_mode_add_replace">文件的添加和替换</string>
     <string name="send_intent_only_archive_summary">Always在分享档案时建立了档案。 利用“有效”直接提取档案.</string>
-    <string name="_7z" translatable="false"></string>
     <string name="delete_confirmation_desc">这项行动将永久删除选定的项目.</string>
     <string name="select_folder">选择文件夹..…</string>
     <string name="multi_rename_preview">预 案</string>
@@ -281,10 +269,8 @@
     <string name="files_deleted_count">%1$d 删除的项目</string>
     <string name="update_mode_update_add_desc">增加新的档案并替换档案中仅有的旧档案</string>
     <string name="zip_limit_exceeded_message">%1$s\n\n提取该档案可能消耗过多的储存或资源。 你们是否希望取得任何进展?</string>
-    <string name="zstd" translatable="false"></string>
     <string name="multi_rename_keep_extension">保存档案</string>
     <string name="enable_header_encryption_subtitle">加密档案名称和目录结构</string>
-    <string name="gzip" translatable="false"></string>
     <string name="multi_rename_find">查找</string>
     <string name="shared_archive_action_ask">是否提取或存档</string>
     <string name="task_extracting">摘录:%1$s</string>
@@ -310,7 +296,6 @@
     <string name="create_tar_desc">.tar, tar.gz, .tar.xz, tar.zst</string>
     <string name="split_to_volumes">卷序</string>
     <string name="extract_to_default_folder">过失取证夹</string>
-    <string name="app_name" translatable="false"></string>
     <string name="selection_status_format">%1$d %2$s • %3$s</string>
     <string name="btn_open">开放</string>
     <string name="password_required_for_header_encryption">头盔加密需要密码</string>

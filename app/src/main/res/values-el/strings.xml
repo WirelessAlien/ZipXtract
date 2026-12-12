@@ -301,20 +301,4 @@
     <string name="create_tar_desc">.tar, .tar.gz, .tar.xz, .tar.zst</string>
     <string name="btn_open">Open</string>
     <string name="zip_password_encryption_note">Για την ισχυρότερη προστασία επιλέγουν το AES-256, το οποίο θεωρείται ανθεκτικό στους κβαντικούς υπολογιστές. Ο κωδικός πρόσβασής σας είναι το αδύναμο σημείο: χρησιμοποιήστε ένα μακρύ περιφάτο (τουλάχιστον 6 τυχαία λόγια ή 16+ χαρακτήρες) και μην το ξαναχρησιμοποιήσετε. Χρησιμοποιήστε μόνο αγγλικά γράμματα, ψηφία και κοινά σύμβολα έτσι ώστε άλλες εφαρμογές όπως 7-Zip να μπορούν να ανοίξουν το αρχείο.</string>
-    <string name="bzip2" translatable="false"></string>
-    <string name="show_donation" translatable="false"></string>
-    <string name="change_unc" translatable="false"></string>
-    <string name="sha1" translatable="false"></string>
-    <string name="sha256" translatable="false"></string>
-    <string name="xz" translatable="false"></string>
-    <string name="rar" translatable="false"></string>
-    <string name="zip" translatable="false"></string>
-    <string name="liberapay" translatable="false"></string>
-    <string name="author_wirelessalien" translatable="false"></string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
-    <string name="_7z" translatable="false"></string>
-    <string name="zstd" translatable="false"></string>
-    <string name="gzip" translatable="false"></string>
-    <string name="app_name" translatable="false"></string>
 </resources>

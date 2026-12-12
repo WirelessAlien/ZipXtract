@@ -188,33 +188,17 @@
     </plurals>
     <string name="advanced_settings">Configurações avançadas</string>
     <string name="multi_rename_case_title">Processo de Título</string>
-    <string name="bzip2" translatable="false"></string>
-    <string name="show_donation" translatable="false"></string>
-    <string name="change_unc" translatable="false"></string>
-    <string name="sha1" translatable="false"></string>
-    <string name="sha256" translatable="false"></string>
-    <string name="xz" translatable="false"></string>
     <string name="rename_failed">Falhado para renomear</string>
-    <string name="rar" translatable="false"></string>
     <string name="expand_advanced_options_summary">Expanda automaticamente opções avançadas em diálogos de arquivo</string>
     <string name="search_directory">Lista de desejos</string>
     <string name="open_with_ask_extract_path_summary">Prompt para escolher pasta atual ou outra pasta quando abrir arquivos externamente</string>
-    <string name="zip" translatable="false"></string>
     <string name="multi_rename_error_duplicate">Duplicar o nome de destino na seleção</string>
-    <string name="author_wirelessalien" translatable="false"></string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
     <string name="btn_close">Fechar</string>
     <string name="multi_rename_error_regex">Expressão regular inválida</string>
-    <string name="_7z" translatable="false"></string>
-    <string name="zstd" translatable="false"></string>
-    <string name="multi_rename_keep_extension"></string>
-    <string name="gzip" translatable="false"></string>
     <string name="extract_to_current_folder">A mesma pasta do arquivo</string>
     <string name="preset_store">Loja</string>
     <string name="task_archiving">Arquivamento: %1$s</string>
     <string name="multi_rename_mode_replace">Substituir</string>
-    <string name="app_name" translatable="false"></string>
     <string name="btn_open">Abrir</string>
     <string name="in_progress">Em progresso..</string>
     <string name="files_deleted_count">%1$d itens excluídos</string>

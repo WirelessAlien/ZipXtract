@@ -205,39 +205,31 @@
     <string name="zip_limit_exceeded_title">아카이브 제한 Exceed</string>
     <string name="update_mode_update_add_desc">새 파일을 추가하고 아카이브에서 만 오래된 파일을 대체</string>
     <string name="update_mode_freshen_desc">아카이브에 이미 존재하는 파일만 대체합니다</string>
-    <string name="create_7z_desc"></string>
     <string name="multi_rename_prefix">연락처</string>
     <string name="conflict_dialog_message">File \"%1$s\"는 이미 목적지에 존재합니다.</string>
     <string name="multi_rename_case_title">제목 케이스</string>
     <string name="conflict_replace">기타 제품</string>
     <string name="multi_rename_replace">관련 제품</string>
-    <string name="bzip2" translatable="false"></string>
     <string name="multi_rename_case_lower">낮은 케이스</string>
     <string name="rename_new_name">새로운 이름</string>
-    <string name="show_donation" translatable="false"></string>
     <string name="no_matching_files">찾을 수 없음</string>
     <string name="multi_rename_mode_add_case">추가 / 케이스</string>
-    <string name="change_unc" translatable="false"></string>
     <string name="create_archive_action">공지사항</string>
     <string name="conflict_do_for_all">모든 것</string>
     <string name="update_mode_update_add">업데이트 및 파일 추가</string>
     <string name="multi_rename_result_partial">이름 %1$d, 실패 %2$d</string>
-    <string name="sha1" translatable="false"></string>
     <string name="update_mode_freshen">Freshen 기존 파일</string>
     <string name="rename_error_exists">이 이름의 항목은 이미 존재합니다</string>
     <string name="update_mode_synchronize_desc">업데이트 및 추가와 같은 추가 폴더에서 누락 된 아카이브 파일 제거</string>
-    <string name="sha256" translatable="false"></string>
     <string name="shared_archive_action_extract_auto">자동적으로 추출</string>
     <string name="multi_rename_title">다중 이름 (%1$d 항목)</string>
     <string name="compression_preset">압축 프리셋</string>
-    <string name="xz" translatable="false"></string>
     <string name="archive_damaged">보관은 손상되거나 손상됩니다. 아무것도 추출되지 않았습니다.</string>
     <string name="in_progress">진행 중..</string>
     <string name="rename_failed">이름에 실패</string>
     <string name="open_with_extract_mode_current">아카이브와 같은 폴더를 사용</string>
     <string name="preset_fast">빠른 속도</string>
     <string name="open_with_extract_mode_title">외부 아카이브 추출 폴더</string>
-    <string name="rar" translatable="false"></string>
     <string name="conflict_skip">팟캐스트</string>
     <string name="tap_to_open_folder">폴더 열기</string>
     <string name="items">제품정보</string>
@@ -256,20 +248,15 @@
     <string name="extract_selected">추출 선택</string>
     <string name="open_with_ask_extract_path_summary">현재 폴더 또는 다른 폴더를 선택할 수 있는 Prompt</string>
     <string name="multi_rename_suffix">스낵 바</string>
-    <string name="zip" translatable="false"></string>
-    <string name="liberapay" translatable="false"></string>
     <string name="multi_rename_error_duplicate">Duplicate 대상 이름 선택</string>
     <string name="multi_rename_case_unchanged">견적 요청</string>
     <string name="create_tar_action">TAR 만들기</string>
     <string name="create_zip_action">ZIP 만들기</string>
     <string name="extract_or_archive_title">Archive 공유</string>
     <string name="enable_header_encryption">Enable 헤더 암호화</string>
-    <string name="author_wirelessalien" translatable="false"></string>
     <string name="preset_balanced">회사연혁</string>
     <string name="seven_z_too_many_volumes">너무 많은 볼륨 (%1$d). 제한은 %2$d입니다. 더 큰 볼륨 크기를 사용합니다.</string>
     <string name="password_encryption_note">Quantum 컴퓨터에 저항하는 것으로 고려되는 AES-256를 사용하십시오. 비밀번호는 약점입니다. 긴 패스phrase (최소 6 임의 단어 또는 16 + 문자)를 사용하고 재사용하지 마십시오.</string>
-    <string name="md5" translatable="false"></string>
-    <string name="lzma" translatable="false"></string>
     <string name="create_zip_desc">빠른, 표준 호환성</string>
     <string name="extract_or_archive_message">%1$s로 무엇을 할 것인가?\n\n팁 : 파일 관리자에서 \"Open with\"를 사용하여 아카이브를 직접 추출 할 수 있습니다.</string>
     <string name="send_intent_only_archive_title">항상 공유 파일</string>
@@ -278,7 +265,6 @@
     <string name="multi_rename_error_regex">자주 묻는 질문</string>
     <string name="update_mode_add_replace">파일 추가 및 교체</string>
     <string name="send_intent_only_archive_summary">항상 파일을 공유 할 때 아카이브를 만듭니다. \"Open with\"를 사용하여 아카이브를 직접 추출하십시오.</string>
-    <string name="_7z" translatable="false"></string>
     <string name="select_folder">폴더 선택 ..</string>
     <string name="multi_rename_preview">다운로드</string>
     <string name="archive_open_failed_encrypted">아카이브를 열 수 없습니다. 비밀번호는 잘못 또는 아카이브가 손상됩니다.</string>
@@ -287,9 +273,7 @@
     <string name="external_intents_category">공유하기</string>
     <string name="files_deleted_count">%1$d 상품 삭제</string>
     <string name="zip_limit_exceeded_message">%1$s\n\n이 아카이브를 추출하면 과도한 저장이나 리소스를 소비할 수 있습니다. 어쨌든 추출 하시겠습니까?</string>
-    <string name="zstd" translatable="false"></string>
     <string name="multi_rename_keep_extension">파일 확장자</string>
-    <string name="gzip" translatable="false"></string>
     <string name="task_extracting">추출: %1$s</string>
     <string name="conflict_dialog_title">파일이 이미 존재합니다</string>
     <string name="extract_to_current_folder">아카이브와 같은 폴더</string>
@@ -310,7 +294,6 @@
     <string name="create_tar_desc">.tar, .tar.gz, .tar.xz, .tar.zst</string>
     <string name="split_to_volumes">볼륨에 분할</string>
     <string name="extract_to_default_folder">기본 추출 폴더</string>
-    <string name="app_name" translatable="false"></string>
     <string name="selection_status_format">%1$d %2$s • %3$s</string>
     <string name="btn_open">기타</string>
     <string name="password_required_for_header_encryption">비밀번호는 헤더 암호화에 필요합니다</string>
