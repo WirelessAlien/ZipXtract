@@ -18,6 +18,12 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <Preference
+        android:key="key_get_premium"
+        android:title="@string/get_premium"
+        android:icon="@drawable/ic_loyalty"
+        android:summary="@string/get_premium_summary"/>
+
     <com.wirelessalien.zipxtract.preference.LongClickablePreference
         android:key="key_extract_path"
         android:title="@string/extract_path"
@@ -85,11 +91,6 @@
     </PreferenceCategory>
 
     <PreferenceCategory>
-
-        <Preference
-            android:key="key_get_premium"
-            android:title="@string/get_premium"
-            android:summary="@string/get_premium_summary"/>
 
         <Preference
             android:key="key_about"

@@ -23,8 +23,8 @@ android {
         applicationId "com.wirelessalien.zipxtract"
         minSdk 24
         targetSdk 36
-        versionCode 31
-        versionName "7.2.1"
+        versionCode 32
+        versionName "7.2.0.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
