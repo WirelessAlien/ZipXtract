@@ -9,12 +9,8 @@
     <string name="extract">Extraire</string>
     <string name="donate">Faire un don</string>
     <string name="copied_to_clipboard">Copié dans le presse-papier</string>
-    <string name="settings_info_text">La méthode de chiffrement par défaut est AES, qui offre un haut niveau de sécurité. Cependant, soyez informés que le chiffrement AES peut être lent à s\'effectuer, et plus particulièrement sur les appareils bas de gamme
-\n
-\nPour les utilisateurs qui possèdent un appareil peu puissant, une alternative comme (ZIP_STANDARD) est envisageable. Notez cependant que cette méthode n\'offre pas le même niveau de sécurité que le chiffrement AES.
-\n
-\nSi la sécurité fait partie de vos priorités, nous vous recommandons grandement d\'utiliser le chiffrement AES, malgré son processus de travail plus long.</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="settings_info_text">La méthode de chiffrement par défaut est AES, qui offre un haut niveau de sécurité. Cependant, soyez informés que le chiffrement AES peut être lent à s\'effectuer, et plus particulièrement sur les appareils bas de gamme \n \nPour les utilisateurs qui possèdent un appareil peu puissant, une alternative comme (ZIP_STANDARD) est envisageable. Notez cependant que cette méthode n\'offre pas le même niveau de sécurité que le chiffrement AES. \n \nSi la sécurité fait partie de vos priorités, nous vous recommandons grandement d\'utiliser le chiffrement AES, malgré son processus de travail plus long.</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="no_password">Pas de mot de passe</string>
     <string name="ok">OK</string>
     <string name="cancel">Annuler</string>
