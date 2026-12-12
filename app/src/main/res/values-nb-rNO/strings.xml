@@ -314,4 +314,5 @@
     <string name="extract_path_summary"></string>
     <string name="archive_path_summary"></string>
     <string name="extension"></string>
+    <string name="passwords_do_not_match"></string>
 </resources>
