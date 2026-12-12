@@ -11,7 +11,7 @@
     <string name="folder">Pasta</string>
     <string name="no_file_selected">Nenhum Arquivo Selecionado</string>
     <string name="compression_level">Nível de Compressão</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="no_password">Sem Senha</string>
     <string name="ok">OK</string>
     <string name="create_zip">Arquivar o arquivo</string>
