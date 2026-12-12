@@ -7,7 +7,7 @@
     <string name="encryption_method">Metoda szyfrowania</string>
     <string name="compression_level">Poziom kompresji</string>
     <string name="compression_method">Metoda kompresji</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="ok">OK</string>
     <string name="enter_password">Wprowadź hasło</string>
     <string name="create_zip">Skompresuj do ZIP</string>
