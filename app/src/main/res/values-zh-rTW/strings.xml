@@ -23,12 +23,8 @@
     <string name="max_available_thread">0 代表最大可用執行緒</string>
     <string name="solid_compression">結實壓縮</string>
     <string name="folder">資料夾</string>
-    <string name="liberapay">Liberapay</string>
-    <string name="settings_info_text">檔案的加密方法預設為 AES，提供高層級安全性。惟 AES 加密或相當耗時，尤其是較低階的裝置。
-\n
-\n裝置較遜色的使用者，可改用替代方法如 ZIP_STANDARD。惟請注意，此方法並不提供與 AES 同等的安全性。
-\n
-\n若您的首要考慮是安全性，強烈建議使用 AES，雖則處理時間或會較長。</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
+    <string name="settings_info_text">檔案的加密方法預設為 AES，提供高層級安全性。惟 AES 加密或相當耗時，尤其是較低階的裝置。 \n \n裝置較遜色的使用者，可改用替代方法如 ZIP_STANDARD。惟請注意，此方法並不提供與 AES 同等的安全性。 \n \n若您的首要考慮是安全性，強烈建議使用 AES，雖則處理時間或會較長。</string>
     <string name="zip_creation_failed">建立 zip 檔案時發生錯誤</string>
     <string name="cancel">取消</string>
     <string name="sevenz_creation_success">7z 檔案建立成功</string>
