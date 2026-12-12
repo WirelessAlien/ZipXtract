@@ -306,4 +306,5 @@
     <string name="extract_or_archive_title">Arquivo compartilhado</string>
     <string name="extract_or_archive_message">O que você gostaria de fazer com %1$s?\n\nDica: Você também pode usar \"Open with\" do seu gerenciador de arquivos para extrair arquivos diretamente.</string>
     <string name="create_archive_action">Criar arquivo</string>
+    <string name="extract_action">Extrair</string>
 </resources>
