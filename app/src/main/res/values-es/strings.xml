@@ -190,4 +190,34 @@
         <item quantity="many">%d elementos</item>
         <item quantity="other">%d elementos</item>
     </plurals>
+    <string name="bzip2" translatable="false"></string>
+    <string name="show_donation" translatable="false"></string>
+    <string name="change_unc" translatable="false"></string>
+    <string name="sha1" translatable="false"></string>
+    <string name="update_mode_freshen"></string>
+    <string name="sha256" translatable="false"></string>
+    <string name="xz" translatable="false"></string>
+    <string name="rename_failed"></string>
+    <string name="preset_fast"></string>
+    <string name="rar" translatable="false"></string>
+    <string name="shared_archive_action_title"></string>
+    <string name="zip" translatable="false"></string>
+    <string name="multi_rename_case_unchanged"></string>
+    <string name="rename_success"></string>
+    <string name="author_wirelessalien" translatable="false"></string>
+    <string name="md5" translatable="false"></string>
+    <string name="lzma" translatable="false"></string>
+    <string name="operation_cancelled_all_skipped"></string>
+    <string name="_7z" translatable="false"></string>
+    <string name="delete_confirmation_desc"></string>
+    <string name="multi_rename_preview"></string>
+    <string name="rename_error_invalid_chars"></string>
+    <string name="update_mode_update_add_desc"></string>
+    <string name="zstd" translatable="false"></string>
+    <string name="gzip" translatable="false"></string>
+    <string name="task_extracting"></string>
+    <string name="create_tar_desc"></string>
+    <string name="split_to_volumes"></string>
+    <string name="app_name" translatable="false"></string>
+    <string name="multi_rename_case_upper"></string>
 </resources>
