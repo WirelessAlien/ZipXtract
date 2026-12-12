@@ -320,4 +320,5 @@
     <string name="update_mode">अद्यतन मोड</string>
     <string name="search_archive">खोज संग्रह</string>
     <string name="open_with_extract_mode_title">बाहरी संग्रह निष्कर्षण फ़ोल्डर</string>
+    <string name="extract_action">निष्कर्षित करें</string>
 </resources>
