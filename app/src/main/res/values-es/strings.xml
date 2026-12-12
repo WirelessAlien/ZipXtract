@@ -194,30 +194,129 @@
     <string name="show_donation" translatable="false"></string>
     <string name="change_unc" translatable="false"></string>
     <string name="sha1" translatable="false"></string>
-    <string name="update_mode_freshen"></string>
+    <string name="update_mode_freshen">Nuevos archivos existentes</string>
     <string name="sha256" translatable="false"></string>
     <string name="xz" translatable="false"></string>
-    <string name="rename_failed"></string>
-    <string name="preset_fast"></string>
+    <string name="rename_failed">Failed to rename</string>
+    <string name="preset_fast">Rápido</string>
     <string name="rar" translatable="false"></string>
-    <string name="shared_archive_action_title"></string>
+    <string name="shared_archive_action_title">Cuando un archivo es compartido</string>
     <string name="zip" translatable="false"></string>
-    <string name="multi_rename_case_unchanged"></string>
-    <string name="rename_success"></string>
+    <string name="multi_rename_case_unchanged">Sin cambios</string>
+    <string name="rename_success">Renombrado a %1$s</string>
     <string name="author_wirelessalien" translatable="false"></string>
     <string name="md5" translatable="false"></string>
     <string name="lzma" translatable="false"></string>
-    <string name="operation_cancelled_all_skipped"></string>
+    <string name="operation_cancelled_all_skipped">Operación cancelada: todos los archivos saltados</string>
     <string name="_7z" translatable="false"></string>
-    <string name="delete_confirmation_desc"></string>
-    <string name="multi_rename_preview"></string>
-    <string name="rename_error_invalid_chars"></string>
-    <string name="update_mode_update_add_desc"></string>
+    <string name="delete_confirmation_desc">Esta acción eliminará permanentemente los elementos seleccionados.</string>
+    <string name="multi_rename_preview">Vista previa</string>
+    <string name="rename_error_invalid_chars">El nombre no puede contener / o \\ o ser . o ..</string>
+    <string name="update_mode_update_add_desc">Añade nuevos archivos y reemplaza sólo archivos antiguos en el archivo</string>
     <string name="zstd" translatable="false"></string>
     <string name="gzip" translatable="false"></string>
-    <string name="task_extracting"></string>
-    <string name="create_tar_desc"></string>
-    <string name="split_to_volumes"></string>
+    <string name="task_extracting">Extracción: %1$s</string>
+    <string name="create_tar_desc">.tar, .tar.gz, .tar.xz, .tar.zst</string>
+    <string name="split_to_volumes">Dividido a volúmenes</string>
     <string name="app_name" translatable="false"></string>
-    <string name="multi_rename_case_upper"></string>
+    <string name="multi_rename_case_upper">UPPERCASE</string>
+    <string name="zip_password_encryption_note">Para la protección más fuerte elija AES-256, que se considera resistente a las computadoras cuánticas. Su contraseña es el punto débil: use una contraseña larga (al menos 6 palabras al azar o 16 caracteres) y no la reutiliza. Utilice sólo letras, dígitos y símbolos comunes en inglés para que otras aplicaciones como 7-Zip puedan abrir el archivo.</string>
+    <string name="enable_header_encryption">Enable cifrado de cabecera</string>
+    <string name="create_7z_desc">Alta compresión, cifrado de cabecera</string>
+    <string name="task_archiving">Archiving: %1$s</string>
+    <string name="invert_selection">Invert selection</string>
+    <string name="delete_confirmation_title">Eliminar %1$d %2$s?</string>
+    <string name="conflict_keep_both">Mantener ambos (Renombre)</string>
+    <string name="rename_new_name">Nombre nuevo</string>
+    <string name="multi_rename_title">Multi Rename (%1$d items)</string>
+    <string name="multi_rename_step">Paso</string>
+    <string name="multi_rename_prefix">Prefijo</string>
+    <string name="multi_rename_case_title">Título</string>
+    <string name="multi_rename_result_summary">Renamed %1$d item(s)</string>
+    <string name="update_mode">Modo de actualización</string>
+    <string name="update_mode_freshen_desc">Reemplaza sólo archivos antiguos que ya existen en el archivo</string>
+    <string name="archive_open_failed_encrypted">No puedo abrir el archivo. La contraseña es incorrecta o el archivo está dañado.</string>
+    <string name="open_with_ask_extract_path_summary">Promueve elegir la carpeta actual u otra carpeta al abrir archivos externamente</string>
+    <string name="shared_archive_action_extract_auto">Extracto automáticamente</string>
+    <string name="extract_or_archive_title">Archivo compartido</string>
+    <string name="extract_selected">Extracto seleccionado</string>
+    <string name="search_archive">Archivo de búsqueda</string>
+    <string name="advanced_settings">Ajustes avanzados</string>
+    <string name="item">tema</string>
+    <string name="multi_rename_mode_replace">Reemplazamiento</string>
+    <string name="password_encryption_note">Los archivos utilizan AES-256, que se considera resistente a las computadoras cuánticas. Su contraseña es el punto débil: use una contraseña larga (al menos 6 palabras al azar o 16 caracteres) y no la reutiliza.</string>
+    <string name="compression_preset">Compresión Preset</string>
+    <string name="open_with_extract_mode_default">Usar carpeta de extracto predeterminado</string>
+    <string name="tap_to_open_folder">Pulsa para abrir la carpeta</string>
+    <string name="expand">Ampliación</string>
+    <string name="open_with_ask_extract_path_title">Pregunte carpeta de extracción cada vez</string>
+    <string name="password_required_for_header_encryption">Se requiere contraseña para cifrado de cabeceras</string>
+    <string name="extract_or_archive_message">¿Qué quieres hacer con %1$s?\n\nConsejo: También puede utilizar \"Abrir con\" de su gestor de archivos para extraer archivos directamente.</string>
+    <string name="zip_limit_exceeded_message">%1$s\n\nExtracción de este archivo puede consumir almacenamiento excesivo o recursos. ¿Quieres extraer de todos modos?</string>
+    <string name="multi_rename_keep_extension">Mantenga la extensión de archivo</string>
+    <string name="enable_header_encryption_subtitle">Encrypt nombres de archivos y estructura de directorios</string>
+    <string name="multi_rename_case_sensitive">Caso delicado</string>
+    <string name="multi_rename_replace">Reemplazar con</string>
+    <string name="choose_extract_location_title">Elija carpeta de extracción</string>
+    <string name="send_intent_only_archive_summary">Siempre crea un archivo al compartir archivos. Utilice \"Abrir con\" para extraer archivos directamente.</string>
+    <string name="open_with_extract_mode_current">Use la misma carpeta que el archivo</string>
+    <string name="multi_rename_suffix">Suffix</string>
+    <string name="update_mode_synchronize_desc">Lo mismo que actualizar y añadir, y elimina archivos de archivo que faltan de las carpetas agregadas</string>
+    <string name="preset_store">Store</string>
+    <string name="create_tar_action">Crear TAR</string>
+    <string name="multi_rename_mode_pattern">Patrón</string>
+    <string name="preset_maximum">Máximo</string>
+    <string name="extract_to_default_folder">Carpeta de extracto predeterminado</string>
+    <string name="create_zip_desc">Compatibilidad rápida y estándar</string>
+    <string name="expand_advanced_options">Ampliar las opciones avanzadas</string>
+    <string name="select_folder">Seleccione la carpeta..</string>
+    <string name="rename_error_exists">Un elemento con este nombre ya existe</string>
+    <string name="items">temas</string>
+    <string name="no_matching_files">No hay archivos encontrados</string>
+    <string name="send_intent_only_archive_title">Siempre archivos compartidos</string>
+    <string name="update_mode_add_replace">Agregar y reemplazar archivos</string>
+    <string name="update_mode_update_add">Actualizar y agregar archivos</string>
+    <string name="extract_anyway">Extracto de todos modos</string>
+    <string name="multi_rename_error_duplicate">Nombre de destino duplicado en selección</string>
+    <string name="create_archive_action">Crear archivo</string>
+    <string name="new_archive">Nuevo archivo</string>
+    <string name="multi_rename_result_partial">Renombrado %1$d, fallado %2$d</string>
+    <string name="rename_error_empty">El nombre no puede estar vacío</string>
+    <string name="update_mode_synchronize">Sincronizar archivos</string>
+    <string name="update_mode_add_replace_desc">Añade nuevos archivos y reemplaza archivos con la misma ruta</string>
+    <string name="current_folder_unavailable">La carpeta de archivo no se puede resolver desde la aplicación fuente</string>
+    <string name="ongoing_process">Proceso en curso</string>
+    <string name="in_progress">En progreso..</string>
+    <string name="extract_to_current_folder">Misma carpeta que archivo</string>
+    <string name="multi_rename_case_label">Caso</string>
+    <string name="files_deleted_count">%1$d items removed</string>
+    <string name="btn_open">Abierto</string>
+    <string name="create_7z_action">Crear 7z</string>
+    <string name="archive_damaged">El archivo está dañado o corrupto. No se extrajo nada.</string>
+    <string name="conflict_dialog_message">El archivo \"%1$s\" ya existe en el destino.</string>
+    <string name="conflict_skip">Skip</string>
+    <string name="create_zip_action">Crear ZIP</string>
+    <string name="multi_rename_error_regex">Expresión regular inválida</string>
+    <string name="share_url">https://play.google.com/store/apps/details?id=com.wirelessalien.zipxtract.ps</string>
+    <string name="open_with_extract_mode_title">Carpeta de extracción de archivos externos</string>
+    <string name="selection_status_format">%1$d %2$s • %3$s</string>
+    <string name="shared_archive_action_ask">Pregunte si extraer o archivar</string>
+    <string name="password_cannot_be_empty">Introduzca una contraseña</string>
+    <string name="multi_rename_pattern_hint">Patrón (por ejemplo {nombre} {n:02})</string>
+    <string name="multi_rename_use_regex">Use regex</string>
+    <string name="undo">Undo</string>
+    <string name="conflict_replace">Reemplazamiento</string>
+    <string name="zip_limit_exceeded_title">Limite del archivo</string>
+    <string name="task_completed">Completado: %1$s</string>
+    <string name="expand_advanced_options_summary">Ampliar automáticamente opciones avanzadas en diálogos de archivos</string>
+    <string name="multi_rename_find">Encontrar</string>
+    <string name="conflict_do_for_all">Hacer por todos</string>
+    <string name="multi_rename_action">Rename (%1$d)</string>
+    <string name="multi_rename_start">Comienzo</string>
+    <string name="multi_rename_mode_add_case">Add / Case</string>
+    <string name="multi_rename_case_lower">maletín</string>
+    <string name="preset_balanced">Saldo</string>
+    <string name="seven_z_too_many_volumes">Demasiados volúmenes (%1$d). El límite es %2$d. Use un tamaño de volumen más grande.</string>
+    <string name="search_directory">Directorio de búsqueda</string>
+    <string name="external_intents_category">Open With \" Share</string>
 </resources>
