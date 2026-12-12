@@ -189,4 +189,47 @@
         <item quantity="one">%d आइटम</item>
         <item quantity="other">%d आइटम</item>
     </plurals>
+    <string name="multi_rename_prefix"></string>
+    <string name="conflict_dialog_message"></string>
+    <string name="multi_rename_replace"></string>
+    <string name="bzip2" translatable="false"></string>
+    <string name="multi_rename_case_lower"></string>
+    <string name="show_donation" translatable="false"></string>
+    <string name="no_matching_files"></string>
+    <string name="change_unc" translatable="false"></string>
+    <string name="sha1" translatable="false"></string>
+    <string name="sha256" translatable="false"></string>
+    <string name="xz" translatable="false"></string>
+    <string name="rar" translatable="false"></string>
+    <string name="multi_rename_action"></string>
+    <string name="conflict_skip"></string>
+    <string name="open_with_ask_extract_path_title"></string>
+    <string name="update_mode_add_replace_desc"></string>
+    <string name="extract_selected"></string>
+    <string name="multi_rename_suffix"></string>
+    <string name="zip" translatable="false"></string>
+    <string name="create_zip_action"></string>
+    <string name="extract_or_archive_title"></string>
+    <string name="enable_header_encryption"></string>
+    <string name="author_wirelessalien" translatable="false"></string>
+    <string name="seven_z_too_many_volumes"></string>
+    <string name="md5" translatable="false"></string>
+    <string name="lzma" translatable="false"></string>
+    <string name="create_zip_desc"></string>
+    <string name="undo"></string>
+    <string name="multi_rename_error_regex"></string>
+    <string name="update_mode_add_replace"></string>
+    <string name="_7z" translatable="false"></string>
+    <string name="select_folder"></string>
+    <string name="external_intents_category"></string>
+    <string name="zip_limit_exceeded_message"></string>
+    <string name="zstd" translatable="false"></string>
+    <string name="multi_rename_keep_extension"></string>
+    <string name="enable_header_encryption_subtitle"></string>
+    <string name="gzip" translatable="false"></string>
+    <string name="multi_rename_start"></string>
+    <string name="create_tar_desc"></string>
+    <string name="split_to_volumes"></string>
+    <string name="extract_to_default_folder"></string>
+    <string name="app_name" translatable="false"></string>
 </resources>
