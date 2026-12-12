@@ -256,7 +256,7 @@
     <string name="archive_open_failed_encrypted"></string>
     <string name="select_files"></string>
     <string name="rename_error_invalid_chars"></string>
-    <string name="extract_action"></string>
+    <string name="extract_action">解壓縮</string>
     <string name="create_7z_action"></string>
     <string name="update_archive_service"></string>
     <string name="please_wait"></string>
