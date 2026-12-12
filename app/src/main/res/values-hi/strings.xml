@@ -190,46 +190,134 @@
         <item quantity="other">%d आइटम</item>
     </plurals>
     <string name="multi_rename_prefix"></string>
-    <string name="conflict_dialog_message"></string>
-    <string name="multi_rename_replace"></string>
+    <string name="conflict_dialog_message">फ़ाइल \"%1$s\" पहले से ही गंतव्य में मौजूद है।।</string>
+    <string name="multi_rename_replace">साथ बदलें</string>
     <string name="bzip2" translatable="false"></string>
-    <string name="multi_rename_case_lower"></string>
+    <string name="multi_rename_case_lower">लोअरकेस</string>
     <string name="show_donation" translatable="false"></string>
-    <string name="no_matching_files"></string>
+    <string name="no_matching_files">कोई मेलिंग फाइल नहीं मिला</string>
     <string name="change_unc" translatable="false"></string>
     <string name="sha1" translatable="false"></string>
     <string name="sha256" translatable="false"></string>
     <string name="xz" translatable="false"></string>
     <string name="rar" translatable="false"></string>
-    <string name="multi_rename_action"></string>
-    <string name="conflict_skip"></string>
-    <string name="open_with_ask_extract_path_title"></string>
-    <string name="update_mode_add_replace_desc"></string>
-    <string name="extract_selected"></string>
-    <string name="multi_rename_suffix"></string>
+    <string name="multi_rename_action">Rename (%1$d)</string>
+    <string name="conflict_skip">लॉग इन</string>
+    <string name="open_with_ask_extract_path_title">हर बार निष्कर्षण फ़ोल्डर पूछो</string>
+    <string name="update_mode_add_replace_desc">नई फ़ाइलों को जोड़ता है और समान पथ के साथ फ़ाइलों को प्रतिस्थापित करता है</string>
+    <string name="extract_selected">चयनित निकालें</string>
+    <string name="multi_rename_suffix">Suffix</string>
     <string name="zip" translatable="false"></string>
-    <string name="create_zip_action"></string>
-    <string name="extract_or_archive_title"></string>
-    <string name="enable_header_encryption"></string>
+    <string name="create_zip_action">ZIP</string>
+    <string name="extract_or_archive_title">संग्रह साझा</string>
+    <string name="enable_header_encryption">हेडर एन्क्रिप्शन सक्षम करें</string>
     <string name="author_wirelessalien" translatable="false"></string>
-    <string name="seven_z_too_many_volumes"></string>
+    <string name="seven_z_too_many_volumes">बहुत सारे वॉल्यूम (%1$d)। सीमा %2$d है। एक बड़ी मात्रा में आकार का प्रयोग करें।।</string>
     <string name="md5" translatable="false"></string>
     <string name="lzma" translatable="false"></string>
-    <string name="create_zip_desc"></string>
-    <string name="undo"></string>
-    <string name="multi_rename_error_regex"></string>
-    <string name="update_mode_add_replace"></string>
+    <string name="create_zip_desc">तेजी से, मानक संगतता</string>
+    <string name="undo">हिन्दी</string>
+    <string name="multi_rename_error_regex">अमान्य नियमित अभिव्यक्ति</string>
+    <string name="update_mode_add_replace">फ़ाइलें जोड़ें और बदलें</string>
     <string name="_7z" translatable="false"></string>
-    <string name="select_folder"></string>
-    <string name="external_intents_category"></string>
-    <string name="zip_limit_exceeded_message"></string>
+    <string name="select_folder">फ़ोल्डर चुनें..</string>
+    <string name="external_intents_category">और साझा करें</string>
+    <string name="zip_limit_exceeded_message">%1$s\n\nइस संग्रह को निकालने से अत्यधिक भंडारण या संसाधनों का उपभोग हो सकता है। क्या आप किसी भी तरह से निकालना चाहते हैं?</string>
     <string name="zstd" translatable="false"></string>
-    <string name="multi_rename_keep_extension"></string>
-    <string name="enable_header_encryption_subtitle"></string>
+    <string name="multi_rename_keep_extension">फ़ाइल एक्सटेंशन रखें</string>
+    <string name="enable_header_encryption_subtitle">फ़ाइल नाम और निर्देशिका संरचना एन्क्रिप्ट करें</string>
     <string name="gzip" translatable="false"></string>
-    <string name="multi_rename_start"></string>
-    <string name="create_tar_desc"></string>
-    <string name="split_to_volumes"></string>
-    <string name="extract_to_default_folder"></string>
+    <string name="multi_rename_start">प्रारंभ करना</string>
+    <string name="create_tar_desc">टार, .tar.gz, .tar.xz, .tar.zst</string>
+    <string name="split_to_volumes">वॉल्यूम में विभाजित</string>
+    <string name="extract_to_default_folder">डिफ़ॉल्ट निकालने फ़ोल्डर</string>
     <string name="app_name" translatable="false"></string>
+    <string name="items">आइटम</string>
+    <string name="multi_rename_case_sensitive">केस संवेदनशील</string>
+    <string name="open_with_ask_extract_path_summary">बाह्य रूप से अभिलेखागार खोलने के दौरान वर्तमान फ़ोल्डर या किसी अन्य फ़ोल्डर चुनने का प्रस्ताव</string>
+    <string name="extract_or_archive_message">आप %1$s के साथ क्या करना चाहते हैं?\n\nयुक्ति: आप सीधे अभिलेखागार निकालने के लिए अपने फ़ाइल प्रबंधक से \"ओपन\" का भी उपयोग कर सकते हैं।।</string>
+    <string name="btn_close">बंद</string>
+    <string name="create_tar_action">TAR</string>
+    <string name="preset_store">दुकान</string>
+    <string name="search_directory">खोज निर्देशिका</string>
+    <string name="password_required_for_header_encryption">हेडर एन्क्रिप्शन के लिए पासवर्ड की आवश्यकता है</string>
+    <string name="update_mode_update_add_desc">नई फ़ाइलों को जोड़ता है और संग्रह में केवल पुरानी फ़ाइलों को प्रतिस्थापित करता है</string>
+    <string name="multi_rename_case_title">शीर्षक प्रकरण</string>
+    <string name="multi_rename_case_unchanged">अपरिवर्तित</string>
+    <string name="open_with_extract_mode_default">डिफ़ॉल्ट निकालने फ़ोल्डर का उपयोग करें</string>
+    <string name="multi_rename_result_summary">Renamed %1$d item(s)</string>
+    <string name="multi_rename_case_label">केस</string>
+    <string name="preset_maximum">अधिकतम</string>
+    <string name="archive_open_failed_encrypted">संग्रह नहीं खोल सकता। पासवर्ड गलत है या संग्रह क्षतिग्रस्त है।।</string>
+    <string name="current_folder_unavailable">पुरालेख फ़ोल्डर को स्रोत ऐप से हल नहीं किया जा सकता है</string>
+    <string name="task_extracting">निष्कर्ष: %1$s</string>
+    <string name="operation_cancelled_all_skipped">ऑपरेशन रद्द: सभी फ़ाइलों को छोड़ दिया</string>
+    <string name="open_with_extract_mode_current">संग्रह के समान फ़ोल्डर का उपयोग करें</string>
+    <string name="create_7z_action">7z</string>
+    <string name="expand">विस्तार</string>
+    <string name="choose_extract_location_title">एक्सट्रैक्शन फ़ोल्डर चुनें</string>
+    <string name="create_7z_desc">उच्च संपीड़न, हेडर एन्क्रिप्शन</string>
+    <string name="new_archive">नया संग्रह</string>
+    <string name="item">आइटम</string>
+    <string name="zip_limit_exceeded_title">पुरालेख सीमा Exceed</string>
+    <string name="delete_confirmation_desc">यह कार्रवाई स्थायी रूप से चयनित आइटम (s) को हटा देगी।।</string>
+    <string name="in_progress">प्रगति में..</string>
+    <string name="expand_advanced_options">उन्नत विकल्प का विस्तार</string>
+    <string name="compression_preset">संपीड़न Preset</string>
+    <string name="multi_rename_step">चरण</string>
+    <string name="preset_fast">फास्ट</string>
+    <string name="multi_rename_use_regex">रेगेक्स</string>
+    <string name="password_cannot_be_empty">पासवर्ड दर्ज करें</string>
+    <string name="rename_success">%1$s का नाम बदलकर</string>
+    <string name="rename_error_invalid_chars">नाम में शामिल नहीं किया जा सकता है / या नहीं।।</string>
+    <string name="update_mode_synchronize">फ़ाइलों को सिंक्रनाइज़ करें</string>
+    <string name="task_completed">पूरा: %1$s</string>
+    <string name="conflict_dialog_title">पहले से ही मौजूद है</string>
+    <string name="expand_advanced_options_summary">स्वचालित रूप से संग्रह संवाद में उन्नत विकल्पों का विस्तार करें</string>
+    <string name="multi_rename_find">खोज</string>
+    <string name="rename_error_exists">इस नाम के साथ पहले से ही मौजूद है</string>
+    <string name="update_mode_synchronize_desc">अद्यतन और जोड़ने के रूप में भी, और अतिरिक्त फ़ोल्डरों से लापता संग्रह फ़ाइलों को हटा देता है</string>
+    <string name="files_deleted_count">%1$d हटाए गए आइटम</string>
+    <string name="update_mode_freshen">मौजूदा फ़ाइलों को ताज़ा करें</string>
+    <string name="rename_error_empty">नाम खाली नहीं हो सकता</string>
+    <string name="rename_failed">नाम बदलने में विफल</string>
+    <string name="multi_rename_mode_add_case">जोड़ें / केस</string>
+    <string name="shared_archive_action_ask">पूछो कि क्या निकालने या संग्रहीत करने के लिए</string>
+    <string name="conflict_keep_both">दोनों रखें (नाम बदलें)</string>
+    <string name="extract_to_current_folder">संग्रह के रूप में एक ही फ़ोल्डर</string>
+    <string name="create_archive_action">पुरालेख</string>
+    <string name="update_mode_freshen_desc">केवल पुरानी फ़ाइलों को बदल देता है जो पहले से ही संग्रह में मौजूद हैं</string>
+    <string name="multi_rename_case_upper">अपरकैस</string>
+    <string name="archive_damaged">पुरालेख क्षतिग्रस्त या भ्रष्ट है। कुछ भी नहीं निकाला गया।।</string>
+    <string name="multi_rename_result_partial">Renamed %1$d, विफल %2$d</string>
+    <string name="conflict_replace">बदलें</string>
+    <string name="conflict_do_for_all">सबके लिए</string>
+    <string name="invert_selection">Invert चयन</string>
+    <string name="multi_rename_mode_replace">बदलें</string>
+    <string name="send_intent_only_archive_summary">फ़ाइलों को साझा करते समय हमेशा एक संग्रह बनाते हैं। सीधे अभिलेखागार निकालने के लिए \"ओपन\" का उपयोग करें।।</string>
+    <string name="tap_to_open_folder">फ़ोल्डर खोलने के लिए टैप करें</string>
+    <string name="task_archiving">Archiving: %1$s</string>
+    <string name="extract_anyway">वैसे भी निकालें</string>
+    <string name="zip_password_encryption_note">सबसे मजबूत सुरक्षा के लिए AES-256 चुनें, जिसे क्वांटम कंप्यूटर के लिए प्रतिरोधी माना जाता है। आपका पासवर्ड कमजोर बिंदु है: एक लंबे पासफ्रेज़ (कम से कम 6 यादृच्छिक शब्द या 16+ वर्ण) का उपयोग करें और इसका पुन: उपयोग न करें। केवल अंग्रेजी अक्षरों, अंकों और सामान्य प्रतीकों का उपयोग करें ताकि 7-Zip जैसे अन्य एप्लिकेशन संग्रह को खोल सकें।।</string>
+    <string name="multi_rename_pattern_hint">पैटर्न (e.g. {name} {n:02})</string>
+    <string name="update_mode_update_add">फ़ाइलें अद्यतन और जोड़ें</string>
+    <string name="multi_rename_preview">पूर्वावलोकन</string>
+    <string name="rename_new_name">नया नाम</string>
+    <string name="shared_archive_action_title">जब एक संग्रह साझा किया जाता है</string>
+    <string name="ongoing_process">चल रही प्रक्रिया</string>
+    <string name="preset_balanced">संतुलित</string>
+    <string name="advanced_settings">उन्नत सेटिंग्स</string>
+    <string name="delete_confirmation_title">%1$d %2$s?</string>
+    <string name="share_url">https://play.google.com/store/apps/details?id=com.wirelessalien.zipxtract.ps</string>
+    <string name="password_encryption_note">अभिलेखागार AES-256 का उपयोग करते हैं, जिसे क्वांटम कंप्यूटर के लिए प्रतिरोधी माना जाता है। आपका पासवर्ड कमजोर बिंदु है: एक लंबे पासफ्रेज़ (कम से कम 6 यादृच्छिक शब्द या 16+ वर्ण) का उपयोग करें और इसका पुन: उपयोग न करें।।</string>
+    <string name="send_intent_only_archive_title">हमेशा साझा फ़ाइलों को संग्रहित करें</string>
+    <string name="multi_rename_title">बहु नाम (%1$d आइटम)</string>
+    <string name="multi_rename_mode_pattern">पैटर्न</string>
+    <string name="multi_rename_error_duplicate">चयन में डुप्लिकेट लक्ष्य नाम</string>
+    <string name="selection_status_format">%1$d %2$s</string>
+    <string name="btn_open">खुला</string>
+    <string name="shared_archive_action_extract_auto">स्वचालित रूप से निकालें</string>
+    <string name="update_mode">अद्यतन मोड</string>
+    <string name="search_archive">खोज संग्रह</string>
+    <string name="open_with_extract_mode_title">बाहरी संग्रह निष्कर्षण फ़ोल्डर</string>
 </resources>
