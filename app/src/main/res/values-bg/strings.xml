@@ -188,4 +188,133 @@
     <string name="btn_close">Затвори</string>
     <string name="conflict_dialog_title">Файлът вече съществува</string>
     <string name="extract_action">Извлечи</string>
+    <string name="multi_rename_prefix"></string>
+    <string name="task_completed"></string>
+    <string name="advanced_settings"></string>
+    <string name="conflict_dialog_message"></string>
+    <string name="multi_rename_case_title"></string>
+    <string name="conflict_replace"></string>
+    <string name="multi_rename_replace"></string>
+    <string name="bzip2" translatable="false"></string>
+    <string name="multi_rename_case_lower"></string>
+    <string name="rename_new_name"></string>
+    <string name="show_donation" translatable="false"></string>
+    <string name="no_matching_files"></string>
+    <string name="multi_rename_mode_add_case"></string>
+    <string name="change_unc" translatable="false"></string>
+    <string name="create_archive_action"></string>
+    <string name="conflict_do_for_all"></string>
+    <string name="update_mode_update_add"></string>
+    <string name="multi_rename_result_partial"></string>
+    <string name="sha1" translatable="false"></string>
+    <string name="update_mode_freshen"></string>
+    <string name="rename_error_exists"></string>
+    <string name="update_mode_synchronize_desc"></string>
+    <string name="zip_limit_exceeded_title"></string>
+    <string name="sha256" translatable="false"></string>
+    <string name="shared_archive_action_extract_auto"></string>
+    <string name="multi_rename_title"></string>
+    <string name="compression_preset"></string>
+    <string name="xz" translatable="false"></string>
+    <string name="archive_damaged"></string>
+    <string name="zip_password_encryption_note"></string>
+    <string name="in_progress"></string>
+    <string name="rename_failed"></string>
+    <string name="open_with_extract_mode_current"></string>
+    <string name="preset_fast"></string>
+    <string name="open_with_extract_mode_title"></string>
+    <string name="rar" translatable="false"></string>
+    <string name="multi_rename_action"></string>
+    <string name="conflict_skip"></string>
+    <string name="extract_anyway"></string>
+    <string name="tap_to_open_folder"></string>
+    <string name="items"></string>
+    <string name="multi_rename_step"></string>
+    <string name="multi_rename_pattern_hint"></string>
+    <string name="ongoing_process"></string>
+    <string name="shared_archive_action_title"></string>
+    <string name="open_with_ask_extract_path_title"></string>
+    <string name="update_mode_add_replace_desc"></string>
+    <string name="multi_rename_case_sensitive"></string>
+    <string name="expand_advanced_options_summary"></string>
+    <string name="search_directory"></string>
+    <string name="conflict_keep_both"></string>
+    <string name="delete_confirmation_title"></string>
+    <string name="item"></string>
+    <string name="share_url"></string>
+    <string name="update_mode_freshen_desc"></string>
+    <string name="extract_selected"></string>
+    <string name="open_with_ask_extract_path_summary"></string>
+    <string name="multi_rename_suffix"></string>
+    <string name="zip" translatable="false"></string>
+    <string name="invert_selection"></string>
+    <string name="multi_rename_error_duplicate"></string>
+    <string name="multi_rename_case_unchanged"></string>
+    <string name="create_tar_action"></string>
+    <string name="rename_success"></string>
+    <string name="create_zip_action"></string>
+    <string name="multi_rename_mode_pattern"></string>
+    <string name="extract_or_archive_title"></string>
+    <string name="enable_header_encryption"></string>
+    <string name="author_wirelessalien" translatable="false"></string>
+    <string name="preset_balanced"></string>
+    <string name="seven_z_too_many_volumes"></string>
+    <string name="password_encryption_note"></string>
+    <string name="md5" translatable="false"></string>
+    <string name="password_cannot_be_empty"></string>
+    <string name="lzma" translatable="false"></string>
+    <string name="multi_rename_case_label"></string>
+    <string name="create_zip_desc"></string>
+    <string name="extract_or_archive_message"></string>
+    <string name="operation_cancelled_all_skipped"></string>
+    <string name="send_intent_only_archive_title"></string>
+    <string name="undo"></string>
+    <string name="multi_rename_error_regex"></string>
+    <string name="update_mode_add_replace"></string>
+    <string name="send_intent_only_archive_summary"></string>
+    <string name="_7z" translatable="false"></string>
+    <string name="delete_confirmation_desc"></string>
+    <string name="select_folder"></string>
+    <string name="multi_rename_preview"></string>
+    <string name="archive_open_failed_encrypted"></string>
+    <string name="rename_error_invalid_chars"></string>
+    <string name="create_7z_action"></string>
+    <string name="external_intents_category"></string>
+    <string name="files_deleted_count"></string>
+    <string name="update_mode_update_add_desc"></string>
+    <string name="zip_limit_exceeded_message"></string>
+    <string name="zstd" translatable="false"></string>
+    <string name="multi_rename_keep_extension"></string>
+    <string name="enable_header_encryption_subtitle"></string>
+    <string name="gzip" translatable="false"></string>
+    <string name="multi_rename_find"></string>
+    <string name="shared_archive_action_ask"></string>
+    <string name="task_extracting"></string>
+    <string name="extract_to_current_folder"></string>
+    <string name="create_7z_desc"></string>
+    <string name="multi_rename_start"></string>
+    <string name="update_mode_synchronize"></string>
+    <string name="preset_store"></string>
+    <string name="task_archiving"></string>
+    <string name="expand"></string>
+    <string name="open_with_extract_mode_default"></string>
+    <string name="search_archive"></string>
+    <string name="expand_advanced_options"></string>
+    <string name="multi_rename_result_summary"></string>
+    <string name="new_archive"></string>
+    <string name="preset_maximum"></string>
+    <string name="multi_rename_use_regex"></string>
+    <string name="multi_rename_mode_replace"></string>
+    <string name="current_folder_unavailable"></string>
+    <string name="rename_error_empty"></string>
+    <string name="update_mode"></string>
+    <string name="create_tar_desc"></string>
+    <string name="split_to_volumes"></string>
+    <string name="extract_to_default_folder"></string>
+    <string name="app_name" translatable="false"></string>
+    <string name="selection_status_format"></string>
+    <string name="btn_open"></string>
+    <string name="password_required_for_header_encryption"></string>
+    <string name="choose_extract_location_title"></string>
+    <string name="multi_rename_case_upper"></string>
 </resources>
