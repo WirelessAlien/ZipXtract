@@ -185,4 +185,7 @@
         <item quantity="one">%d елемент</item>
         <item quantity="other">%d елемента</item>
     </plurals>
+    <string name="btn_close">Затвори</string>
+    <string name="conflict_dialog_title">Файлът вече съществува</string>
+    <string name="extract_action">Извлечи</string>
 </resources>
