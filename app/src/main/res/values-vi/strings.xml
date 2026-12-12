@@ -117,4 +117,7 @@
     <string name="crash_log">Nhật kí sự cố</string>
     <string name="select">Chọn</string>
     <string name="compression_settings">Thiết đặt nén</string>
+    <string name="btn_close">Đóng</string>
+    <string name="extract_action">Giải nén</string>
+    <string name="conflict_dialog_title">File đã tồn tại rồi</string>
 </resources>
