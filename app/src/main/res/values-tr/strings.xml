@@ -282,4 +282,5 @@
     <string name="update_mode_add_replace">Add and replace files</string>
     <string name="shared_archive_action_extract_auto">Otomatik olarak alıntı otomatik olarak</string>
     <string name="preset_balanced">Dengeli</string>
+    <string name="extract_action">Çıkar</string>
 </resources>
