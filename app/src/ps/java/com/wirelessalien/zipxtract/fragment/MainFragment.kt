@@ -472,6 +472,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             }
         }
 
+        checkAndShowBillingBottomSheet()
+
         updateCurrentPathChip()
 
         handleOpenWithIntent()
@@ -1203,6 +1205,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             permissions[Manifest.permission.READ_EXTERNAL_STORAGE] == true) {
             initRecyclerView()
             updateAdapterWithFullList()
+            checkAndShowBillingBottomSheet()
         } else {
             Toast.makeText(requireContext(),
                 getString(R.string.permission_denied), Toast.LENGTH_SHORT).show()
@@ -1239,6 +1242,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 // Permission granted
                 initRecyclerView()
                 updateAdapterWithFullList()
+                checkAndShowBillingBottomSheet()
             } else {
                 // Permission denied
                 Toast.makeText(requireContext(), getString(R.string.permission_denied), Toast.LENGTH_SHORT).show()
@@ -1249,10 +1253,30 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 // Permission granted
                 initRecyclerView()
                 updateAdapterWithFullList()
+                checkAndShowBillingBottomSheet()
             } else {
                 // Permission denied
                 Toast.makeText(requireContext(), getString(R.string.permission_denied), Toast.LENGTH_SHORT).show()
                 requireActivity().finish()
+            }
+        }
+    }
+
+    private fun checkAndShowBillingBottomSheet() {
+        val isFreeUser = sharedPreferences.getBoolean(
+            BillingBottomSheetFragment.PREF_USER_IS_FREE_USER,
+            false
+        )
+        val hasActivePurchase = sharedPreferences.getBoolean(
+            BillingBottomSheetFragment.PREF_USER_HAS_ACTIVE_PURCHASE,
+            false
+        )
+
+        if (checkStoragePermissions() && !isFreeUser && !hasActivePurchase) {
+            val fm = requireActivity().supportFragmentManager
+            if (fm.findFragmentByTag(BillingBottomSheetFragment.TAG) == null) {
+                val billingFragment = BillingBottomSheetFragment()
+                billingFragment.show(fm, BillingBottomSheetFragment.TAG)
             }
         }
     }
@@ -2453,7 +2477,9 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 } else {
                     basePath
                 }
-                updateCurrentPathChip()
+                checkAndShowBillingBottomSheet()
+
+        updateCurrentPathChip()
                 updateStorageInfo(currentPath!!)
                 startFileObserver()
                 currentQuery = null // Reset query to null when exiting search to avoid filtering

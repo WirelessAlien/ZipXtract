@@ -377,4 +377,21 @@
     <string name="extract_or_archive_message">What would you like to do with %1$s?\n\nTip: You can also use \"Open with\" from your file manager to extract archives directly.</string>
     <string name="extract_action">Extract</string>
     <string name="create_archive_action">Create Archive</string>
+
+    <!-- Billing & Support -->
+    <string name="get_premium">Get Premium</string>
+    <string name="get_premium_summary">Support ZipXtract development</string>
+    <string name="support_zipxtract_desc">ZipXtract is free and open-source software. If you find it useful, you can support its ongoing development with a one-time contribution.</string>
+    <string name="support_development">Support Development</string>
+    <string name="support_tier_desc">Choose a one-time contribution tier below. Every bit helps keep the app maintained and improved.</string>
+    <string name="pay_support">Support (%1$s)</string>
+    <string name="pay_support_unavailable">Loading prices…</string>
+    <string name="continue_for_free">Continue for Free</string>
+    <string name="continue_for_free_desc">ZipXtract is 100% free and open source, with no ads and no locked features. Any contribution is completely optional and only meant to help support development.</string>
+    <string name="refresh_purchase_status">Refresh Status</string>
+    <string name="purchase_canceled">Purchase canceled</string>
+    <string name="error_loading_data">Error loading billing data</string>
+    <string name="error2">Error: %1$s</string>
+    <string name="thank_you_for_your_support">Thank you for your support! Enjoy ZipXtract.</string>
+    <string name="payment_pending">Payment pending. Your transaction hasn\'t been completed yet.</string>
 </resources>

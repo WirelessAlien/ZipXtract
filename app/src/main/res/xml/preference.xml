@@ -87,6 +87,11 @@
     <PreferenceCategory>
 
         <Preference
+            android:key="key_get_premium"
+            android:title="@string/get_premium"
+            android:summary="@string/get_premium_summary"/>
+
+        <Preference
             android:key="key_about"
             android:title="@string/about"
             android:icon="@drawable/ic_info"/>
