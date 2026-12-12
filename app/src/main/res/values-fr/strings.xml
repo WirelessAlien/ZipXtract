@@ -303,5 +303,22 @@
     <string name="multi_rename_case_sensitive">Cas sensible</string>
     <string name="conflict_do_for_all">Faites pour tous</string>
     <string name="ongoing_process">Processus en cours</string>
-    <string name="current_folder_unavailable">Le dossier d\'archive ne peut être résolu à partir de l\'application source</string>
+    <string name="current_folder_unavailable"></string>
+    <string name="multi_rename_case_label"></string>
+    <string name="create_zip_desc"></string>
+    <string name="_7z" translatable="false"></string>
+    <string name="multi_rename_preview"></string>
+    <string name="zstd" translatable="false"></string>
+    <string name="gzip" translatable="false"></string>
+    <string name="task_extracting"></string>
+    <string name="conflict_dialog_title"></string>
+    <string name="multi_rename_start"></string>
+    <string name="preset_store"></string>
+    <string name="task_archiving"></string>
+    <string name="search_archive"></string>
+    <string name="multi_rename_result_summary"></string>
+    <string name="new_archive"></string>
+    <string name="preset_maximum"></string>
+    <string name="split_to_volumes"></string>
+    <string name="app_name" translatable="false"></string>
 </resources>
