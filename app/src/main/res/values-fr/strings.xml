@@ -190,4 +190,30 @@
         <item quantity="many">%d items</item>
         <item quantity="other">%d items</item>
     </plurals>
+    <string name="task_completed"></string>
+    <string name="conflict_dialog_message"></string>
+    <string name="bzip2" translatable="false"></string>
+    <string name="multi_rename_case_lower"></string>
+    <string name="show_donation" translatable="false"></string>
+    <string name="multi_rename_mode_add_case"></string>
+    <string name="change_unc" translatable="false"></string>
+    <string name="update_mode_update_add"></string>
+    <string name="sha1" translatable="false"></string>
+    <string name="sha256" translatable="false"></string>
+    <string name="xz" translatable="false"></string>
+    <string name="in_progress"></string>
+    <string name="rename_failed"></string>
+    <string name="rar" translatable="false"></string>
+    <string name="extract_anyway"></string>
+    <string name="multi_rename_pattern_hint"></string>
+    <string name="open_with_ask_extract_path_title"></string>
+    <string name="update_mode_freshen_desc"></string>
+    <string name="extract_selected"></string>
+    <string name="zip" translatable="false"></string>
+    <string name="multi_rename_error_duplicate"></string>
+    <string name="rename_success"></string>
+    <string name="author_wirelessalien" translatable="false"></string>
+    <string name="seven_z_too_many_volumes"></string>
+    <string name="md5" translatable="false"></string>
+    <string name="lzma" translatable="false"></string>
 </resources>
