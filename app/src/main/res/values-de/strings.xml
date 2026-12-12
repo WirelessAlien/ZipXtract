@@ -300,4 +300,6 @@
     <string name="extract_or_archive_title">Archives</string>
     <string name="extract_or_archive_message">Was möchten Sie mit %1$s machen?\n\nTIPP: Sie können auch \"Öffnen mit\" von Ihrem Dateimanager verwenden, um Archive direkt zu extrahieren.</string>
     <string name="create_archive_action">Archiv erstellen</string>
+    <string name="conflict_dialog_title">Datei existiert bereits</string>
+    <string name="extract_action">Entpacken</string>
 </resources>
