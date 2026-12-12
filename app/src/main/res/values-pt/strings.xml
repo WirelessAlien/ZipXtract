@@ -316,4 +316,6 @@
     <string name="rename_error_empty">Nome não pode ser vazio</string>
     <string name="item">item</string>
     <string name="task_completed">Concluído: %1$s</string>
+    <string name="conflict_dialog_title">Arquivo já existe</string>
+    <string name="extract_action">Extrair</string>
 </resources>
