@@ -184,4 +184,9 @@
     <string name="extract_archive_notification_name">Εξαίρεση Αρχείο</string>
     <string name="compress_archive_notification_name">Boo Archive Archive</string>
     <string name="update_archive_service">Update Archive</string>
+    <string name="extract_selected">Εξελεωμένο</string>
+    <string name="selection_status_format">%1$d %2$s · %3$s</string>
+    <string name="rename_error_exists">Ένα στοιχείο με αυτό το όνομα υπάρχει ήδη</string>
+    <string name="open_with_ask_extract_path_title">Ρωτήστε το φάκελο εξόρυξης κάθε φορά</string>
+    <string name="rename_new_name">Νέο όνομα</string>
 </resources>
