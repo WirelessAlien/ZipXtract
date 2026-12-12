@@ -314,4 +314,5 @@
     <string name="zip_creation_success"></string>
     <string name="extract_path_summary"></string>
     <string name="archive_path_summary"></string>
+    <string name="passwords_do_not_match"></string>
 </resources>
