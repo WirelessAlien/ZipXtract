@@ -306,4 +306,6 @@
     <string name="extract_or_archive_title">Архів Поділитися</string>
     <string name="extract_or_archive_message">Що б ви хотіли зробити з %1$s?\n\nПорада: Ви також можете використовувати \"Open with\" від вашого файлового менеджера для отримання архівів безпосередньо.</string>
     <string name="create_archive_action">Створення архіву</string>
+    <string name="conflict_dialog_title">Файл уже існує</string>
+    <string name="extract_action">Розпакувати</string>
 </resources>
