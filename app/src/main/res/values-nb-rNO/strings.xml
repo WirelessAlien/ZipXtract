@@ -2,7 +2,7 @@
 <resources>
     <string name="folder">Mappe</string>
     <string name="no_file_selected">Ingen fil valgt</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="create_zip">Pakk sammen ZIP</string>
     <string name="extract">Pakk ut</string>
     <string name="donate">Doner</string>
