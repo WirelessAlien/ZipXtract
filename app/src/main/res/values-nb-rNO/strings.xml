@@ -215,7 +215,7 @@
     <string name="select_files"></string>
     <string name="rename_error_invalid_chars"></string>
     <string name="background"></string>
-    <string name="extract_action"></string>
+    <string name="extract_action">Pakk ut</string>
     <string name="copy_to"></string>
     <string name="create_7z_action"></string>
     <string name="encryption_strength"></string>
