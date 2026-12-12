@@ -9,12 +9,8 @@
     <string name="extract">Extraer</string>
     <string name="donate">Donar</string>
     <string name="copied_to_clipboard">Copiado al portapapeles</string>
-    <string name="settings_info_text">El método de cifrado predeterminado para los archivos es AES, que proporciona un alto nivel de seguridad. Sin embargo, ten en cuenta que el cifrado AES puede llevar mucho tiempo, sobre todo en dispositivos de gama baja.
-\n
-\nPara usuarios con dispositivos menos potentes, se puede utilizar una alternativa como ZIP_STANDARD. Sin embargo, ten en cuenta que este método no ofrece el mismo nivel de seguridad que AES.
-\n
-\nSi la seguridad es su principal preocupación, le recomendamos encarecidamente que utilice AES a pesar de su mayor tiempo de procesamiento.</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="settings_info_text">El método de cifrado predeterminado para los archivos es AES, que proporciona un alto nivel de seguridad. Sin embargo, ten en cuenta que el cifrado AES puede llevar mucho tiempo, sobre todo en dispositivos de gama baja. \n \nPara usuarios con dispositivos menos potentes, se puede utilizar una alternativa como ZIP_STANDARD. Sin embargo, ten en cuenta que este método no ofrece el mismo nivel de seguridad que AES. \n \nSi la seguridad es su principal preocupación, le recomendamos encarecidamente que utilice AES a pesar de su mayor tiempo de procesamiento.</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="no_password">Sin contraseña</string>
     <string name="ok">De acuerdo</string>
     <string name="cancel">Cancelar</string>
