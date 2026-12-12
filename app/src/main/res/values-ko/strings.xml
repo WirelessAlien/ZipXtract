@@ -183,4 +183,27 @@
     <plurals name="folder_items">
         <item quantity="other">%d개 항목</item>
     </plurals>
+    <string name="zip_password_encryption_note">가장 강한 보호를 위해 AES-256을 선택, 이는 양자 컴퓨터에 저항. 비밀번호는 약점입니다. 긴 패스phrase (최소 6 임의 단어 또는 16 + 문자)를 사용하고 재사용하지 마십시오. 7-Zip과 같은 다른 앱이 아카이브를 열 수 있도록 영어 문자, 숫자 및 일반 기호 만 사용하십시오.</string>
+    <string name="enable_header_encryption_subtitle">파일 이름 및 디렉토리 구조 암호화</string>
+    <string name="create_7z_action">7z 만들기</string>
+    <string name="task_completed">완료: %1$s</string>
+    <string name="invert_selection">연락처</string>
+    <string name="delete_confirmation_desc">이 작업은 영구적으로 선택한 항목을 삭제합니다.(s).</string>
+    <string name="operation_cancelled_all_skipped">운영 취소: 모든 파일 건너뛰기</string>
+    <string name="advanced_settings">고급 설정</string>
+    <string name="multi_rename_mode_pattern">제품 정보</string>
+    <string name="multi_rename_find">제품정보</string>
+    <string name="multi_rename_case_label">제품정보</string>
+    <string name="multi_rename_action">이름 (%1$d)</string>
+    <string name="extract_anyway">추출 Anyway</string>
+    <string name="update_mode_add_replace_desc">새 파일을 추가하고 같은 경로로 파일을 교체</string>
+    <string name="password_cannot_be_empty">비밀번호</string>
+    <string name="open_with_extract_mode_default">기본 추출 폴더 사용</string>
+    <string name="shared_archive_action_ask">추출 또는 아카이브 여부를 묻는</string>
+    <string name="current_folder_unavailable">아카이브 폴더는 소스 앱에서 해결할 수 없습니다</string>
+    <string name="rename_success">이름 %1$s</string>
+    <string name="zip_limit_exceeded_title">아카이브 제한 Exceed</string>
+    <string name="update_mode_update_add_desc">새 파일을 추가하고 아카이브에서 만 오래된 파일을 대체</string>
+    <string name="update_mode_freshen_desc">아카이브에 이미 존재하는 파일만 대체합니다</string>
+    <string name="create_7z_desc">높은 압축, 헤더 암호화</string>
 </resources>
