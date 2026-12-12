@@ -302,4 +302,7 @@
     <string name="choose_extract_location_title">المجند المختار</string>
     <string name="external_intents_category">افتح الباب</string>
     <string name="multi_rename_mode_add_case">إضافة/حالة</string>
+    <string name="btn_close">إغلاق</string>
+    <string name="extract_action">استخراج</string>
+    <string name="conflict_dialog_title">الملف موجود بالفعل</string>
 </resources>
