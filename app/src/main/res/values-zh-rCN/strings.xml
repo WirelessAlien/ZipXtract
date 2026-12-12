@@ -74,8 +74,8 @@
     <string name="close">关闭</string>
     <string name="extract_path">解压文件的文件夹</string>
     <string name="archive_path">压缩文件的文件夹</string>
-    <string name="archive_path_summary">修改默认解压目录。\n默认为“上级目录”</string>
-    <string name="extract_path_summary">修改默认解压目录。\n默认为“上级目录”或内部存储空间/ZipXtract（针对通过“打开方式”菜单中解压的压缩文件）</string>
+    <string name="archive_path_summary">选择在哪里保存创建的压缩包。\n默认：上级目录（长按以重置）</string>
+    <string name="extract_path_summary">选择在哪里保存解压的文件。\n默认：上级目录，对于通过“打开方式”菜单解压的文件默认保存在内部存储空间/ZipXtract（长按以重置）</string>
     <string name="compression_success">压缩成功</string>
     <string name="tar_creation_success">TAR 压缩文件创建成功</string>
     <string name="file_deleted">已删除</string>
@@ -214,7 +214,7 @@
     <string name="xz" translatable="false"></string>
     <string name="archive_damaged">档案遭到破坏或腐败。 无.</string>
     <string name="zip_password_encryption_note">最为强大的保护选择AES-256, 认为这不利于硬质计算机。 你的口号是软弱的:使用长效法(至少6个随机字或16个+字体),不重复使用。 只使用英文字母、数字和通用符号,以便其他像7-Zip这样的数据能够打开档案.</string>
-    <string name="in_progress">A. 进展</string>
+    <string name="in_progress">进行中…</string>
     <string name="rename_failed">未能改名</string>
     <string name="open_with_extract_mode_current">2. 使用与档案相同的文件</string>
     <string name="preset_fast">快速</string>
@@ -241,7 +241,7 @@
     <string name="update_mode_freshen_desc">替换档案中已经存在的旧档案</string>
     <string name="extract_selected">摘录</string>
     <string name="open_with_ask_extract_path_summary">在外部开放档案时,宜选择现有文件夹或另一文件夹</string>
-    <string name="multi_rename_suffix">Suffix</string>
+    <string name="multi_rename_suffix">后缀</string>
     <string name="zip" translatable="false"></string>
     <string name="invert_selection">无意甄选</string>
     <string name="multi_rename_error_duplicate">甄选中的重复目标名称</string>
@@ -264,7 +264,7 @@
     <string name="extract_or_archive_message">你们希望与%1$s做些什么?\n\n提普:你还可以从档案管理员那里直接提取档案.</string>
     <string name="operation_cancelled_all_skipped">取消的行动:所有文件都经过微调</string>
     <string name="send_intent_only_archive_title">共享档案</string>
-    <string name="undo">Undo</string>
+    <string name="undo">撤销</string>
     <string name="btn_close"></string>
     <string name="multi_rename_error_regex">无效的经常表达</string>
     <string name="update_mode_add_replace">文件的添加和替换</string>
@@ -285,7 +285,7 @@
     <string name="multi_rename_keep_extension">保存档案</string>
     <string name="enable_header_encryption_subtitle">加密档案名称和目录结构</string>
     <string name="gzip" translatable="false"></string>
-    <string name="multi_rename_find">Find</string>
+    <string name="multi_rename_find">查找</string>
     <string name="shared_archive_action_ask">是否提取或存档</string>
     <string name="task_extracting">摘录:%1$s</string>
     <string name="conflict_dialog_title"></string>
@@ -311,7 +311,7 @@
     <string name="split_to_volumes">卷序</string>
     <string name="extract_to_default_folder">过失取证夹</string>
     <string name="app_name" translatable="false"></string>
-    <string name="selection_status_format">%1$d %2$s</string>
+    <string name="selection_status_format">%1$d %2$s • %3$s</string>
     <string name="btn_open">开放</string>
     <string name="password_required_for_header_encryption">头盔加密需要密码</string>
     <string name="choose_extract_location_title">Cho 摘取</string>
