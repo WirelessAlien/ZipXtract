@@ -301,4 +301,6 @@
     <string name="update_mode_synchronize">Sincronizzare i file</string>
     <string name="rename_success">Rinominato a %1$s</string>
     <string name="items">articolo</string>
+    <string name="conflict_dialog_title">Il file esiste già</string>
+    <string name="extract_action">Estrai</string>
 </resources>
