@@ -185,4 +185,8 @@
         <item quantity="one">%d öğe</item>
         <item quantity="other">%d öğe</item>
     </plurals>
+    <string name="conflict_dialog_title">Dosya zaten var</string>
+    <string name="multi_rename_replace">Değişimle</string>
+    <string name="zip_limit_exceeded_title">Archive Limit Exceeded</string>
+    <string name="select_folder">Klasörü seçin..</string>
 </resources>
