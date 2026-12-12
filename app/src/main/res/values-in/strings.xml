@@ -3,7 +3,7 @@
     <string name="create_zip">Arsip ZIP</string>
     <string name="folder">Folder</string>
     <string name="donate">Donasi</string>
-    <string name="liberapay">Liberapay</string>
+    <string name="liberapay" translatable="false">Liberapay</string>
     <string name="solid_compression">Kompresi Solid</string>
     <string name="max_available_thread">0 untuk thread maksimum yang tersedia</string>
     <string name="compress_sevenz">Arsip 7z</string>
