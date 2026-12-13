@@ -43,6 +43,7 @@ import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFI
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.model.DirectoryInfo
@@ -78,6 +79,16 @@ class ExtractCsArchiveService : Service() {
 
     private var extractionJob: Job? = null
     private var currentTaskId: Long? = null
+    private val progressReporter = ExtractionProgressReporter(
+        onNotify = { progress ->
+            val notification = createNotification(progress)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.notify(NOTIFICATION_ID, notification)
+        },
+        onEmit = { progress, currentFile ->
+            EventBus.emit(AppEvent.ExtractionProgress(progress, currentTaskId, currentFile))
+        }
+    )
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -104,6 +115,7 @@ class ExtractCsArchiveService : Service() {
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
+        progressReporter.reset()
 
         if (jobId == null) {
             stopSelf(startId)
@@ -270,6 +282,7 @@ class ExtractCsArchiveService : Service() {
                         return
                     }
                     val outputFile = File(destinationDir, entry.name)
+                    progressReporter.onFileStarted(entry.name)
                     val canonicalFilePath = outputFile.canonicalPath
                     if (!canonicalFilePath.startsWith(canonicalDirPath + File.separator) && canonicalFilePath != canonicalDirPath) {
                         throw IOException("Zip Slip detected: ${entry.name}")
@@ -326,19 +339,8 @@ class ExtractCsArchiveService : Service() {
         }
     }
 
-    private var lastNotifyTime = 0L
-
     private fun updateProgress(progress: Int) {
-        val currentTime = System.currentTimeMillis()
-        if (currentTime - lastNotifyTime >= 500 || progress == 100 || progress == 0) {
-            lastNotifyTime = currentTime
-            
-            val notification = createNotification(progress)
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager.notify(NOTIFICATION_ID, notification)
-
-            EventBus.emit(AppEvent.ExtractionProgress(progress, currentTaskId))
-        }
+        progressReporter.onProgress(progress)
     }
 
     private fun showCompletionNotification(destination: File) {

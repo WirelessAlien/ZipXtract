@@ -160,6 +160,13 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
                     binding.ongoingTaskProgress.text = if (task.progress == 100) "100%" else getString(R.string.in_progress)
                 }
 
+                if (!task.currentFile.isNullOrBlank()) {
+                    binding.ongoingCurrentFile.visibility = View.VISIBLE
+                    binding.ongoingCurrentFile.text = task.currentFile
+                } else {
+                    binding.ongoingCurrentFile.visibility = View.GONE
+                }
+
                 binding.btnOngoingCancel.visibility = View.VISIBLE
                 binding.btnOngoingCancel.text = getString(R.string.cancel)
                 binding.btnOngoingCancel.setOnClickListener {
@@ -198,6 +205,7 @@ class NewArchiveBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 binding.ongoingCircularProgress.isIndeterminate = false
                 binding.ongoingCircularProgress.progress = 100
                 binding.ongoingTaskProgress.text = getString(R.string.tap_to_open_folder)
+                binding.ongoingCurrentFile.visibility = View.GONE
 
                 binding.btnOngoingCancel.visibility = View.VISIBLE
                 binding.btnOngoingCancel.text = getString(R.string.btn_close)

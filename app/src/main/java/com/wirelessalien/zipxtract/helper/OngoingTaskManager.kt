@@ -41,7 +41,8 @@ data class OngoingTask(
     val status: TaskStatus = TaskStatus.RUNNING,
     val outputDir: String? = null,
     val errorMessage: String? = null,
-    val id: Long = 0L
+    val id: Long = 0L,
+    val currentFile: String? = null
 )
 
 object OngoingTaskManager {
@@ -61,7 +62,7 @@ object OngoingTaskManager {
     internal fun handleEvent(event: AppEvent) {
         when (event) {
             is AppEvent.ExtractionProgress -> {
-                updateProgress(TaskType.EXTRACTION, event.progress, event.taskId)
+                updateProgress(TaskType.EXTRACTION, event.progress, event.taskId, event.currentFile)
             }
             is AppEvent.ArchiveProgress -> {
                 updateProgress(TaskType.ARCHIVE, event.progress, event.taskId)
@@ -109,10 +110,13 @@ object OngoingTaskManager {
     }
 
     @Synchronized
-    private fun updateProgress(type: TaskType, progress: Int, taskId: Long?) {
+    private fun updateProgress(type: TaskType, progress: Int, taskId: Long?, currentFile: String? = null) {
         val current = _currentTask.value ?: return
         if (current.status == TaskStatus.RUNNING && current.type == type && taskId == current.id) {
-            _currentTask.value = current.copy(progress = progress)
+            _currentTask.value = current.copy(
+                progress = progress,
+                currentFile = currentFile ?: current.currentFile
+            )
         }
     }
 
@@ -123,7 +127,8 @@ object OngoingTaskManager {
             _currentTask.value = current.copy(
                 progress = 100,
                 status = TaskStatus.COMPLETED,
-                outputDir = outputDir ?: current.outputDir
+                outputDir = outputDir ?: current.outputDir,
+                currentFile = null
             )
         }
     }

@@ -25,7 +25,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 sealed class AppEvent {
     abstract val taskId: Long?
 
-    data class ExtractionProgress(val progress: Int, override val taskId: Long? = null) : AppEvent()
+    data class ExtractionProgress(
+        val progress: Int,
+        override val taskId: Long? = null,
+        val currentFile: String? = null
+    ) : AppEvent()
     data class ExtractionComplete(val dirPath: String, override val taskId: Long? = null) : AppEvent()
     data class ExtractionError(val errorMessage: String, override val taskId: Long? = null) : AppEvent()
     data class ExtractionCancelled(override val taskId: Long? = null) : AppEvent()

@@ -81,6 +81,7 @@ import com.wirelessalien.zipxtract.databinding.PasswordInputDialogBinding
 import com.wirelessalien.zipxtract.databinding.ProgressDialogExtractBinding
 import com.wirelessalien.zipxtract.helper.ChecksumUtils
 import com.wirelessalien.zipxtract.helper.EncryptionCheckHelper
+import com.wirelessalien.zipxtract.helper.ExtractionProgressDialogController
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.PathUtils
@@ -129,9 +130,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         "lzma",
         "sz"
     )
-    private lateinit var eProgressDialog: AlertDialog
-    private lateinit var progressText: TextView
-    private lateinit var eProgressBar: LinearProgressIndicator
+    private lateinit var eProgressDialogController: ExtractionProgressDialogController
     private val coroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var searchJob: Job? = null
 
@@ -218,7 +217,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                     is AppEvent.ExtractionComplete -> {
                         HapticHelper.performConfirm(binding.root)
                         binding.linearProgressBar.visibility = View.GONE
-                        eProgressDialog.dismiss()
+                        eProgressDialogController.dismiss()
                         val dirPath = event.dirPath
 
                         if (dirPath.isNotEmpty()) {
@@ -241,32 +240,29 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                     }
                     is AppEvent.ExtractionError -> {
                         binding.linearProgressBar.visibility = View.GONE
-                        eProgressDialog.dismiss()
+                        eProgressDialogController.dismiss()
                         Toast.makeText(requireContext(), event.errorMessage, Toast.LENGTH_SHORT).show()
                     }
                     is AppEvent.ExtractionCancelled -> {
                         binding.linearProgressBar.visibility = View.GONE
-                        eProgressDialog.dismiss()
+                        eProgressDialogController.dismiss()
                     }
                     is AppEvent.ExtractionLimitExceeded -> {
                         binding.linearProgressBar.visibility = View.GONE
-                        eProgressDialog.dismiss()
+                        eProgressDialogController.dismiss()
                         ZipLimitOverrideHelper.showOverrideDialog(
                             context = requireContext(),
                             fileOperationsDao = fileOperationsDao,
                             event = event,
                             onRetryStarted = {
-                                eProgressBar.progress = 0
-                                progressText.text = getString(R.string.extracting_progress, 0)
-                                eProgressDialog.show()
+                                eProgressDialogController.showNew(getString(R.string.extracting_progress, 0))
                             }
                         )
                     }
                     is AppEvent.ExtractionProgress -> {
                         val progress = event.progress
                         updateProgressBar(progress)
-                        eProgressBar.progress = progress
-                        progressText.text = getString(R.string.extracting_progress, progress)
+                        eProgressDialogController.updateProgress(progress, event.currentFile)
                     }
                     else -> {}
                 }
@@ -481,23 +477,18 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     }
 
     private fun extractProgressDialog() {
-        val binding = ProgressDialogExtractBinding.inflate(layoutInflater)
-        eProgressBar = binding.progressBar
-        progressText = binding.progressText
+        eProgressDialogController = ExtractionProgressDialogController(
+            context = requireContext(),
+            layoutInflater = layoutInflater,
+            onCancel = {
+                cancelAllServices()
+                eProgressDialogController.dismiss()
+            }
+        )
+    }
 
-        binding.backgroundButton.setOnClickListener {
-            eProgressDialog.dismiss()
-        }
-
-        binding.cancelButton.setOnClickListener {
-            cancelAllServices()
-            eProgressDialog.dismiss()
-        }
-
-        eProgressDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
-            .setView(binding.root)
-            .setCancelable(false)
-            .create()
+    private fun showExtractionProgressDialog() {
+        eProgressDialogController.showNew()
     }
 
     private fun cancelAllServices() {
@@ -856,7 +847,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
     private fun startExtractionService(file: String, password: String?, destinationPath: String?) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialog.show()
+        showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
@@ -869,7 +860,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
     private fun startExtractionCsService(file: String, destinationPath: String?) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialog.show()
+        showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractCsArchiveService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
@@ -881,7 +872,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
     private fun startRarExtractionService(file: String, password: String?, destinationPath: String?) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialog.show()
+        showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractRarService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
@@ -894,7 +885,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
     private fun startMulti7zExtractionService(file: String, password: String?, destinationPath: String?) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialog.show()
+        showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractMultipart7zService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
@@ -907,7 +898,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
     private fun startMultiZipExtractionService(file: String, password: String?, destinationPath: String?) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialog.show()
+        showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractMultipartZipService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)

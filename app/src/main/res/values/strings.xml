@@ -394,4 +394,7 @@
     <string name="error2">Error: %1$s</string>
     <string name="thank_you_for_your_support">Thank you for your support! Enjoy ZipXtract.</string>
     <string name="payment_pending">Payment pending. Your transaction hasn\'t been completed yet.</string>
+    <string name="show_details">Show details</string>
+    <string name="hide_details">Hide details</string>
+    <string name="waiting_for_files">Preparing files…</string>
 </resources>
