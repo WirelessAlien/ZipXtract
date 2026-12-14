@@ -186,7 +186,7 @@
         <item quantity="many">%d elementi</item>
         <item quantity="other">%d elementi</item>
     </plurals>
-    <string name="password_encryption_note">Gli archivi utilizzano AES-256, che è considerato resistente ai computer quantici. La tua password è il punto debole: usare un passphrase lungo (almeno 6 parole casuali o 16+ caratteri) e non riutilizzarlo.</string>
+    <string name="password_encryption_note">Gli archivi utilizzano AES-256, che è considerato resistente ai computer quantici. La tua password è il punto debole: usa un passphrase lungo (almeno 6 parole casuali o 16+ caratteri) e non riutilizzarlo.</string>
     <string name="extract_selected">Estratto selezionato</string>
     <string name="enable_header_encryption">Abilitare la crittografia dell\'intestazione</string>
     <string name="new_archive">Nuovo archivio</string>
@@ -268,7 +268,7 @@
     <string name="current_folder_unavailable">La cartella dell\'archivio non potrebbe essere risolta dall\'app sorgente</string>
     <string name="zip_limit_exceeded_message">%1$s\n\nL\'estrazione di questo archivio può consumare stoccaggio eccessivo o risorse. Vuoi estrarre comunque?</string>
     <string name="conflict_replace">Sostituire</string>
-    <string name="zip_password_encryption_note">Per la protezione più forte scegliere AES-256, che è considerato resistente ai computer quantici. La tua password è il punto debole: usare un passphrase lungo (almeno 6 parole casuali o 16+ caratteri) e non riutilizzarlo. Utilizzare solo lettere, cifre e simboli comuni in modo che altre applicazioni come 7-Zip possono aprire l\'archivio.</string>
+    <string name="zip_password_encryption_note">Per la protezione massima scegli AES-256, che è considerato resistente ai computer quantici. La tua password è il punto debole: usare un passphrase lungo (almeno 6 parole casuali o 16+ caratteri) e non riutilizzarlo. Utilizza solo lettere, cifre e simboli comuni in modo che altre applicazioni come 7-Zip possono aprire l\'archivio.</string>
     <string name="update_mode_update_add_desc">Aggiunge nuovi file e sostituisce solo i file più vecchi nell\'archivio</string>
     <string name="multi_rename_case_upper">PERCORSO</string>
     <string name="multi_rename_result_partial">Rinominato %1$d, fallito %2$d</string>
