@@ -186,26 +186,25 @@ object ExtractionSupport {
             isDirCache.getOrPut(name) { file.isDirectory }
     }
 
-    /**
-     * Scans archive entries against [destinationDir] before writing any files.
-     * Detects both file collisions and file-vs-directory type mismatches.
-     * Uses a lazy per-directory listing cache so non-existent subtrees require zero filesystem syscalls.
-     */
-    fun scanEntryConflicts(
-        destinationDir: File,
-        entries: Sequence<Pair<String, Boolean>>,
-        archiveName: String? = null
-    ): ConflictScanResult {
-        val rootFiles = destinationDir.listFiles()
-        if (rootFiles == null || rootFiles.isEmpty()) {
-            return ConflictScanResult(0, false, null)
+    private class CachedDirTree(private val destinationDir: File) {
+        private val dirCache = HashMap<String, DirListing?>()
+        private var dstCanonical: String = ""
+        private var safeDstPrefix: String = ""
+        val isEmptyRoot: Boolean
+
+        init {
+            val rootFiles = destinationDir.listFiles()
+            if (rootFiles == null || rootFiles.isEmpty()) {
+                isEmptyRoot = true
+            } else {
+                isEmptyRoot = false
+                dstCanonical = destinationDir.canonicalPath
+                safeDstPrefix = if (dstCanonical.endsWith(File.separator)) dstCanonical else dstCanonical + File.separator
+                dirCache[""] = buildListing(destinationDir, rootFiles)
+            }
         }
 
-        val dstCanonical = destinationDir.canonicalPath
-        val safeDstPrefix = if (dstCanonical.endsWith(File.separator)) dstCanonical else dstCanonical + File.separator
-        val dirCache = HashMap<String, DirListing?>()
-
-        fun buildListing(dir: File, files: Array<File>): DirListing {
+        private fun buildListing(dir: File, files: Array<File>): DirListing {
             val exact = HashMap<String, File>(files.size * 2)
             val lower = HashMap<String, File>(files.size * 2)
             for (f in files) {
@@ -215,8 +214,6 @@ object ExtractionSupport {
             }
             return DirListing(dir, exact, lower)
         }
-
-        dirCache[""] = buildListing(destinationDir, rootFiles)
 
         fun getListing(relDir: String, dirFile: File): DirListing? {
             if (dirCache.containsKey(relDir)) {
@@ -238,6 +235,57 @@ object ExtractionSupport {
             return listing
         }
 
+        /**
+         * Looks up [cleanPath] in the cached directory tree.
+         * Returns `null` if [cleanPath] has no existing target and no file ancestor.
+         * Returns `(isAncestorMismatch, existingIsDir)` when a file ancestor or existing leaf is found.
+         */
+        fun probe(cleanPath: String): Pair<Boolean, Boolean>? {
+            if (isEmptyRoot) return null
+            var parentRel = ""
+            var parentFile = destinationDir
+            var start = 0
+            val len = cleanPath.length
+            while (start < len) {
+                val slash = cleanPath.indexOf('/', start)
+                val end = if (slash == -1) len else slash
+                val seg = cleanPath.substring(start, end)
+                val isLeaf = slash == -1
+
+                val listing = getListing(parentRel, parentFile) ?: return null
+                val existing = listing.resolve(seg) ?: return null
+                val existingIsDir = listing.isDirectory(seg, existing)
+
+                if (!isLeaf) {
+                    if (!existingIsDir) {
+                        return true to false
+                    }
+                    parentRel = if (parentRel.isEmpty()) seg else "$parentRel/$seg"
+                    parentFile = existing
+                    start = end + 1
+                } else {
+                    return false to existingIsDir
+                }
+            }
+            return null
+        }
+    }
+
+    /**
+     * Scans archive entries against [destinationDir] before writing any files.
+     * Detects both file collisions and file-vs-directory type mismatches.
+     * Uses a lazy per-directory listing cache so non-existent subtrees require zero filesystem syscalls.
+     */
+    fun scanEntryConflicts(
+        destinationDir: File,
+        entries: Sequence<Pair<String, Boolean>>,
+        archiveName: String? = null
+    ): ConflictScanResult {
+        val tree = CachedDirTree(destinationDir)
+        if (tree.isEmptyRoot) {
+            return ConflictScanResult(0, false, null)
+        }
+
         var conflictCount = 0
         var hasTypeMismatch = false
         var firstMismatchPath: String? = null
@@ -254,47 +302,108 @@ object ExtractionSupport {
             }
             if (cleanPath.isEmpty()) continue
 
-            var parentRel = ""
-            var parentFile = destinationDir
-            var start = 0
-            val len = cleanPath.length
-            while (start < len) {
-                val slash = cleanPath.indexOf('/', start)
-                val end = if (slash == -1) len else slash
-                val seg = cleanPath.substring(start, end)
-                val isLeaf = slash == -1
-
-                val listing = getListing(parentRel, parentFile) ?: break
-                val existing = listing.resolve(seg) ?: break
-                val existingIsDir = listing.isDirectory(seg, existing)
-
-                if (!isLeaf) {
-                    if (!existingIsDir) {
-                        conflictCount++
-                        hasTypeMismatch = true
-                        if (firstMismatchPath == null) firstMismatchPath = cleanPath
-                        break
-                    }
-                    parentRel = if (parentRel.isEmpty()) seg else "$parentRel/$seg"
-                    parentFile = existing
-                    start = end + 1
-                } else {
-                    if (!isDir) {
-                        conflictCount++
-                        if (existingIsDir) {
-                            hasTypeMismatch = true
-                            if (firstMismatchPath == null) firstMismatchPath = cleanPath
-                        }
-                    } else if (!existingIsDir) {
-                        conflictCount++
-                        hasTypeMismatch = true
-                        if (firstMismatchPath == null) firstMismatchPath = cleanPath
-                    }
-                    break
+            val hit = tree.probe(cleanPath) ?: continue
+            val (isAncestorMismatch, existingIsDir) = hit
+            if (isAncestorMismatch) {
+                conflictCount++
+                hasTypeMismatch = true
+                if (firstMismatchPath == null) firstMismatchPath = cleanPath
+            } else if (!isDir) {
+                conflictCount++
+                if (existingIsDir) {
+                    hasTypeMismatch = true
+                    if (firstMismatchPath == null) firstMismatchPath = cleanPath
                 }
+            } else if (!existingIsDir) {
+                conflictCount++
+                hasTypeMismatch = true
+                if (firstMismatchPath == null) firstMismatchPath = cleanPath
             }
         }
         return ConflictScanResult(conflictCount, hasTypeMismatch, firstMismatchPath)
+    }
+
+    /**
+     * Batch-friendly target resolver backed by a lazy directory-listing cache.
+     * Matches [resolveEntryTarget] semantics without per-entry filesystem syscalls on non-existent paths.
+     */
+    class CachedEntryResolver(
+        private val destinationDir: File,
+        private val policy: ExtractConflictPolicy
+    ) {
+        private val tree = CachedDirTree(destinationDir)
+        val renamedDirs = mutableMapOf<String, String>()
+
+        fun resolve(rawRelativePath: String, isDir: Boolean): File? {
+            val cleanPath = try {
+                FileUtils.sanitizeRelativePath(rawRelativePath).replace('\\', '/')
+            } catch (_: SecurityException) {
+                return null
+            }
+            if (cleanPath.isEmpty()) {
+                return if (isDir) destinationDir else null
+            }
+
+            val effectivePath = rewriteWithRenamedDirs(cleanPath, renamedDirs)
+            val hit = tree.probe(effectivePath)
+            if (hit == null) {
+                return File(destinationDir, effectivePath)
+            }
+
+            val (ancestorMismatch, existingIsDir) = hit
+            var target = File(destinationDir, effectivePath)
+            if (ancestorMismatch) {
+                when (policy) {
+                    ExtractConflictPolicy.REPLACE, ExtractConflictPolicy.ASK -> throw TypeMismatchException(cleanPath)
+                    ExtractConflictPolicy.SKIP -> return null
+                    ExtractConflictPolicy.KEEP_BOTH -> {
+                        val remapped = remapBlockedAncestor(destinationDir, cleanPath, effectivePath, renamedDirs)
+                        target = File(destinationDir, remapped)
+                        return if (!target.exists()) target else {
+                            if (isDir) {
+                                if (target.isFile) {
+                                    val parent = target.parentFile ?: destinationDir
+                                    val uniqueDir = FileUtils.getUniqueDestinationFile(parent, target.name, isDirectory = true)
+                                    renamedDirs[cleanPath] = uniqueDir.relativeTo(destinationDir).path.replace('\\', '/')
+                                    uniqueDir
+                                } else target
+                            } else {
+                                FileUtils.getUniqueDestinationFile(target.parentFile ?: destinationDir, target.name, isDirectory = false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            return when (policy) {
+                ExtractConflictPolicy.REPLACE, ExtractConflictPolicy.ASK -> {
+                    if (existingIsDir != isDir) throw TypeMismatchException(cleanPath)
+                    target
+                }
+                ExtractConflictPolicy.SKIP -> {
+                    if (isDir) {
+                        if (!existingIsDir) null else target
+                    } else {
+                        null
+                    }
+                }
+                ExtractConflictPolicy.KEEP_BOTH -> {
+                    if (isDir) {
+                        if (!existingIsDir) {
+                            val parent = target.parentFile ?: destinationDir
+                            val uniqueDir = FileUtils.getUniqueDestinationFile(parent, target.name, isDirectory = true)
+                            renamedDirs[cleanPath] = uniqueDir.relativeTo(destinationDir).path.replace('\\', '/')
+                            uniqueDir
+                        } else {
+                            target
+                        }
+                    } else {
+                        val parent = target.parentFile ?: destinationDir
+                        FileUtils.getUniqueDestinationFile(parent, target.name, isDirectory = false)
+                    }
+                }
+            }
+        }
     }
 
     /**

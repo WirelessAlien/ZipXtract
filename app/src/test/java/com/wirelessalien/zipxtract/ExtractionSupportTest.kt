@@ -285,5 +285,29 @@ class ExtractionSupportTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun cachedEntryResolverMatchesResolveEntryTargetForLargeArchives() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-cached-resolver").toFile()
+        try {
+            File(root, "doc.txt").writeText("old")
+            File(root, "blocked").writeText("blocker")
+
+            val skipResolver = ExtractionSupport.CachedEntryResolver(root, ExtractConflictPolicy.SKIP)
+            assertNull(skipResolver.resolve("doc.txt", false))
+            assertNull(skipResolver.resolve("blocked/child.txt", false))
+            assertEquals(File(root, "fresh.txt"), skipResolver.resolve("fresh.txt", false))
+
+            val keepResolver = ExtractionSupport.CachedEntryResolver(root, ExtractConflictPolicy.KEEP_BOTH)
+            assertEquals("doc (1).txt", keepResolver.resolve("doc.txt", false)?.name)
+            assertEquals(File(root, "blocked (1)/child.txt"), keepResolver.resolve("blocked/child.txt", false))
+            for (i in 0 until 50_000) {
+                val resolved = skipResolver.resolve("bundle/dir_${i / 100}/file_$i.txt", false)
+                assertEquals("file_$i.txt", resolved?.name)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
 

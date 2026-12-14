@@ -1446,11 +1446,11 @@ class ExtractArchiveService : Service() {
                 }
                 validateZipEntries(headersToExtract, finalDestinationDir, bypassLimits = bypassZipLimits)
                 finalDestinationDir.mkdirs()
-                val renamedDirs = mutableMapOf<String, String>()
+                val resolver = if (!createSubfolder) ExtractionSupport.CachedEntryResolver(finalDestinationDir, conflictPolicy) else null
                 var anyRenamed = false
                 val pairs = headersToExtract.mapNotNull { header ->
-                    val target = if (!createSubfolder) {
-                        ExtractionSupport.resolveEntryTarget(finalDestinationDir, header.fileName, header.isDirectory, conflictPolicy, renamedDirs)
+                    val target = if (resolver != null) {
+                        resolver.resolve(header.fileName, header.isDirectory)
                     } else {
                         File(finalDestinationDir, header.fileName)
                     } ?: return@mapNotNull null
@@ -1480,82 +1480,160 @@ class ExtractArchiveService : Service() {
                 }
             }
             var cancelledInLoop = false
+            var streamCompleted = false
             if (!useExtractAll && resolvedPairs != null) {
                 val totalUncompressedSize = resolvedPairs.sumOf { it.first.uncompressedSize.coerceAtLeast(0L) }
                 var cumulativeBytesWritten = 0L
                 var lastProgress = -1
-                val runSync = resolvedPairs.size > 100
-                if (runSync) {
-                    zipFile.isRunInThread = false
-                }
-                var lastUiUpdateMs = 0L
-                for ((index, pair) in resolvedPairs.withIndex()) {
-                    if (extractionJob?.isActive == false) {
-                        zipFile.progressMonitor.isCancelAllTasks = true
-                        cancelledInLoop = true
-                        break
+                if (resolvedPairs.size > 100 && !zipFile.isSplitArchive) {
+                    val targetMap = HashMap<String, String>(resolvedPairs.size * 2)
+                    for ((header, relName) in resolvedPairs) {
+                        targetMap[header.fileName] = relName
                     }
-                    val (header, relName) = pair
-                    if (!createSubfolder && relName != header.fileName.replace('\\', '/').trimStart('/').trimEnd('/')) {
-                        zipFile.extractFile(header, finalDestinationDir.absolutePath, relName, unzipParameters)
-                    } else {
-                        zipFile.extractFile(header, finalDestinationDir.absolutePath, unzipParameters)
-                    }
-
-                    progressMonitor = zipFile.progressMonitor
-                    if (runSync) {
-                        cumulativeBytesWritten += header.uncompressedSize.coerceAtLeast(0L)
-                        ZipSecurityHelper.checkRuntimeLimits(
-                            cumulativeBytesWritten,
-                            finalDestinationDir,
-                            initialAvailableBytes = initialAvailableBytes,
-                            bypassLimits = bypassZipLimits
-                        )?.let { limitError ->
-                            abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError, createSubfolder)
-                        }
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if (now - lastUiUpdateMs >= 100L || index == resolvedPairs.lastIndex) {
-                            lastUiUpdateMs = now
-                            val percentDone = if (totalUncompressedSize > 0L) {
-                                ((cumulativeBytesWritten * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                    val buf = ByteArray(65536)
+                    var processedEntries = 0
+                    var lastUiUpdateMs = 0L
+                    val pwdChars = password?.takeIf { it.isNotEmpty() }?.toCharArray()
+                    net.lingala.zip4j.io.inputstream.ZipInputStream(
+                        BufferedInputStream(FileInputStream(file), 65536),
+                        pwdChars
+                    ).use { zis ->
+                        var localHeader = zis.nextEntry
+                        while (localHeader != null) {
+                            if (extractionJob?.isActive == false) {
+                                cancelledInLoop = true
+                                break
+                            }
+                            val relName = targetMap[localHeader.fileName]
+                            if (relName == null) {
+                                localHeader = zis.nextEntry
+                                continue
+                            }
+                            processedEntries++
+                            val outFile = File(finalDestinationDir, relName)
+                            if (localHeader.isDirectory) {
+                                outFile.mkdirs()
                             } else {
-                                (((index + 1) * 100) / resolvedPairs.size).coerceIn(0, 100)
+                                outFile.parentFile?.mkdirs()
+                                BufferedOutputStream(FileOutputStream(outFile), 65536).use { out ->
+                                    while (true) {
+                                        if (extractionJob?.isActive == false) {
+                                            cancelledInLoop = true
+                                            break
+                                        }
+                                        val read = zis.read(buf)
+                                        if (read <= 0) break
+                                        out.write(buf, 0, read)
+                                        cumulativeBytesWritten += read
+                                        ZipSecurityHelper.checkRuntimeLimits(
+                                            cumulativeBytesWritten,
+                                            finalDestinationDir,
+                                            initialAvailableBytes = initialAvailableBytes,
+                                            bypassLimits = bypassZipLimits
+                                        )?.let { limitError ->
+                                            ExtractionSupport.discard(finalDestinationDir, createSubfolder)
+                                            throw ZipLimitExceededException(limitError)
+                                        }
+                                    }
+                                }
+                                if (cancelledInLoop) break
+                                if (localHeader.lastModifiedTimeEpoch > 0) {
+                                    outFile.setLastModified(localHeader.lastModifiedTimeEpoch)
+                                }
                             }
-                            if (percentDone > lastProgress) {
-                                lastProgress = percentDone
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastUiUpdateMs >= 100L || processedEntries == resolvedPairs.size) {
+                                lastUiUpdateMs = now
+                                val percentDone = if (totalUncompressedSize > 0L) {
+                                    ((cumulativeBytesWritten * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                                } else {
+                                    ((processedEntries * 100) / resolvedPairs.size).coerceIn(0, 100)
+                                }
+                                if (percentDone > lastProgress) {
+                                    lastProgress = percentDone
+                                }
+                                progressReporter.onProgress(lastProgress.coerceAtLeast(0), localHeader.fileName)
                             }
-                            progressReporter.onProgress(lastProgress.coerceAtLeast(0), header.fileName)
+                            localHeader = zis.nextEntry
                         }
-                    } else {
-                        while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
+                    }
+                    if (!cancelledInLoop) {
+                        streamCompleted = true
+                    }
+                } else {
+                    val runSync = resolvedPairs.size > 100
+                    if (runSync) {
+                        zipFile.isRunInThread = false
+                    }
+                    var lastUiUpdateMs = 0L
+                    for ((index, pair) in resolvedPairs.withIndex()) {
+                        if (extractionJob?.isActive == false) {
+                            zipFile.progressMonitor.isCancelAllTasks = true
+                            cancelledInLoop = true
+                            break
+                        }
+                        val (header, relName) = pair
+                        if (!createSubfolder && relName != header.fileName.replace('\\', '/').trimStart('/').trimEnd('/')) {
+                            zipFile.extractFile(header, finalDestinationDir.absolutePath, relName, unzipParameters)
+                        } else {
+                            zipFile.extractFile(header, finalDestinationDir.absolutePath, unzipParameters)
+                        }
+
+                        progressMonitor = zipFile.progressMonitor
+                        if (runSync) {
+                            cumulativeBytesWritten += header.uncompressedSize.coerceAtLeast(0L)
                             ZipSecurityHelper.checkRuntimeLimits(
-                                cumulativeBytesWritten + progressMonitor!!.workCompleted,
+                                cumulativeBytesWritten,
                                 finalDestinationDir,
                                 initialAvailableBytes = initialAvailableBytes,
                                 bypassLimits = bypassZipLimits
                             )?.let { limitError ->
                                 abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError, createSubfolder)
                             }
-                            if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastUiUpdateMs >= 100L || index == resolvedPairs.lastIndex) {
+                                lastUiUpdateMs = now
                                 val percentDone = if (totalUncompressedSize > 0L) {
-                                    (((cumulativeBytesWritten + progressMonitor!!.workCompleted) * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                                    ((cumulativeBytesWritten * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
                                 } else {
-                                    ((index * 100 + progressMonitor!!.percentDone) / resolvedPairs.size).coerceIn(0, 100)
+                                    (((index + 1) * 100) / resolvedPairs.size).coerceIn(0, 100)
                                 }
-                                val activeFile = progressMonitor!!.fileName?.takeIf { it.isNotBlank() } ?: header.fileName
                                 if (percentDone > lastProgress) {
                                     lastProgress = percentDone
                                 }
-                                progressReporter.onProgress(lastProgress.coerceAtLeast(0), activeFile)
+                                progressReporter.onProgress(lastProgress.coerceAtLeast(0), header.fileName)
                             }
-                            kotlinx.coroutines.delay(100)
-                        }
-                        cumulativeBytesWritten += progressMonitor!!.workCompleted
-                        if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                            break
-                        } else if (progressMonitor!!.result == ProgressMonitor.Result.ERROR) {
-                            progressMonitor!!.exception?.let { throw it }
-                            break
+                        } else {
+                            while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
+                                ZipSecurityHelper.checkRuntimeLimits(
+                                    cumulativeBytesWritten + progressMonitor!!.workCompleted,
+                                    finalDestinationDir,
+                                    initialAvailableBytes = initialAvailableBytes,
+                                    bypassLimits = bypassZipLimits
+                                )?.let { limitError ->
+                                    abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError, createSubfolder)
+                                }
+                                if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
+                                    val percentDone = if (totalUncompressedSize > 0L) {
+                                        (((cumulativeBytesWritten + progressMonitor!!.workCompleted) * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                                    } else {
+                                        ((index * 100 + progressMonitor!!.percentDone) / resolvedPairs.size).coerceIn(0, 100)
+                                    }
+                                    val activeFile = progressMonitor!!.fileName?.takeIf { it.isNotBlank() } ?: header.fileName
+                                    if (percentDone > lastProgress) {
+                                        lastProgress = percentDone
+                                    }
+                                    progressReporter.onProgress(lastProgress.coerceAtLeast(0), activeFile)
+                                }
+                                kotlinx.coroutines.delay(100)
+                            }
+                            cumulativeBytesWritten += progressMonitor!!.workCompleted
+                            if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
+                                break
+                            } else if (progressMonitor!!.result == ProgressMonitor.Result.ERROR) {
+                                progressMonitor!!.exception?.let { throw it }
+                                break
+                            }
                         }
                     }
                 }
@@ -1598,7 +1676,7 @@ class ExtractArchiveService : Service() {
             if (cancelledInLoop || progressMonitor?.result == ProgressMonitor.Result.CANCELLED) {
                 ExtractionSupport.discard(destinationDir, createSubfolder)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-            } else if (progressMonitor?.result == ProgressMonitor.Result.SUCCESS) {
+            } else if (streamCompleted || progressMonitor?.result == ProgressMonitor.Result.SUCCESS) {
                 completed = true
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(finalDestinationDir)
