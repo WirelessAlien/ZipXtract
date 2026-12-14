@@ -290,7 +290,7 @@ class ExtractMultipartZipService : Service() {
             val extractDir = ExtractionSupport.resolveDestinationDir(parentDir, file.nameWithoutExtension, createSubfolder)
 
             val fileHeaders = zipFile.fileHeaders
-            if (!createSubfolder) {
+            if (!createSubfolder && ExtractionSupport.hasExistingEntries(extractDir)) {
                 val scan = ExtractionSupport.scanEntryConflicts(
                     extractDir,
                     fileHeaders.asSequence().map { it.fileName to it.isDirectory }

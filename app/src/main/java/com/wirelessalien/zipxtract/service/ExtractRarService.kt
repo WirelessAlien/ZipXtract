@@ -268,7 +268,7 @@ class ExtractRarService : Service() {
                 var conflictEmitted = false
                 try {
                     destinationDir.mkdirs()
-                    if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                    if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {
                         val scan = ExtractionSupport.scanEntryConflicts(
                             destinationDir,
                             (0 until inArchive.numberOfItems).asSequence().mapNotNull { idx ->

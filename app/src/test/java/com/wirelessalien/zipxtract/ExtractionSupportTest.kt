@@ -255,5 +255,35 @@ class ExtractionSupportTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun scanEntryConflictsHandlesLargeArchivesInEmptyAndNonEmptyDirs() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-scan-large").toFile()
+        try {
+            assertFalse(ExtractionSupport.hasExistingEntries(root))
+            val largeEntries = (0 until 50_000).asSequence().map { i ->
+                "bundle/dir_${i / 100}/file_$i.txt" to false
+            }
+
+            // Empty destination dir short-circuits without scanning entries
+            val emptyScan = ExtractionSupport.scanEntryConflicts(root, largeEntries)
+            assertEquals(0, emptyScan.conflictCount)
+            assertFalse(emptyScan.hasTypeMismatch)
+
+            // Non-empty destination dir with unrelated files and one conflict
+            File(root, "unrelated.txt").writeText("keep")
+            File(root, "bundle/dir_0/file_0.txt").apply {
+                parentFile?.mkdirs()
+                writeText("existing")
+            }
+            assertTrue(ExtractionSupport.hasExistingEntries(root))
+
+            val nonEmptyScan = ExtractionSupport.scanEntryConflicts(root, largeEntries)
+            assertEquals(1, nonEmptyScan.conflictCount)
+            assertFalse(nonEmptyScan.hasTypeMismatch)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
 

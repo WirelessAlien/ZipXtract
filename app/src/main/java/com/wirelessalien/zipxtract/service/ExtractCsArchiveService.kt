@@ -275,7 +275,7 @@ class ExtractCsArchiveService : Service() {
             }
 
             val canonicalDirPath = destinationDir.canonicalPath
-            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {
                 val scan = TarArchiveInputStream(compressorInputStream).use { scanInput ->
                     val entries = sequence {
                         var e = scanInput.nextEntry

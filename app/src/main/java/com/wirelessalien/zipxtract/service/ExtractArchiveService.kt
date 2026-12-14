@@ -474,7 +474,7 @@ class ExtractArchiveService : Service() {
                     null
                 }
 
-                if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {
                     val itemIndices = selectedIndices?.asSequence() ?: (0 until inArchive.numberOfItems).asSequence()
                     val scan = ExtractionSupport.scanEntryConflicts(
                         destinationDir,
@@ -692,7 +692,7 @@ class ExtractArchiveService : Service() {
                 ?.map { it.replace("\\", "/").removeSuffix("/") }
                 ?.toSet()
 
-            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {
                 val scan = scanLibArchiveConflicts(file, destinationDir, itemsSet)
                 if (scan != null) {
                     if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
@@ -961,7 +961,7 @@ class ExtractArchiveService : Service() {
                 ?.map { it.replace("\\", "/").removeSuffix("/") }
                 ?.toSet()
 
-            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {
                 val scan = BufferedInputStream(FileInputStream(file)).use { scanBis ->
                     val scanAis: ArchiveInputStream<out org.apache.commons.compress.archivers.ArchiveEntry> = ArchiveStreamFactory().createArchiveInputStream(scanBis)
                     scanAis.use { scanInput ->
@@ -1151,7 +1151,7 @@ class ExtractArchiveService : Service() {
         destinationDir.mkdirs()
 
         try {
-            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {
                 val scan = TarArchiveInputStream(BufferedInputStream(FileInputStream(file))).use { scanInput ->
                     val entries = sequence {
                         var e = scanInput.nextEntry
@@ -1374,7 +1374,7 @@ class ExtractArchiveService : Service() {
             val unzipParameters = ZipSecurityHelper.createSafeUnzipParameters()
             val initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(finalDestinationDir)
 
-            if (!createSubfolder) {
+            if (!createSubfolder && ExtractionSupport.hasExistingEntries(finalDestinationDir)) {
                 val headersToScan = if (itemsToExtract != null && itemsToExtract.isNotEmpty()) {
                     val itemsSet = itemsToExtract.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
                     zipFile.fileHeaders.filter { shouldExtractEntry(it.fileName, itemsSet) }
@@ -1428,9 +1428,12 @@ class ExtractArchiveService : Service() {
                 }
             }
 
-            if ((itemsToExtract != null && itemsToExtract.isNotEmpty()) || (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.SKIP || conflictPolicy == ExtractConflictPolicy.KEEP_BOTH))) {
-                val headersToExtract = if (itemsToExtract != null && itemsToExtract.isNotEmpty()) {
-                    val itemsSet = itemsToExtract.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
+            val hasItemsFilter = itemsToExtract != null && itemsToExtract.isNotEmpty()
+            var useExtractAll = !hasItemsFilter && (createSubfolder || (conflictPolicy != ExtractConflictPolicy.SKIP && conflictPolicy != ExtractConflictPolicy.KEEP_BOTH) || !ExtractionSupport.hasExistingEntries(finalDestinationDir))
+            var resolvedPairs: List<Pair<net.lingala.zip4j.model.FileHeader, String>>? = null
+            if (!useExtractAll) {
+                val headersToExtract = if (hasItemsFilter) {
+                    val itemsSet = itemsToExtract!!.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
                     zipFile.fileHeaders.filter { header -> shouldExtractEntry(header.fileName, itemsSet) }
                 } else {
                     zipFile.fileHeaders
@@ -1444,20 +1447,24 @@ class ExtractArchiveService : Service() {
                 validateZipEntries(headersToExtract, finalDestinationDir, bypassLimits = bypassZipLimits)
                 finalDestinationDir.mkdirs()
                 val renamedDirs = mutableMapOf<String, String>()
-                val resolvedPairs = headersToExtract.mapNotNull { header ->
+                var anyRenamed = false
+                val pairs = headersToExtract.mapNotNull { header ->
                     val target = if (!createSubfolder) {
                         ExtractionSupport.resolveEntryTarget(finalDestinationDir, header.fileName, header.isDirectory, conflictPolicy, renamedDirs)
                     } else {
                         File(finalDestinationDir, header.fileName)
                     } ?: return@mapNotNull null
                     val relName = target.relativeTo(finalDestinationDir).path.replace('\\', '/')
+                    if (!anyRenamed && relName != header.fileName.replace('\\', '/').trimStart('/').trimEnd('/')) {
+                        anyRenamed = true
+                    }
                     if (header.isDirectory) {
                         val lastModified = if (header.lastModifiedTime > 0) header.lastModifiedTimeEpoch else System.currentTimeMillis()
                         directories.add(DirectoryInfo(target.path, lastModified))
                     }
                     header to relName
                 }
-                if (resolvedPairs.isEmpty()) {
+                if (pairs.isEmpty()) {
                     completed = true
                     scanForNewFiles(finalDestinationDir)
                     showCompletionNotification(finalDestinationDir)
@@ -1465,10 +1472,29 @@ class ExtractArchiveService : Service() {
                     if (useAppNameDir) FileUtils.deleteInternalFileIfNeeded(this, file)
                     return
                 }
+                if (!hasItemsFilter && pairs.size == zipFile.fileHeaders.size && !anyRenamed) {
+                    directories.clear()
+                    useExtractAll = true
+                } else {
+                    resolvedPairs = pairs
+                }
+            }
+            var cancelledInLoop = false
+            if (!useExtractAll && resolvedPairs != null) {
                 val totalUncompressedSize = resolvedPairs.sumOf { it.first.uncompressedSize.coerceAtLeast(0L) }
                 var cumulativeBytesWritten = 0L
                 var lastProgress = -1
+                val runSync = resolvedPairs.size > 100
+                if (runSync) {
+                    zipFile.isRunInThread = false
+                }
+                var lastUiUpdateMs = 0L
                 for ((index, pair) in resolvedPairs.withIndex()) {
+                    if (extractionJob?.isActive == false) {
+                        zipFile.progressMonitor.isCancelAllTasks = true
+                        cancelledInLoop = true
+                        break
+                    }
                     val (header, relName) = pair
                     if (!createSubfolder && relName != header.fileName.replace('\\', '/').trimStart('/').trimEnd('/')) {
                         zipFile.extractFile(header, finalDestinationDir.absolutePath, relName, unzipParameters)
@@ -1477,35 +1503,60 @@ class ExtractArchiveService : Service() {
                     }
 
                     progressMonitor = zipFile.progressMonitor
-                    while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
+                    if (runSync) {
+                        cumulativeBytesWritten += header.uncompressedSize.coerceAtLeast(0L)
                         ZipSecurityHelper.checkRuntimeLimits(
-                            cumulativeBytesWritten + progressMonitor!!.workCompleted,
+                            cumulativeBytesWritten,
                             finalDestinationDir,
                             initialAvailableBytes = initialAvailableBytes,
                             bypassLimits = bypassZipLimits
                         )?.let { limitError ->
                             abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError, createSubfolder)
                         }
-                        if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastUiUpdateMs >= 100L || index == resolvedPairs.lastIndex) {
+                            lastUiUpdateMs = now
                             val percentDone = if (totalUncompressedSize > 0L) {
-                                (((cumulativeBytesWritten + progressMonitor!!.workCompleted) * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                                ((cumulativeBytesWritten * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
                             } else {
-                                ((index * 100 + progressMonitor!!.percentDone) / resolvedPairs.size).coerceIn(0, 100)
+                                (((index + 1) * 100) / resolvedPairs.size).coerceIn(0, 100)
                             }
-                            val activeFile = progressMonitor!!.fileName?.takeIf { it.isNotBlank() } ?: header.fileName
                             if (percentDone > lastProgress) {
                                 lastProgress = percentDone
                             }
-                            progressReporter.onProgress(lastProgress.coerceAtLeast(0), activeFile)
+                            progressReporter.onProgress(lastProgress.coerceAtLeast(0), header.fileName)
                         }
-                        kotlinx.coroutines.delay(100)
-                    }
-                    cumulativeBytesWritten += progressMonitor!!.workCompleted
-                    if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                        break
-                    } else if (progressMonitor!!.result == ProgressMonitor.Result.ERROR) {
-                        progressMonitor!!.exception?.let { throw it }
-                        break
+                    } else {
+                        while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
+                            ZipSecurityHelper.checkRuntimeLimits(
+                                cumulativeBytesWritten + progressMonitor!!.workCompleted,
+                                finalDestinationDir,
+                                initialAvailableBytes = initialAvailableBytes,
+                                bypassLimits = bypassZipLimits
+                            )?.let { limitError ->
+                                abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError, createSubfolder)
+                            }
+                            if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
+                                val percentDone = if (totalUncompressedSize > 0L) {
+                                    (((cumulativeBytesWritten + progressMonitor!!.workCompleted) * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                                } else {
+                                    ((index * 100 + progressMonitor!!.percentDone) / resolvedPairs.size).coerceIn(0, 100)
+                                }
+                                val activeFile = progressMonitor!!.fileName?.takeIf { it.isNotBlank() } ?: header.fileName
+                                if (percentDone > lastProgress) {
+                                    lastProgress = percentDone
+                                }
+                                progressReporter.onProgress(lastProgress.coerceAtLeast(0), activeFile)
+                            }
+                            kotlinx.coroutines.delay(100)
+                        }
+                        cumulativeBytesWritten += progressMonitor!!.workCompleted
+                        if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
+                            break
+                        } else if (progressMonitor!!.result == ProgressMonitor.Result.ERROR) {
+                            progressMonitor!!.exception?.let { throw it }
+                            break
+                        }
                     }
                 }
             } else {
@@ -1544,10 +1595,10 @@ class ExtractArchiveService : Service() {
                 }
             }
 
-            if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
+            if (cancelledInLoop || progressMonitor?.result == ProgressMonitor.Result.CANCELLED) {
                 ExtractionSupport.discard(destinationDir, createSubfolder)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-            } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
+            } else if (progressMonitor?.result == ProgressMonitor.Result.SUCCESS) {
                 completed = true
                 FileUtils.setLastModifiedTime(directories)
                 scanForNewFiles(finalDestinationDir)
@@ -1814,7 +1865,7 @@ class ExtractArchiveService : Service() {
                 dstDirCanonicalPath = dstDirCanonicalPath,
                 archiveName = archiveName
             )
-            val targetFile = if (!createSubfolder) {
+            val targetFile = if (!createSubfolder && conflictPolicy != ExtractConflictPolicy.ASK && conflictPolicy != ExtractConflictPolicy.REPLACE) {
                 val relPath = baseTarget.relativeTo(dstDir).path.replace('\\', '/')
                 ExtractionSupport.resolveEntryTarget(dstDir, relPath, isDir, conflictPolicy, renamedDirs)
                     ?: return ISequentialOutStream { data -> data.size }

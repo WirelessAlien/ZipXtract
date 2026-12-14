@@ -155,16 +155,89 @@ object ExtractionSupport {
     }
 
     /**
+     * Returns true if [dir] is an existing directory containing at least one entry.
+     * Used to short-circuit conflict scans when extracting into an empty or new directory.
+     */
+    fun hasExistingEntries(dir: File): Boolean =
+        dir.isDirectory && (dir.list()?.isNotEmpty() == true)
+
+    private class DirListing(
+        val dir: File,
+        val exact: HashMap<String, File>,
+        val lower: HashMap<String, File>
+    ) {
+        private val isDirCache = HashMap<String, Boolean>()
+
+        fun resolve(name: String): File? {
+            exact[name]?.let { return it }
+            val lowerMatch = lower[name.lowercase()] ?: return null
+            // Verify with OS so case-insensitive FUSE matches while case-sensitive FS does not.
+            val candidate = File(dir, name)
+            return if (candidate.exists()) {
+                exact[name] = candidate
+                isDirCache[name] = candidate.isDirectory
+                candidate
+            } else {
+                null
+            }
+        }
+
+        fun isDirectory(name: String, file: File): Boolean =
+            isDirCache.getOrPut(name) { file.isDirectory }
+    }
+
+    /**
      * Scans archive entries against [destinationDir] before writing any files.
      * Detects both file collisions and file-vs-directory type mismatches.
+     * Uses a lazy per-directory listing cache so non-existent subtrees require zero filesystem syscalls.
      */
     fun scanEntryConflicts(
         destinationDir: File,
         entries: Sequence<Pair<String, Boolean>>,
         archiveName: String? = null
     ): ConflictScanResult {
+        val rootFiles = destinationDir.listFiles()
+        if (rootFiles == null || rootFiles.isEmpty()) {
+            return ConflictScanResult(0, false, null)
+        }
+
         val dstCanonical = destinationDir.canonicalPath
         val safeDstPrefix = if (dstCanonical.endsWith(File.separator)) dstCanonical else dstCanonical + File.separator
+        val dirCache = HashMap<String, DirListing?>()
+
+        fun buildListing(dir: File, files: Array<File>): DirListing {
+            val exact = HashMap<String, File>(files.size * 2)
+            val lower = HashMap<String, File>(files.size * 2)
+            for (f in files) {
+                val n = f.name
+                exact[n] = f
+                lower.putIfAbsent(n.lowercase(), f)
+            }
+            return DirListing(dir, exact, lower)
+        }
+
+        dirCache[""] = buildListing(destinationDir, rootFiles)
+
+        fun getListing(relDir: String, dirFile: File): DirListing? {
+            if (dirCache.containsKey(relDir)) {
+                return dirCache[relDir]
+            }
+            val canonical = try {
+                dirFile.canonicalPath
+            } catch (_: IOException) {
+                dirCache[relDir] = null
+                return null
+            }
+            if (!canonical.startsWith(safeDstPrefix) && canonical != dstCanonical) {
+                dirCache[relDir] = null
+                return null
+            }
+            val files = dirFile.listFiles()
+            val listing = if (files != null && files.isNotEmpty()) buildListing(dirFile, files) else null
+            dirCache[relDir] = listing
+            return listing
+        }
+
         var conflictCount = 0
         var hasTypeMismatch = false
         var firstMismatchPath: String? = null
@@ -180,35 +253,44 @@ object ExtractionSupport {
                 continue
             }
             if (cleanPath.isEmpty()) continue
-            val target = File(destinationDir, cleanPath)
-            val targetCanonical = try {
-                target.canonicalPath
-            } catch (_: IOException) {
-                continue
-            }
-            if (!targetCanonical.startsWith(safeDstPrefix) && targetCanonical != dstCanonical) continue
 
-            if (!isDir) {
-                if (target.exists()) {
-                    conflictCount++
-                    if (target.isDirectory) {
+            var parentRel = ""
+            var parentFile = destinationDir
+            var start = 0
+            val len = cleanPath.length
+            while (start < len) {
+                val slash = cleanPath.indexOf('/', start)
+                val end = if (slash == -1) len else slash
+                val seg = cleanPath.substring(start, end)
+                val isLeaf = slash == -1
+
+                val listing = getListing(parentRel, parentFile) ?: break
+                val existing = listing.resolve(seg) ?: break
+                val existingIsDir = listing.isDirectory(seg, existing)
+
+                if (!isLeaf) {
+                    if (!existingIsDir) {
+                        conflictCount++
+                        hasTypeMismatch = true
+                        if (firstMismatchPath == null) firstMismatchPath = cleanPath
+                        break
+                    }
+                    parentRel = if (parentRel.isEmpty()) seg else "$parentRel/$seg"
+                    parentFile = existing
+                    start = end + 1
+                } else {
+                    if (!isDir) {
+                        conflictCount++
+                        if (existingIsDir) {
+                            hasTypeMismatch = true
+                            if (firstMismatchPath == null) firstMismatchPath = cleanPath
+                        }
+                    } else if (!existingIsDir) {
+                        conflictCount++
                         hasTypeMismatch = true
                         if (firstMismatchPath == null) firstMismatchPath = cleanPath
                     }
-                } else if (hasFileAncestor(destinationDir, target)) {
-                    conflictCount++
-                    hasTypeMismatch = true
-                    if (firstMismatchPath == null) firstMismatchPath = cleanPath
-                }
-            } else {
-                if (target.exists() && target.isFile) {
-                    conflictCount++
-                    hasTypeMismatch = true
-                    if (firstMismatchPath == null) firstMismatchPath = cleanPath
-                } else if (hasFileAncestor(destinationDir, target)) {
-                    conflictCount++
-                    hasTypeMismatch = true
-                    if (firstMismatchPath == null) firstMismatchPath = cleanPath
+                    break
                 }
             }
         }
