@@ -165,7 +165,12 @@ class ExtractMultipart7zService : Service() {
     }
 
     private fun getModifiedFilePath(filePath: String): String {
-        return MultipartArchiveHelper.resolveFirst7zVolume(File(filePath)).path
+        val file = File(filePath)
+        return if (MultipartArchiveHelper.isSequentialMultipartZip(file)) {
+            MultipartArchiveHelper.resolveFirstZipVolume(file).path
+        } else {
+            MultipartArchiveHelper.resolveFirst7zVolume(file).path
+        }
     }
 
     override fun onDestroy() {
@@ -254,8 +259,9 @@ class ExtractMultipart7zService : Service() {
         try {
             val archiveOpenVolumeCallback = ArchiveOpenMultipart7zCallback(inputDir)
             val inStream: IInStream = VolumedArchiveInStream(file.name, archiveOpenVolumeCallback)
+            val format = if (MultipartArchiveHelper.isSequentialMultipartZip(file)) ArchiveFormat.ZIP else archiveFormat
             // The open callback supplies the password, needed when file names (headers) are encrypted.
-            val inArchive: IInArchive = SevenZip.openInArchive(archiveFormat, inStream, OpenCallback())
+            val inArchive: IInArchive = SevenZip.openInArchive(format, inStream, OpenCallback())
 
             try {
                 if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {

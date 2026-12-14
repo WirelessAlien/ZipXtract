@@ -18,7 +18,12 @@
 package com.wirelessalien.zipxtract
 
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
+import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.CompressionMethod
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -74,6 +79,51 @@ class MultipartArchiveHelperTest {
             val num001 = File(dir, "OLDSET.001").apply { writeText("1") }
             val num002 = File(dir, "OLDSET.002").apply { writeText("2") }
             assertEquals(num001.name, MultipartArchiveHelper.resolveFirstRarVolume(num002).name)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun multipartZipRouting_distinguishesSequentialZipFromPkwareSplitZip() {
+        val dir = Files.createTempDirectory("zipxtract-routing").toFile()
+        try {
+            // Sequential .zip.001 should route to 7z volumed service, not zip4j or rar
+            val seqZip = File(dir, "backup.zip.001").apply { writeText("seq") }
+            assertTrue(MultipartArchiveHelper.isSequentialMultipartZip(seqZip))
+            assertFalse(MultipartArchiveHelper.isMultipartZip(seqZip))
+            assertFalse(MultipartArchiveHelper.isMultipart7z(seqZip))
+            assertFalse(MultipartArchiveHelper.isMultipartRar(seqZip))
+
+            // PKWARE .z01 should route to ExtractMultipartZipService (zip4j)
+            val pkwarePart = File(dir, "split.z01").apply { writeText("z01") }
+            assertTrue(MultipartArchiveHelper.isMultipartZip(pkwarePart))
+            assertFalse(MultipartArchiveHelper.isSequentialMultipartZip(pkwarePart))
+            assertFalse(MultipartArchiveHelper.isMultipartRar(pkwarePart))
+
+            // .7z.001 should route to ExtractMultipart7zService
+            val sevenZPart = File(dir, "archive.7z.001").apply { writeText("7z") }
+            assertTrue(MultipartArchiveHelper.isMultipart7z(sevenZPart))
+            assertFalse(MultipartArchiveHelper.isSequentialMultipartZip(sevenZPart))
+            assertFalse(MultipartArchiveHelper.isMultipartZip(sevenZPart))
+
+            // Real PKWARE split .zip master should have isMultipartZip == true
+            val payload = File(dir, "payload.bin").apply { writeBytes(ByteArray(200_000) { (it % 251).toByte() }) }
+            val splitMaster = File(dir, "real_split.zip")
+            val storeParams = ZipParameters().apply { compressionMethod = CompressionMethod.STORE }
+            ZipFile(splitMaster).use { zf ->
+                zf.createSplitZipFile(listOf(payload), storeParams, true, 65536L)
+            }
+            assertTrue(MultipartArchiveHelper.isMultipartZip(splitMaster))
+            assertFalse(MultipartArchiveHelper.isSequentialMultipartZip(splitMaster))
+
+            // Regular single .zip should have isMultipartZip == false
+            val regularZip = File(dir, "regular.zip")
+            ZipFile(regularZip).use { zf ->
+                zf.addFile(payload)
+            }
+            assertFalse(MultipartArchiveHelper.isMultipartZip(regularZip))
+            assertFalse(MultipartArchiveHelper.isSequentialMultipartZip(regularZip))
         } finally {
             dir.deleteRecursively()
         }

@@ -70,8 +70,10 @@ class ArchiveHelperTest {
 
         assertTrue(MultipartArchiveHelper.isMultipartZip(z01File))
         assertTrue(MultipartArchiveHelper.isMultipartZip(z99File))
-        assertTrue(MultipartArchiveHelper.isMultipartZip(zip001File))
-        assertTrue(MultipartArchiveHelper.isMultipartZip(zip003File))
+        assertFalse(MultipartArchiveHelper.isMultipartZip(zip001File))
+        assertFalse(MultipartArchiveHelper.isMultipartZip(zip003File))
+        assertTrue(MultipartArchiveHelper.isSequentialMultipartZip(zip001File))
+        assertTrue(MultipartArchiveHelper.isSequentialMultipartZip(zip003File))
 
         // Non-matching filenames
         assertFalse(MultipartArchiveHelper.isMultipartZip(File(workDir, "archive.zip.bak")))

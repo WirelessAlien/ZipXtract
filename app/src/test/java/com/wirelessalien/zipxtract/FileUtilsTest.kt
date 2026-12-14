@@ -205,7 +205,8 @@ class FileUtilsTest {
 
     @Test
     fun testMultipartArchiveHelperCaseInsensitive() {
-        assertTrue(MultipartArchiveHelper.isMultipartZip(File("ARCHIVE.ZIP.001")))
+        assertFalse(MultipartArchiveHelper.isMultipartZip(File("ARCHIVE.ZIP.001")))
+        assertTrue(MultipartArchiveHelper.isSequentialMultipartZip(File("ARCHIVE.ZIP.001")))
         assertTrue(MultipartArchiveHelper.isMultipartZip(File("ARCHIVE.Z01")))
         assertTrue(MultipartArchiveHelper.isMultipart7z(File("ARCHIVE.7Z.001")))
         assertTrue(MultipartArchiveHelper.isMultipartRar(File("ARCHIVE.PART1.RAR")))

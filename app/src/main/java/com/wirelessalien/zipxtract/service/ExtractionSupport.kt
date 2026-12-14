@@ -18,6 +18,7 @@
 package com.wirelessalien.zipxtract.service
 
 import com.wirelessalien.zipxtract.helper.FileUtils
+import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
 import net.sf.sevenzipjbinding.ExtractOperationResult
 import net.sf.sevenzipjbinding.SevenZipException
 import java.io.File
@@ -100,6 +101,9 @@ object ExtractionSupport {
 
     fun typeMismatchOf(t: Throwable?): TypeMismatchException? =
         causeChain(t).filterIsInstance<TypeMismatchException>().firstOrNull()
+
+    fun zipLimitExceededOf(t: Throwable?): ZipLimitExceededException? =
+        causeChain(t).filterIsInstance<ZipLimitExceededException>().firstOrNull()
 
     /** Failure carried by [t] or one of its causes, or null. */
     fun failureOf(t: Throwable?): ExtractFailure? = causeChain(t).firstNotNullOfOrNull {

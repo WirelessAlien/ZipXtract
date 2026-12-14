@@ -316,16 +316,11 @@ class ExtractArchiveService : Service() {
         }
 
         val file = File(filePath)
-        when {
-            file.extension.equals("zip", ignoreCase = true) -> {
-                extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder, conflictPolicy)
-                return
-            }
-            file.extension.equals("tar", ignoreCase = true) -> {
-                extractTarArchive(file, useAppNameDir, destinationPath, createSubfolder, conflictPolicy)
-                return
-            }
+        if (file.extension.equals("tar", ignoreCase = true)) {
+            extractTarArchive(file, useAppNameDir, destinationPath, createSubfolder, conflictPolicy)
+            return
         }
+        val isZip = file.extension.equals("zip", ignoreCase = true)
 
         // Destination directory of this run. It did not exist before, so it is safe to delete on cancel or error.
         var createdDir: File? = null
@@ -366,7 +361,18 @@ class ExtractArchiveService : Service() {
             sevenZipFailure = null
             conflictEmitted = false
 
-            var success = trySevenZip(file, destinationDir, password, itemsToExtract, useAppNameDir, destinationPath, bypassZipLimits, createSubfolder, conflictPolicy)
+            var success = trySevenZip(
+                file = file,
+                destinationDir = destinationDir,
+                password = password,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                destinationPath = destinationPath,
+                bypassZipLimits = bypassZipLimits,
+                createSubfolder = createSubfolder,
+                conflictPolicy = conflictPolicy,
+                format = if (isZip) ArchiveFormat.ZIP else archiveFormat
+            )
             if (success) {
                 if (useAppNameDir && !conflictEmitted) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
@@ -375,6 +381,10 @@ class ExtractArchiveService : Service() {
             }
 
             ExtractionSupport.discard(destinationDir, createSubfolder)
+            if (isZip) {
+                extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder, conflictPolicy)
+                return
+            }
             success = tryLibArchiveAndroid(
                 file = file,
                 destinationDir = destinationDir,
@@ -433,6 +443,23 @@ class ExtractArchiveService : Service() {
             ExtractionSupport.discard(createdDir, createSubfolder)
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
+        } catch (e: ZipLimitExceededException) {
+            ExtractionSupport.discard(createdDir, createSubfolder)
+            val errorMessage = e.message ?: getString(R.string.general_error_msg)
+            val event = AppEvent.ExtractionLimitExceeded(
+                errorMessage = errorMessage,
+                filePath = file.absolutePath,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                isMultipartZip = false,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                conflictPolicy = conflictPolicy,
+                taskId = currentTaskId
+            )
+            showLimitExceededNotification(event)
+            EventBus.emit(event)
         } catch (e: Exception) {
             ExtractionSupport.discard(createdDir, createSubfolder)
             e.printStackTrace()
@@ -450,13 +477,13 @@ class ExtractArchiveService : Service() {
         destinationPath: String?,
         bypassZipLimits: Boolean,
         createSubfolder: Boolean,
-        conflictPolicy: ExtractConflictPolicy
+        conflictPolicy: ExtractConflictPolicy,
+        format: ArchiveFormat? = archiveFormat
     ): Boolean {
         var inStream: RandomAccessFileInStream? = null
         try {
             inStream = RandomAccessFileInStream(RandomAccessFile(file, "r"))
-            val inArchive = SevenZip.openInArchive(archiveFormat, inStream, OpenCallback(password))
-            destinationDir.mkdirs()
+            val inArchive = SevenZip.openInArchive(format, inStream, OpenCallback(password))
 
             try {
                 val selectedIndices: IntArray? = if (!itemsToExtract.isNullOrEmpty()) {
@@ -473,6 +500,17 @@ class ExtractArchiveService : Service() {
                 } else {
                     null
                 }
+
+                if (format == ArchiveFormat.ZIP) {
+                    ZipSecurityHelper.validateSevenZipArchive(
+                        inArchive = inArchive,
+                        destinationDir = destinationDir,
+                        bypassLimits = bypassZipLimits,
+                        selectedIndices = selectedIndices
+                    )
+                }
+
+                destinationDir.mkdirs()
 
                 if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE) && ExtractionSupport.hasExistingEntries(destinationDir)) {
                     val itemIndices = selectedIndices?.asSequence() ?: (0 until inArchive.numberOfItems).asSequence()
@@ -519,7 +557,16 @@ class ExtractArchiveService : Service() {
                     }
                 }
 
-                val extractCallback = ExtractCallback(inArchive, destinationDir, password, file.name, createSubfolder, conflictPolicy)
+                val extractCallback = ExtractCallback(
+                    inArchive = inArchive,
+                    dstDir = destinationDir,
+                    password = password,
+                    archiveName = file.name,
+                    createSubfolder = createSubfolder,
+                    conflictPolicy = conflictPolicy,
+                    bypassZipLimits = bypassZipLimits,
+                    enforceZipLimits = (format == ArchiveFormat.ZIP)
+                )
                 inArchive.extract(selectedIndices, false, extractCallback)
 
                 if (extractCallback.hasError) {
@@ -535,6 +582,7 @@ class ExtractArchiveService : Service() {
                 }
             } catch (e: SevenZipException) {
                 ExtractionSupport.typeMismatchOf(e)?.let { throw it }
+                ExtractionSupport.zipLimitExceededOf(e)?.let { throw it }
                 if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                     throw CancellationException("Cancelled")
                 }
@@ -564,6 +612,10 @@ class ExtractArchiveService : Service() {
             )
             stopForegroundService()
             return true
+        } catch (e: ZipLimitExceededException) {
+            throw e
+        } catch (e: ZipException) {
+            throw FatalExtractionException(e.message ?: getString(R.string.general_error_msg))
         } catch (e: FatalExtractionException) {
             throw e
         } catch (e: CancellationException) {
@@ -1818,9 +1870,17 @@ class ExtractArchiveService : Service() {
         private val password: String?,
         private val archiveName: String,
         private val createSubfolder: Boolean = true,
-        private val conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
+        private val conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK,
+        private val bypassZipLimits: Boolean = false,
+        private val enforceZipLimits: Boolean = false
     ) : IArchiveExtractCallback, ICryptoGetTextPassword {
-        private val renamedDirs = mutableMapOf<String, String>()
+        private val entryResolver = if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.SKIP || conflictPolicy == ExtractConflictPolicy.KEEP_BOTH)) {
+            ExtractionSupport.CachedEntryResolver(dstDir, conflictPolicy)
+        } else {
+            null
+        }
+        private var cumulativeBytesWritten: Long = 0L
+        private val initialAvailableBytes: Long? = if (enforceZipLimits) ZipSecurityHelper.getAvailableBytes(dstDir) else null
         private var uos: BufferedOutputStream? = null
         private var totalSize: Long = 0
         private var extractedSize: Long = 0
@@ -1943,9 +2003,9 @@ class ExtractArchiveService : Service() {
                 dstDirCanonicalPath = dstDirCanonicalPath,
                 archiveName = archiveName
             )
-            val targetFile = if (!createSubfolder && conflictPolicy != ExtractConflictPolicy.ASK && conflictPolicy != ExtractConflictPolicy.REPLACE) {
+            val targetFile = if (entryResolver != null) {
                 val relPath = baseTarget.relativeTo(dstDir).path.replace('\\', '/')
-                ExtractionSupport.resolveEntryTarget(dstDir, relPath, isDir, conflictPolicy, renamedDirs)
+                entryResolver.resolve(relPath, isDir)
                     ?: return ISequentialOutStream { data -> data.size }
             } else {
                 baseTarget
@@ -1980,6 +2040,27 @@ class ExtractArchiveService : Service() {
                     val out = uos ?: throw SevenZipException("OutputStream was not initialized for file: ${targetFile.path}")
                     try {
                         out.write(data)
+                        if (enforceZipLimits) {
+                            cumulativeBytesWritten += data.size
+                            ZipSecurityHelper.checkRuntimeLimits(
+                                cumulativeBytesWritten,
+                                dstDir,
+                                initialAvailableBytes = initialAvailableBytes,
+                                bypassLimits = bypassZipLimits
+                            )?.let { limitError ->
+                                throw ZipLimitExceededException(limitError)
+                            }
+                        }
+                    } catch (e: ZipLimitExceededException) {
+                        currentItemFailed = true
+                        hasError = true
+                        try {
+                            uos?.close()
+                        } catch (_: IOException) {
+                        } finally {
+                            uos = null
+                        }
+                        throw e
                     } catch (e: IOException) {
                         currentItemFailed = true
                         hasError = true

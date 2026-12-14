@@ -35,8 +35,12 @@ object MultipartArchiveHelper {
         }
 
         val fileName = file.name.lowercase()
-        return fileName.matches(Regex(".*\\.zip\\.\\d{3}")) ||
-                fileName.matches(Regex(".*\\.z\\d{2}"))
+        return fileName.matches(Regex(".*\\.z\\d{2}"))
+    }
+
+    fun isSequentialMultipartZip(file: File): Boolean {
+        val fileName = file.name.lowercase()
+        return fileName.matches(Regex(".*\\.zip\\.\\d{3}"))
     }
 
     fun isMultipart7z(file: File): Boolean {
@@ -58,6 +62,7 @@ object MultipartArchiveHelper {
         if (fileName.matches(numPartRegex)) {
             // Check if it is NOT zip or 7z pattern
             if (isMultipartZip(file)) return false
+            if (isSequentialMultipartZip(file)) return false
             if (isMultipart7z(file)) return false
 
             return true
@@ -68,7 +73,7 @@ object MultipartArchiveHelper {
 
     //not used
     fun isMultipartArchive(file: File): Boolean {
-        return isMultipartZip(file) || isMultipart7z(file) || isMultipartRar(file)
+        return isMultipartZip(file) || isSequentialMultipartZip(file) || isMultipart7z(file) || isMultipartRar(file)
     }
 
     /**

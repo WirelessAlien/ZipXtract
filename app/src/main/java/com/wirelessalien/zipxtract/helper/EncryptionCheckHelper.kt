@@ -32,7 +32,8 @@ object EncryptionCheckHelper {
         val name = file.name.lowercase()
         return try {
             when {
-                name.endsWith(".zip") || name.matches(Regex(".*\\.z\\d{2}$")) || name.matches(Regex(".*\\.zip\\.\\d{3}$")) -> checkZip(file)
+                name.endsWith(".zip") || name.matches(Regex(".*\\.z\\d{2}$")) -> checkZip(file)
+                name.matches(Regex(".*\\.zip\\.\\d{3}$")) -> checkVolumedSevenZip(file, MultipartArchiveHelper.resolveFirstZipVolume(file).name)
                 name.matches(Regex(".*\\.part\\d+\\.rar$")) || name.matches(Regex(".*\\.r\\d{2}$")) || name.matches(Regex(".*\\.rar\\.\\d{3}$")) -> checkRar(file)
                 name.matches(Regex(".*\\.7z\\.\\d{3}$")) -> check7z(file)
                 else -> checkGenericSevenZip(file)
@@ -81,13 +82,15 @@ object EncryptionCheckHelper {
     }
 
     private fun check7z(file: File): Boolean {
+        return checkVolumedSevenZip(file, MultipartArchiveHelper.resolveFirst7zVolume(file).name)
+    }
+
+    private fun checkVolumedSevenZip(file: File, modifiedFileName: String): Boolean {
         var inArchive: IInArchive? = null
         val callback = ArchiveOpenMultipart7zCallback(file.absoluteFile.parentFile ?: file)
 
         try {
-            val modifiedFileName = MultipartArchiveHelper.resolveFirst7zVolume(file).name
-
-            // VolumedArchiveInStream handles the glue logic for 7z volumes
+            // VolumedArchiveInStream handles the glue logic for 7z/zip.001 volumes
             val inStream = VolumedArchiveInStream(modifiedFileName, callback)
 
             inArchive = SevenZip.openInArchive(null, inStream)

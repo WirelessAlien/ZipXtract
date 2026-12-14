@@ -1790,7 +1790,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                     lifecycleScope.launch(Dispatchers.IO) {
                         try {
                             val isMultipartZip = MultipartArchiveHelper.isMultipartZip(file)
-                            val isMultipart7z = MultipartArchiveHelper.isMultipart7z(file)
+                            val isMultipart7z = MultipartArchiveHelper.isMultipart7z(file) ||
+                                MultipartArchiveHelper.isSequentialMultipartZip(file)
                             val isMultipartRar = MultipartArchiveHelper.isMultipartRar(file)
 
                             val isEncrypted = EncryptionCheckHelper.isEncrypted(file)
