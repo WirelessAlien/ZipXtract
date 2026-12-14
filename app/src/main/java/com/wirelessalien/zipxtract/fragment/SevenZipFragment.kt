@@ -242,6 +242,22 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                             event = event
                         )
                     }
+                    is AppEvent.ExtractionConflict -> {
+                        binding.progressBar.visibility = View.GONE
+                        com.wirelessalien.zipxtract.helper.ExtractionConflictHelper.showConflictDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event,
+                            onRetryStarted = {
+                                showExtractionProgress()
+                            }
+                        )
+                    }
+                    is AppEvent.ExtractionComplete,
+                    is AppEvent.ExtractionError,
+                    is AppEvent.ExtractionCancelled -> {
+                        binding.progressBar.visibility = View.GONE
+                    }
                     else -> {}
                 }
             }
@@ -809,6 +825,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
         binding.outputPathInput.setText(defaultPath)
         binding.outputPathDisplay.text = PathUtils.formatPath(defaultPath, requireContext())
+        binding.checkboxCreateSubfolder.isChecked = sharedPreferences.getBoolean(BroadcastConstants.PREFERENCE_CREATE_SUBFOLDER_ON_EXTRACT, true)
 
         binding.outputPathLayout.setEndIconOnClickListener {
             val pathPicker = PathPickerFragment.newInstance()
@@ -832,15 +849,16 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
         binding.btnExtract.setOnClickListener {
             val destinationPath = binding.outputPathInput.text.toString()
+            val createSubfolder = binding.checkboxCreateSubfolder.isChecked
             val hasEncrypted = items.any { item ->
                 item.isEncrypted || (item.isDirectory && cachedEntries.any {
                     it.isEncrypted && it.path.startsWith("${item.path.removeSuffix("/")}/")
                 })
             }
             if (hasEncrypted) {
-                showPasswordInputDialog(items, destinationPath)
+                showPasswordInputDialog(items, destinationPath, createSubfolder)
             } else {
-                startExtractionService(items, null, destinationPath)
+                startExtractionService(items, null, destinationPath, createSubfolder)
             }
             bottomSheetDialog.dismiss()
             actionMode?.finish()
@@ -849,7 +867,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         bottomSheetDialog.show()
     }
 
-    private fun showPasswordInputDialog(items: List<ArchiveItem>, destinationPath: String) {
+    private fun showPasswordInputDialog(items: List<ArchiveItem>, destinationPath: String, createSubfolder: Boolean) {
         val binding = PasswordInputDialogBinding.inflate(layoutInflater)
 
         MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -857,15 +875,21 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             .setView(binding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 val password = binding.passwordInput.text.toString()
-                startExtractionService(items, password.ifBlank { null }, destinationPath)
+                startExtractionService(items, password.ifBlank { null }, destinationPath, createSubfolder)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                startExtractionService(items, null, destinationPath)
+                startExtractionService(items, null, destinationPath, createSubfolder)
             }
             .show()
     }
 
-    private fun startExtractionService(items: List<ArchiveItem>, password: String?, destinationPath: String) {
+    fun showExtractionProgress() {
+        if (::binding.isInitialized) {
+            binding.progressBar.visibility = View.VISIBLE
+        }
+    }
+
+    private fun startExtractionService(items: List<ArchiveItem>, password: String?, destinationPath: String, createSubfolder: Boolean) {
         val path = archivePath ?: return
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(path).name, destinationPath) ?: return
         lifecycleScope.launch {
@@ -884,6 +908,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                     putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
                     putExtra(ServiceConstants.EXTRA_PASSWORD, password)
                     putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                    putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
                     putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
                     putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
                 }

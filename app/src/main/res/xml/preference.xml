@@ -30,6 +30,13 @@
         android:icon="@drawable/ic_folder_2"
         android:summary="@string/extract_path_summary"/>
 
+    <SwitchPreferenceCompat
+        android:key="key_create_subfolder_on_extract"
+        android:title="@string/create_subfolder_on_extract"
+        android:summary="@string/create_subfolder_on_extract_summary"
+        android:defaultValue="true"
+        android:icon="@drawable/ic_folder"/>
+
     <com.wirelessalien.zipxtract.preference.LongClickablePreference
         android:key="key_archive_path"
         android:title="@string/archive_path"

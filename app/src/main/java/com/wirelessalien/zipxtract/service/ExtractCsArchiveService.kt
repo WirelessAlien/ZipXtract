@@ -43,6 +43,7 @@ import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFI
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.ExtractionConflictHelper
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -112,6 +113,8 @@ class ExtractCsArchiveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
+        val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
+        val conflictPolicy = ExtractConflictPolicy.fromString(intent?.getStringExtra(ServiceConstants.EXTRA_CONFLICT_POLICY))
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
@@ -143,7 +146,7 @@ class ExtractCsArchiveService : Service() {
                 }
                 val filePath = filesToExtract[0]
 
-                extractArchive(filePath, useAppNameDir, destinationPath)
+                extractArchive(filePath, useAppNameDir, destinationPath, createSubfolder, conflictPolicy)
                 fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
@@ -192,7 +195,13 @@ class ExtractCsArchiveService : Service() {
         return builder.build()
     }
 
-    private fun extractArchive(filePath: String, useAppNameDir: Boolean, destinationPath: String?) {
+    private fun extractArchive(
+        filePath: String,
+        useAppNameDir: Boolean,
+        destinationPath: String?,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
+    ) {
 
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
@@ -234,17 +243,10 @@ class ExtractCsArchiveService : Service() {
         }
 
         val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
-        var newFileName = baseFileName
-        var destinationDir = File(parentDir, newFileName)
-        var counter = 1
-
-        while (destinationDir.exists()) {
-            newFileName = "$baseFileName ($counter)"
-            destinationDir = File(parentDir, newFileName)
-            counter++
-        }
+        val destinationDir = ExtractionSupport.resolveDestinationDir(parentDir, baseFileName, createSubfolder)
 
         destinationDir.mkdirs()
+        var conflictEmitted = false
 
         try {
             val totalBytes = file.length()
@@ -264,7 +266,7 @@ class ExtractCsArchiveService : Service() {
                     try {
                         CompressorStreamFactory().createCompressorInputStream(bi)
                     } catch (e: CompressorException) {
-                        ExtractionSupport.discard(destinationDir)
+                        ExtractionSupport.discard(destinationDir, createSubfolder)
                         showErrorNotification(getString(R.string.unsupported_compression_format))
                         EventBus.emit(AppEvent.ExtractionError(getString(R.string.unsupported_compression_format), currentTaskId))
                         return
@@ -273,68 +275,175 @@ class ExtractCsArchiveService : Service() {
             }
 
             val canonicalDirPath = destinationDir.canonicalPath
-            TarArchiveInputStream(compressorInputStream).use { tarInput ->
-                var entry: TarArchiveEntry? = tarInput.nextEntry
-                var lastProgress = -1
-                while (entry != null) {
-                    if (extractionJob?.isActive == false) {
-                        ExtractionSupport.discard(destinationDir)
-                        return
-                    }
-                    val outputFile = File(destinationDir, entry.name)
-                    progressReporter.onFileStarted(entry.name)
-                    val canonicalFilePath = outputFile.canonicalPath
-                    if (!canonicalFilePath.startsWith(canonicalDirPath + File.separator) && canonicalFilePath != canonicalDirPath) {
-                        throw IOException("Zip Slip detected: ${entry.name}")
-                    }
-
-                    if (entry.isDirectory) {
-                        outputFile.mkdirs()
-                        val lastModified = if (entry.lastModifiedDate.time > 0) entry.lastModifiedDate.time else System.currentTimeMillis()
-                        directories.add(DirectoryInfo(outputFile.path, lastModified))
-                    } else {
-                        outputFile.parentFile?.mkdirs()
-                        BufferedOutputStream(FileOutputStream(outputFile)).use { output ->
-                            var n: Int
-                            while (tarInput.read(buffer).also { n = it } != -1) {
-                                if (extractionJob?.isActive == false) {
-                                    ExtractionSupport.discard(destinationDir)
-                                    return
-                                }
-                                output.write(buffer, 0, n)
-                                bytesRead += n
-                                val progress = if (totalBytes > 0L) (bytesRead * 100 / totalBytes).toInt() else 100
-                                if (progress > lastProgress) {
-                                    lastProgress = progress
-                                    updateProgress(progress)
-                                }
-                            }
-                        }
-                        if (entry.lastModifiedDate.time > 0) {
-                            outputFile.setLastModified(entry.lastModifiedDate.time)
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                val scan = TarArchiveInputStream(compressorInputStream).use { scanInput ->
+                    val entries = sequence {
+                        var e = scanInput.nextEntry
+                        while (e != null) {
+                            yield(e.name to e.isDirectory)
+                            e = scanInput.nextEntry
                         }
                     }
-                    entry = tarInput.nextEntry
+                    ExtractionSupport.scanEntryConflicts(destinationDir, entries, file.name)
                 }
+                if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
+                    conflictEmitted = true
+                    val event = AppEvent.ExtractionConflict(
+                        filePath = filePath,
+                        password = null,
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        serviceType = ExtractionConflictHelper.SERVICE_CS,
+                        useAppNameDir = useAppNameDir,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = false,
+                        conflictCount = scan.conflictCount,
+                        hasTypeMismatch = scan.hasTypeMismatch,
+                        taskId = currentTaskId
+                    )
+                    ExtractionConflictHelper.showConflictNotification(this, event)
+                    EventBus.emit(event)
+                    return
+                } else if (conflictPolicy == ExtractConflictPolicy.REPLACE && scan.hasTypeMismatch) {
+                    conflictEmitted = true
+                    val event = AppEvent.ExtractionConflict(
+                        filePath = filePath,
+                        password = null,
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        serviceType = ExtractionConflictHelper.SERVICE_CS,
+                        useAppNameDir = useAppNameDir,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = false,
+                        conflictCount = 1,
+                        hasTypeMismatch = true,
+                        typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                        isTypeMismatchFailure = true,
+                        taskId = currentTaskId
+                    )
+                    ExtractionConflictHelper.showConflictNotification(this, event)
+                    EventBus.emit(event)
+                    return
+                }
+                val fi2: InputStream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Files.newInputStream(file.toPath())
+                } else {
+                    FileInputStream(file)
+                }
+                val bi2 = BufferedInputStream(fi2)
+                val cis2 = when (file.extension.lowercase()) {
+                    "lzma" -> LZMACompressorInputStream(bi2)
+                    else -> CompressorStreamFactory().createCompressorInputStream(bi2)
+                }
+                extractTarStream(cis2, destinationDir, canonicalDirPath, totalBytes, buffer, directories, createSubfolder, conflictPolicy)
+            } else {
+                extractTarStream(compressorInputStream, destinationDir, canonicalDirPath, totalBytes, buffer, directories, createSubfolder, conflictPolicy)
             }
             FileUtils.setLastModifiedTime(directories)
             scanForNewFiles(destinationDir)
             showCompletionNotification(destinationDir)
             EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
+        } catch (e: TypeMismatchException) {
+            conflictEmitted = true
+            val event = AppEvent.ExtractionConflict(
+                filePath = filePath,
+                password = null,
+                destinationPath = destinationPath,
+                itemsToExtract = null,
+                serviceType = ExtractionConflictHelper.SERVICE_CS,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                bypassZipLimits = false,
+                conflictCount = 1,
+                hasTypeMismatch = true,
+                typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                isTypeMismatchFailure = true,
+                taskId = currentTaskId
+            )
+            ExtractionConflictHelper.showConflictNotification(this, event)
+            EventBus.emit(event)
         } catch (e: CompressorException) {
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } catch (e: Exception) {
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
             stopForegroundService()
-            if (useAppNameDir) {
+            if (useAppNameDir && !conflictEmitted) {
                 FileUtils.deleteInternalFileIfNeeded(this, file)
+            }
+        }
+    }
+
+    private fun extractTarStream(
+        compressorInputStream: InputStream,
+        destinationDir: File,
+        canonicalDirPath: String,
+        totalBytes: Long,
+        buffer: ByteArray,
+        directories: MutableList<DirectoryInfo>,
+        createSubfolder: Boolean,
+        conflictPolicy: ExtractConflictPolicy
+    ) {
+        var bytesRead = 0L
+        val renamedDirs = mutableMapOf<String, String>()
+        TarArchiveInputStream(compressorInputStream).use { tarInput ->
+            var entry: TarArchiveEntry? = tarInput.nextEntry
+            var lastProgress = -1
+            while (entry != null) {
+                if (extractionJob?.isActive == false) {
+                    ExtractionSupport.discard(destinationDir, createSubfolder)
+                    return
+                }
+                val rawOutputFile = File(destinationDir, entry.name)
+                progressReporter.onFileStarted(entry.name)
+                val canonicalFilePath = rawOutputFile.canonicalPath
+                if (!canonicalFilePath.startsWith(canonicalDirPath + File.separator) && canonicalFilePath != canonicalDirPath) {
+                    throw IOException("Zip Slip detected: ${entry.name}")
+                }
+
+                val outputFile = if (!createSubfolder) {
+                    ExtractionSupport.resolveEntryTarget(destinationDir, entry.name, entry.isDirectory, conflictPolicy, renamedDirs)
+                } else {
+                    rawOutputFile
+                }
+                if (outputFile == null) {
+                    entry = tarInput.nextEntry
+                    continue
+                }
+
+                if (entry.isDirectory) {
+                    outputFile.mkdirs()
+                    val lastModified = if (entry.lastModifiedDate.time > 0) entry.lastModifiedDate.time else System.currentTimeMillis()
+                    directories.add(DirectoryInfo(outputFile.path, lastModified))
+                } else {
+                    outputFile.parentFile?.mkdirs()
+                    BufferedOutputStream(FileOutputStream(outputFile)).use { output ->
+                        var n: Int
+                        while (tarInput.read(buffer).also { n = it } != -1) {
+                            if (extractionJob?.isActive == false) {
+                                ExtractionSupport.discard(destinationDir, createSubfolder)
+                                return
+                            }
+                            output.write(buffer, 0, n)
+                            bytesRead += n
+                            val progress = if (totalBytes > 0L) (bytesRead * 100 / totalBytes).toInt() else 100
+                            if (progress > lastProgress) {
+                                lastProgress = progress
+                                updateProgress(progress)
+                            }
+                        }
+                    }
+                    if (entry.lastModifiedDate.time > 0) {
+                        outputFile.setLastModified(entry.lastModifiedDate.time)
+                    }
+                }
+                entry = tarInput.nextEntry
             }
         }
     }

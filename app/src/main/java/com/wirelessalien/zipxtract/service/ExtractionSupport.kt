@@ -17,9 +17,11 @@
 
 package com.wirelessalien.zipxtract.service
 
+import com.wirelessalien.zipxtract.helper.FileUtils
 import net.sf.sevenzipjbinding.ExtractOperationResult
 import net.sf.sevenzipjbinding.SevenZipException
 import java.io.File
+import java.io.IOException
 
 /** Thrown from 7-Zip-JBinding callbacks when the user cancelled. 7-Zip-JBinding wraps it, so look for it with [ExtractionSupport.isCancelled]. */
 class ExtractionCancelledException : SevenZipException("Cancelled")
@@ -32,6 +34,24 @@ class DamagedArchiveException : SevenZipException("Damaged archive")
 
 /** UNREADABLE_HEADER: a 7z file that cannot be opened. With encrypted file names this is what a wrong password looks like. */
 enum class ExtractFailure { WRONG_PASSWORD, DAMAGED, UNREADABLE_HEADER }
+
+enum class ExtractConflictPolicy {
+    ASK, REPLACE, SKIP, KEEP_BOTH;
+
+    companion object {
+        fun fromString(value: String?): ExtractConflictPolicy =
+            entries.firstOrNull { it.name == value } ?: ASK
+    }
+}
+
+class TypeMismatchException(val entryPath: String) :
+    IOException("Cannot replace existing item at \"$entryPath\" because one is a file and the other is a folder")
+
+data class ConflictScanResult(
+    val conflictCount: Int,
+    val hasTypeMismatch: Boolean,
+    val firstMismatchPath: String?
+)
 
 object ExtractionSupport {
 
@@ -78,6 +98,9 @@ object ExtractionSupport {
 
     fun isCancelled(t: Throwable?): Boolean = causeChain(t).any { it is ExtractionCancelledException }
 
+    fun typeMismatchOf(t: Throwable?): TypeMismatchException? =
+        causeChain(t).filterIsInstance<TypeMismatchException>().firstOrNull()
+
     /** Failure carried by [t] or one of its causes, or null. */
     fun failureOf(t: Throwable?): ExtractFailure? = causeChain(t).firstNotNullOfOrNull {
         when (it) {
@@ -91,11 +114,227 @@ object ExtractionSupport {
         generateSequence(t) { if (it.cause === it) null else it.cause }.take(16)
 
     /**
-     * Removes the output directory of a failed or cancelled run. Only call this for a directory the run
-     * created itself (the services pick a destination name that does not exist yet).
+     * Resolves the destination directory for an extraction run.
+     * When [createSubfolder] is true, picks a unique child directory named after [baseName].
+     * When [createSubfolder] is false, extracts directly into [parentDir].
      */
-    fun discard(dir: File?) {
-        if (dir != null && dir.exists()) dir.deleteRecursively()
+    fun resolveDestinationDir(parentDir: File, baseName: String, createSubfolder: Boolean): File {
+        if (!createSubfolder) {
+            if (!parentDir.exists()) {
+                parentDir.mkdirs()
+            }
+            return parentDir
+        }
+        val safeBaseName = baseName.ifEmpty { "extracted" }
+        var newFileName = safeBaseName
+        var destinationDir = File(parentDir, newFileName)
+        var counter = 1
+        while (destinationDir.exists()) {
+            newFileName = "$safeBaseName ($counter)"
+            destinationDir = File(parentDir, newFileName)
+            counter++
+        }
+        return destinationDir
+    }
+
+    /**
+     * Removes the output directory of a failed or cancelled run. Only deletes when [createSubfolder]
+     * is true (the run created [dir] itself); never deletes an existing parent directory.
+     */
+    fun discard(dir: File?, createSubfolder: Boolean = true) {
+        if (createSubfolder && dir != null && dir.exists()) dir.deleteRecursively()
+    }
+
+    private fun hasFileAncestor(destinationDir: File, target: File): Boolean {
+        var current = target.parentFile
+        while (current != null && current != destinationDir) {
+            if (current.exists() && current.isFile) return true
+            current = current.parentFile
+        }
+        return false
+    }
+
+    /**
+     * Scans archive entries against [destinationDir] before writing any files.
+     * Detects both file collisions and file-vs-directory type mismatches.
+     */
+    fun scanEntryConflicts(
+        destinationDir: File,
+        entries: Sequence<Pair<String, Boolean>>,
+        archiveName: String? = null
+    ): ConflictScanResult {
+        val dstCanonical = destinationDir.canonicalPath
+        val safeDstPrefix = if (dstCanonical.endsWith(File.separator)) dstCanonical else dstCanonical + File.separator
+        var conflictCount = 0
+        var hasTypeMismatch = false
+        var firstMismatchPath: String? = null
+
+        for ((rawPath, isDir) in entries) {
+            val cleanPath = try {
+                if (rawPath.isBlank()) {
+                    if (archiveName != null && !isDir) FileUtils.fallbackArchiveEntryName(archiveName) else ""
+                } else {
+                    FileUtils.sanitizeRelativePath(rawPath).replace('\\', '/')
+                }
+            } catch (_: SecurityException) {
+                continue
+            }
+            if (cleanPath.isEmpty()) continue
+            val target = File(destinationDir, cleanPath)
+            val targetCanonical = try {
+                target.canonicalPath
+            } catch (_: IOException) {
+                continue
+            }
+            if (!targetCanonical.startsWith(safeDstPrefix) && targetCanonical != dstCanonical) continue
+
+            if (!isDir) {
+                if (target.exists()) {
+                    conflictCount++
+                    if (target.isDirectory) {
+                        hasTypeMismatch = true
+                        if (firstMismatchPath == null) firstMismatchPath = cleanPath
+                    }
+                } else if (hasFileAncestor(destinationDir, target)) {
+                    conflictCount++
+                    hasTypeMismatch = true
+                    if (firstMismatchPath == null) firstMismatchPath = cleanPath
+                }
+            } else {
+                if (target.exists() && target.isFile) {
+                    conflictCount++
+                    hasTypeMismatch = true
+                    if (firstMismatchPath == null) firstMismatchPath = cleanPath
+                } else if (hasFileAncestor(destinationDir, target)) {
+                    conflictCount++
+                    hasTypeMismatch = true
+                    if (firstMismatchPath == null) firstMismatchPath = cleanPath
+                }
+            }
+        }
+        return ConflictScanResult(conflictCount, hasTypeMismatch, firstMismatchPath)
+    }
+
+    /**
+     * Resolves the output [File] for an archive entry under [policy], or returns null if the entry
+     * should be skipped. Throws [TypeMismatchException] if [policy] is [ExtractConflictPolicy.REPLACE]
+     * and a file-vs-directory type mismatch is encountered.
+     */
+    fun resolveEntryTarget(
+        destinationDir: File,
+        rawRelativePath: String,
+        isDir: Boolean,
+        policy: ExtractConflictPolicy,
+        renamedDirs: MutableMap<String, String> = mutableMapOf()
+    ): File? {
+        val cleanPath = try {
+            FileUtils.sanitizeRelativePath(rawRelativePath).replace('\\', '/')
+        } catch (_: SecurityException) {
+            return null
+        }
+        if (cleanPath.isEmpty()) {
+            return if (isDir) destinationDir else null
+        }
+
+        val effectivePath = rewriteWithRenamedDirs(cleanPath, renamedDirs)
+        var target = File(destinationDir, effectivePath)
+
+        // Check if any ancestor directory is blocked by an existing file
+        val ancestorMismatch = hasFileAncestor(destinationDir, target)
+        if (ancestorMismatch) {
+            when (policy) {
+                ExtractConflictPolicy.REPLACE, ExtractConflictPolicy.ASK -> throw TypeMismatchException(cleanPath)
+                ExtractConflictPolicy.SKIP -> return null
+                ExtractConflictPolicy.KEEP_BOTH -> {
+                    val remapped = remapBlockedAncestor(destinationDir, cleanPath, effectivePath, renamedDirs)
+                    target = File(destinationDir, remapped)
+                }
+            }
+        }
+
+        return when (policy) {
+            ExtractConflictPolicy.REPLACE, ExtractConflictPolicy.ASK -> {
+                if (target.exists() && target.isDirectory != isDir) {
+                    throw TypeMismatchException(cleanPath)
+                }
+                target
+            }
+            ExtractConflictPolicy.SKIP -> {
+                if (isDir) {
+                    if (target.exists() && target.isFile) null else target
+                } else {
+                    if (target.exists()) null else target
+                }
+            }
+            ExtractConflictPolicy.KEEP_BOTH -> {
+                if (isDir) {
+                    if (target.exists() && target.isFile) {
+                        val parent = target.parentFile ?: destinationDir
+                        val uniqueDir = FileUtils.getUniqueDestinationFile(parent, target.name, isDirectory = true)
+                        val uniqueRel = uniqueDir.relativeTo(destinationDir).path.replace('\\', '/')
+                        renamedDirs[cleanPath] = uniqueRel
+                        uniqueDir
+                    } else {
+                        target
+                    }
+                } else {
+                    if (target.exists()) {
+                        val parent = target.parentFile ?: destinationDir
+                        FileUtils.getUniqueDestinationFile(parent, target.name, isDirectory = false)
+                    } else {
+                        target
+                    }
+                }
+            }
+        }
+    }
+
+    private fun rewriteWithRenamedDirs(cleanPath: String, renamedDirs: Map<String, String>): String {
+        if (renamedDirs.isEmpty()) return cleanPath
+        var bestPrefix: String? = null
+        for (prefix in renamedDirs.keys) {
+            if (cleanPath == prefix || cleanPath.startsWith("$prefix/")) {
+                if (bestPrefix == null || prefix.length > bestPrefix.length) {
+                    bestPrefix = prefix
+                }
+            }
+        }
+        if (bestPrefix == null) return cleanPath
+        val mappedPrefix = renamedDirs.getValue(bestPrefix)
+        return if (cleanPath == bestPrefix) mappedPrefix else mappedPrefix + cleanPath.substring(bestPrefix.length)
+    }
+
+    private fun remapBlockedAncestor(
+        destinationDir: File,
+        cleanPath: String,
+        effectivePath: String,
+        renamedDirs: MutableMap<String, String>
+    ): String {
+        val cleanSegments = cleanPath.split('/').filter { it.isNotEmpty() }
+        val segments = effectivePath.split('/').filter { it.isNotEmpty() }
+        var currentDir = destinationDir
+        var currentRel = ""
+        for (i in 0 until segments.size - 1) {
+            val seg = segments[i]
+            val candidate = File(currentDir, seg)
+            val origPrefix = if (i < cleanSegments.size) {
+                cleanSegments.take(i + 1).joinToString("/")
+            } else {
+                segments.take(i + 1).joinToString("/")
+            }
+            if (candidate.exists() && candidate.isFile) {
+                val uniqueDir = FileUtils.getUniqueDestinationFile(currentDir, seg, isDirectory = true)
+                val uniqueRel = uniqueDir.relativeTo(destinationDir).path.replace('\\', '/')
+                renamedDirs[origPrefix] = uniqueRel
+                currentDir = uniqueDir
+                currentRel = uniqueRel
+            } else {
+                currentDir = candidate
+                currentRel = if (currentRel.isEmpty()) seg else "$currentRel/$seg"
+            }
+        }
+        val leaf = segments.last()
+        return if (currentRel.isEmpty()) leaf else "$currentRel/$leaf"
     }
 }
 

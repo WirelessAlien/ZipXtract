@@ -62,6 +62,7 @@ import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.helper.FileIconHelper
 import com.wirelessalien.zipxtract.adapter.FileAdapter
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
+import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_CREATE_SUBFOLDER_ON_EXTRACT
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
@@ -70,6 +71,7 @@ import com.wirelessalien.zipxtract.helper.OngoingTaskManager
 import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.RenameDialogHelper
+import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_DESTINATION_PATH
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_JOB_ID
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_PASSWORD
@@ -81,6 +83,7 @@ import com.wirelessalien.zipxtract.databinding.PasswordInputDialogBinding
 import com.wirelessalien.zipxtract.databinding.ProgressDialogExtractBinding
 import com.wirelessalien.zipxtract.helper.ChecksumUtils
 import com.wirelessalien.zipxtract.helper.EncryptionCheckHelper
+import com.wirelessalien.zipxtract.helper.ExtractionConflictHelper
 import com.wirelessalien.zipxtract.helper.ExtractionProgressDialogController
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
@@ -251,6 +254,18 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                         binding.linearProgressBar.visibility = View.GONE
                         eProgressDialogController.dismiss()
                         ZipLimitOverrideHelper.showOverrideDialog(
+                            context = requireContext(),
+                            fileOperationsDao = fileOperationsDao,
+                            event = event,
+                            onRetryStarted = {
+                                eProgressDialogController.showNew(getString(R.string.extracting_progress, 0))
+                            }
+                        )
+                    }
+                    is AppEvent.ExtractionConflict -> {
+                        binding.linearProgressBar.visibility = View.GONE
+                        eProgressDialogController.dismiss()
+                        ExtractionConflictHelper.showConflictDialog(
                             context = requireContext(),
                             fileOperationsDao = fileOperationsDao,
                             event = event,
@@ -578,6 +593,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
         binding.outputPathInput.setText(defaultPath)
         binding.outputPathDisplay.text = PathUtils.formatPath(defaultPath, requireContext())
+        binding.checkboxCreateSubfolder.isChecked = sharedPreferences.getBoolean(PREFERENCE_CREATE_SUBFOLDER_ON_EXTRACT, true)
 
         binding.outputPathLayout.setEndIconOnClickListener {
             val pathPicker = PathPickerFragment.newInstance()
@@ -612,12 +628,13 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             val fileExtension = file.name.split('.').takeLast(2).joinToString(".").lowercase()
             val supportedExtensions = listOf("tar.bz2", "tar.gz", "tar.lz4", "tar.lzma", "tar.sz", "tar.xz", "tar.zstd", "tar.zst")
             val destinationPath = binding.outputPathInput.text.toString()
+            val createSubfolder = binding.checkboxCreateSubfolder.isChecked
 
             if (supportedExtensions.any { fileExtension.endsWith(it) }) {
-                startExtractionCsService(filePaths, destinationPath)
+                startExtractionCsService(filePaths, destinationPath, createSubfolder)
             } else {
                 if (file.extension.lowercase() == "tar") {
-                    startExtractionService(filePaths, null, destinationPath)
+                    startExtractionService(filePaths, null, destinationPath, createSubfolder)
                     bottomSheetDialog.dismiss()
                 } else {
                     val loadingDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -635,23 +652,23 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                             val isEncrypted = EncryptionCheckHelper.isEncrypted(file)
                             withContext(Dispatchers.Main) {
                                 if (isMultipartZip) {
-                                    if (isEncrypted) showPasswordInputMultiZipDialog(filePaths, destinationPath)
-                                    else startMultiZipExtractionService(filePaths, null, destinationPath)
+                                    if (isEncrypted) showPasswordInputMultiZipDialog(filePaths, destinationPath, createSubfolder)
+                                    else startMultiZipExtractionService(filePaths, null, destinationPath, createSubfolder)
                                 } else if (isMultipart7z) {
-                                    if (isEncrypted) showPasswordInputMulti7zDialog(filePaths, destinationPath)
-                                    else startMulti7zExtractionService(filePaths, null, destinationPath)
+                                    if (isEncrypted) showPasswordInputMulti7zDialog(filePaths, destinationPath, createSubfolder)
+                                    else startMulti7zExtractionService(filePaths, null, destinationPath, createSubfolder)
                                 } else if (isMultipartRar) {
-                                    if (isEncrypted) showPasswordInputMultiRarDialog(filePaths, destinationPath)
-                                    else startRarExtractionService(filePaths, null, destinationPath)
+                                    if (isEncrypted) showPasswordInputMultiRarDialog(filePaths, destinationPath, createSubfolder)
+                                    else startRarExtractionService(filePaths, null, destinationPath, createSubfolder)
                                 } else {
                                     if (file.extension.equals("rar", ignoreCase = true)) {
-                                        if (isEncrypted) showPasswordInputMultiRarDialog(filePaths, destinationPath)
-                                        else startRarExtractionService(filePaths, null, destinationPath)
+                                        if (isEncrypted) showPasswordInputMultiRarDialog(filePaths, destinationPath, createSubfolder)
+                                        else startRarExtractionService(filePaths, null, destinationPath, createSubfolder)
                                     } else {
                                         if (isEncrypted) {
-                                            showPasswordInputDialog(filePaths, destinationPath)
+                                            showPasswordInputDialog(filePaths, destinationPath, createSubfolder)
                                         } else {
-                                            startExtractionService(filePaths, null, destinationPath)
+                                            startExtractionService(filePaths, null, destinationPath, createSubfolder)
                                         }
                                     }
                                 }
@@ -781,7 +798,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "text/plain"
     }
 
-    private fun showPasswordInputDialog(file: String, destinationPath: String?) {
+    private fun showPasswordInputDialog(file: String, destinationPath: String?, createSubfolder: Boolean) {
         val binding = PasswordInputDialogBinding.inflate(layoutInflater)
 
         MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -789,15 +806,15 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             .setView(binding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 val password = binding.passwordInput.text.toString()
-                startExtractionService(file, password.ifBlank { null }, destinationPath)
+                startExtractionService(file, password.ifBlank { null }, destinationPath, createSubfolder)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                startExtractionService(file, null, destinationPath)
+                startExtractionService(file, null, destinationPath, createSubfolder)
             }
             .show()
     }
 
-    private fun showPasswordInputMultiRarDialog(file: String, destinationPath: String?) {
+    private fun showPasswordInputMultiRarDialog(file: String, destinationPath: String?, createSubfolder: Boolean) {
         val binding = PasswordInputDialogBinding.inflate(layoutInflater)
 
         MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -805,15 +822,15 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             .setView(binding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 val password = binding.passwordInput.text.toString()
-                startRarExtractionService(file, password.ifBlank { null }, destinationPath)
+                startRarExtractionService(file, password.ifBlank { null }, destinationPath, createSubfolder)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                startRarExtractionService(file, null, destinationPath)
+                startRarExtractionService(file, null, destinationPath, createSubfolder)
             }
             .show()
     }
 
-    private fun showPasswordInputMulti7zDialog(file: String, destinationPath: String?) {
+    private fun showPasswordInputMulti7zDialog(file: String, destinationPath: String?, createSubfolder: Boolean) {
         val binding = PasswordInputDialogBinding.inflate(layoutInflater)
 
         MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -821,15 +838,15 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             .setView(binding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 val password = binding.passwordInput.text.toString()
-                startMulti7zExtractionService(file, password.ifBlank { null }, destinationPath)
+                startMulti7zExtractionService(file, password.ifBlank { null }, destinationPath, createSubfolder)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                startMulti7zExtractionService(file, null, destinationPath)
+                startMulti7zExtractionService(file, null, destinationPath, createSubfolder)
             }
             .show()
     }
 
-    private fun showPasswordInputMultiZipDialog(file: String, destinationPath: String?) {
+    private fun showPasswordInputMultiZipDialog(file: String, destinationPath: String?, createSubfolder: Boolean) {
         val binding = PasswordInputDialogBinding.inflate(layoutInflater)
 
         MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
@@ -837,15 +854,21 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             .setView(binding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 val password = binding.passwordInput.text.toString()
-                startMultiZipExtractionService(file, password.ifBlank { null }, destinationPath)
+                startMultiZipExtractionService(file, password.ifBlank { null }, destinationPath, createSubfolder)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                startMultiZipExtractionService(file, null, destinationPath)
+                startMultiZipExtractionService(file, null, destinationPath, createSubfolder)
             }
             .show()
     }
 
-    private fun startExtractionService(file: String, password: String?, destinationPath: String?) {
+    fun showExtractionProgress() {
+        if (::eProgressDialogController.isInitialized) {
+            eProgressDialogController.showNew(getString(R.string.extracting_progress, 0))
+        }
+    }
+
+    private fun startExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
@@ -853,24 +876,26 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_CREATE_SUBFOLDER, createSubfolder)
             putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
-    private fun startExtractionCsService(file: String, destinationPath: String?) {
+    private fun startExtractionCsService(file: String, destinationPath: String?, createSubfolder: Boolean) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(requireContext(), ExtractCsArchiveService::class.java).apply {
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_CREATE_SUBFOLDER, createSubfolder)
             putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
-    private fun startRarExtractionService(file: String, password: String?, destinationPath: String?) {
+    private fun startRarExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
@@ -878,12 +903,13 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_CREATE_SUBFOLDER, createSubfolder)
             putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
-    private fun startMulti7zExtractionService(file: String, password: String?, destinationPath: String?) {
+    private fun startMulti7zExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
@@ -891,12 +917,13 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_CREATE_SUBFOLDER, createSubfolder)
             putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)
     }
 
-    private fun startMultiZipExtractionService(file: String, password: String?, destinationPath: String?) {
+    private fun startMultiZipExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         showExtractionProgressDialog()
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
@@ -904,6 +931,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             putExtra(EXTRA_JOB_ID, jobId)
             putExtra(EXTRA_PASSWORD, password)
             putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+            putExtra(EXTRA_CREATE_SUBFOLDER, createSubfolder)
             putExtra(EXTRA_TASK_ID, taskId)
         }
         ContextCompat.startForegroundService(requireContext(), intent)

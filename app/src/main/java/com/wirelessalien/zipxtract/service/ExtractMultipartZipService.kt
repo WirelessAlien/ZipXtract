@@ -42,6 +42,7 @@ import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRAC
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.ExtractionConflictHelper
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -113,6 +114,8 @@ class ExtractMultipartZipService : Service() {
         val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
+        val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
+        val conflictPolicy = ExtractConflictPolicy.fromString(intent?.getStringExtra(ServiceConstants.EXTRA_CONFLICT_POLICY))
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
 
@@ -177,7 +180,7 @@ class ExtractMultipartZipService : Service() {
                 } else {
                     directFilePath!!
                 }
-                extractArchive(fileToExtract, password, destinationPath, bypassZipLimits)
+                extractArchive(fileToExtract, password, destinationPath, bypassZipLimits, createSubfolder, conflictPolicy)
                 if (!jobId.isNullOrEmpty()) {
                     fileOperationsDao.deleteFilesForJob(jobId)
                 }
@@ -231,7 +234,9 @@ class ExtractMultipartZipService : Service() {
         filePath: String,
         password: String?,
         destinationPath: String?,
-        bypassZipLimits: Boolean = false
+        bypassZipLimits: Boolean = false,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
     ) {
 
         if (filePath.isEmpty()) {
@@ -282,17 +287,56 @@ class ExtractMultipartZipService : Service() {
                 }
             }
 
-            var directoryName = file.nameWithoutExtension
-            var extractDir = File(parentDir, directoryName)
-            var counter = 1
-
-            while (extractDir.exists()) {
-                directoryName = "${file.nameWithoutExtension} ($counter)"
-                extractDir = File(parentDir, directoryName)
-                counter++
-            }
+            val extractDir = ExtractionSupport.resolveDestinationDir(parentDir, file.nameWithoutExtension, createSubfolder)
 
             val fileHeaders = zipFile.fileHeaders
+            if (!createSubfolder) {
+                val scan = ExtractionSupport.scanEntryConflicts(
+                    extractDir,
+                    fileHeaders.asSequence().map { it.fileName to it.isDirectory }
+                )
+                if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
+                    completed = true
+                    val event = AppEvent.ExtractionConflict(
+                        filePath = filePath,
+                        password = password,
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        serviceType = ExtractionConflictHelper.SERVICE_MULTIPART_ZIP,
+                        useAppNameDir = false,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = bypassZipLimits,
+                        conflictCount = scan.conflictCount,
+                        hasTypeMismatch = scan.hasTypeMismatch,
+                        taskId = currentTaskId
+                    )
+                    ExtractionConflictHelper.showConflictNotification(this, event)
+                    EventBus.emit(event)
+                    stopForegroundService()
+                    return
+                } else if (conflictPolicy == ExtractConflictPolicy.REPLACE && scan.hasTypeMismatch) {
+                    completed = true
+                    val event = AppEvent.ExtractionConflict(
+                        filePath = filePath,
+                        password = password,
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        serviceType = ExtractionConflictHelper.SERVICE_MULTIPART_ZIP,
+                        useAppNameDir = false,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = bypassZipLimits,
+                        conflictCount = 1,
+                        hasTypeMismatch = true,
+                        typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                        isTypeMismatchFailure = true,
+                        taskId = currentTaskId
+                    )
+                    ExtractionConflictHelper.showConflictNotification(this, event)
+                    EventBus.emit(event)
+                    stopForegroundService()
+                    return
+                }
+            }
             ZipSecurityHelper.validateZipEntries(fileHeaders, extractDir, bypassLimits = bypassZipLimits)
             extractDir.mkdirs()
             createdDir = extractDir
@@ -303,6 +347,69 @@ class ExtractMultipartZipService : Service() {
             val directories = mutableListOf<DirectoryInfo>()
             val canonicalExtractPath = extractDir.canonicalPath
             val destDirPath = canonicalExtractPath + if (canonicalExtractPath.endsWith(File.separator)) "" else File.separator
+
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.SKIP || conflictPolicy == ExtractConflictPolicy.KEEP_BOTH)) {
+                val renamedDirs = mutableMapOf<String, String>()
+                val resolvedPairs = fileHeaders.mapNotNull { header ->
+                    val target = ExtractionSupport.resolveEntryTarget(extractDir, header.fileName, header.isDirectory, conflictPolicy, renamedDirs)
+                        ?: return@mapNotNull null
+                    val relName = target.relativeTo(extractDir).path.replace('\\', '/')
+                    if (header.isDirectory && target.canonicalPath.startsWith(destDirPath)) {
+                        val lastModified = if (header.lastModifiedTime > 0) header.lastModifiedTimeEpoch else System.currentTimeMillis()
+                        directories.add(DirectoryInfo(target.path, lastModified))
+                    }
+                    header to relName
+                }
+                if (resolvedPairs.isEmpty()) {
+                    completed = true
+                    scanForNewFiles(extractDir)
+                    showCompletionNotification(extractDir)
+                    EventBus.emit(AppEvent.ExtractionComplete(extractDir.absolutePath, currentTaskId))
+                    return
+                }
+                val totalUncompressedSize = resolvedPairs.sumOf { it.first.uncompressedSize.coerceAtLeast(0L) }
+                var cumulativeBytesWritten = 0L
+                var lastProgress = -1
+                for ((index, pair) in resolvedPairs.withIndex()) {
+                    val (header, relName) = pair
+                    if (relName != header.fileName.replace('\\', '/').trimStart('/').trimEnd('/')) {
+                        zipFile.extractFile(header, extractDir.absolutePath, relName, unzipParameters)
+                    } else {
+                        zipFile.extractFile(header, extractDir.absolutePath, unzipParameters)
+                    }
+                    while (progressMonitor!!.state != ProgressMonitor.State.READY) {
+                        ZipSecurityHelper.checkRuntimeLimits(
+                            cumulativeBytesWritten + progressMonitor!!.workCompleted,
+                            extractDir,
+                            initialAvailableBytes = initialAvailableBytes,
+                            bypassLimits = bypassZipLimits
+                        )?.let { limitError ->
+                            progressMonitor!!.isCancelAllTasks = true
+                            val deadline = System.currentTimeMillis() + 5000L
+                            while (progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                                delay(25)
+                            }
+                            ExtractionSupport.discard(extractDir, createSubfolder)
+                            throw ZipLimitExceededException(limitError)
+                        }
+                        if (progressMonitor!!.state == ProgressMonitor.State.BUSY) {
+                            val percentDone = if (totalUncompressedSize > 0L) {
+                                (((cumulativeBytesWritten + progressMonitor!!.workCompleted) * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
+                            } else {
+                                ((index * 100 + progressMonitor!!.percentDone) / resolvedPairs.size).coerceIn(0, 100)
+                            }
+                            val activeFile = progressMonitor!!.fileName?.takeIf { it.isNotBlank() } ?: header.fileName
+                            if (percentDone > lastProgress) lastProgress = percentDone
+                            progressReporter.onProgress(lastProgress.coerceAtLeast(0), activeFile)
+                        }
+                        delay(100)
+                    }
+                    cumulativeBytesWritten += progressMonitor!!.workCompleted
+                    if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED || progressMonitor!!.result == ProgressMonitor.Result.ERROR) {
+                        break
+                    }
+                }
+            } else {
 
             fileHeaders.forEach { header ->
                 if (header.isDirectory) {
@@ -330,7 +437,7 @@ class ExtractMultipartZipService : Service() {
                     while (progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
                         delay(25)
                     }
-                    extractDir.deleteRecursively()
+                    ExtractionSupport.discard(extractDir, createSubfolder)
                     throw ZipLimitExceededException(limitError)
                 }
                 if (progressMonitor!!.state == ProgressMonitor.State.BUSY) {
@@ -343,9 +450,10 @@ class ExtractMultipartZipService : Service() {
                 }
                 delay(100)
             }
+            }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                ExtractionSupport.discard(extractDir)
+                ExtractionSupport.discard(extractDir, createSubfolder)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
                 completed = true
@@ -360,10 +468,30 @@ class ExtractMultipartZipService : Service() {
                 } else {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
-                ExtractionSupport.discard(extractDir)
+                ExtractionSupport.discard(extractDir, createSubfolder)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
+        } catch (e: TypeMismatchException) {
+            completed = true
+            val event = AppEvent.ExtractionConflict(
+                filePath = filePath,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = null,
+                serviceType = ExtractionConflictHelper.SERVICE_MULTIPART_ZIP,
+                useAppNameDir = false,
+                createSubfolder = createSubfolder,
+                bypassZipLimits = bypassZipLimits,
+                conflictCount = 1,
+                hasTypeMismatch = true,
+                typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                isTypeMismatchFailure = true,
+                taskId = currentTaskId
+            )
+            ExtractionConflictHelper.showConflictNotification(this, event)
+            EventBus.emit(event)
+            stopForegroundService()
         } catch (e: ZipLimitExceededException) {
             val errorMessage = e.message ?: getString(R.string.general_error_msg)
             val event = AppEvent.ExtractionLimitExceeded(
@@ -374,12 +502,14 @@ class ExtractMultipartZipService : Service() {
                 itemsToExtract = null,
                 isMultipartZip = true,
                 useAppNameDir = false,
+                createSubfolder = createSubfolder,
+                conflictPolicy = conflictPolicy,
                 taskId = currentTaskId
             )
             showLimitExceededNotification(event)
             EventBus.emit(event)
         } catch (e: ZipException) {
-            ExtractionSupport.discard(createdDir)
+            ExtractionSupport.discard(createdDir, createSubfolder)
             e.printStackTrace()
             if (e.type == ZipException.Type.WRONG_PASSWORD) {
                 showErrorNotification(getString(R.string.wrong_password))
@@ -394,7 +524,7 @@ class ExtractMultipartZipService : Service() {
                 while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
                     Thread.sleep(25)
                 }
-                ExtractionSupport.discard(createdDir)
+                ExtractionSupport.discard(createdDir, createSubfolder)
             }
         }
     }
@@ -433,6 +563,8 @@ class ExtractMultipartZipService : Service() {
             putExtra(ServiceConstants.EXTRA_FILE_PATH, event.filePath)
             putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
             putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
+            putExtra(ServiceConstants.EXTRA_CONFLICT_POLICY, event.conflictPolicy.name)
             putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

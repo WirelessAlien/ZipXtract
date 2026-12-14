@@ -62,6 +62,8 @@ import com.wirelessalien.zipxtract.databinding.ActivityMainBinding
 import com.wirelessalien.zipxtract.databinding.DialogCrashLogBinding
 import com.wirelessalien.zipxtract.fragment.ArchiveFragment
 import com.wirelessalien.zipxtract.fragment.MainFragment
+import com.wirelessalien.zipxtract.helper.ExtractionConflictHelper
+import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.MimeTypeHelper
 import com.wirelessalien.zipxtract.helper.SearchHistoryManager
 import com.wirelessalien.zipxtract.helper.Searchable
@@ -481,6 +483,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent()
+    }
+
     private fun handleIntent() {
         when (intent.action) {
             ACTION_CREATE_ARCHIVE -> {
@@ -510,6 +518,22 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     loadFragment(mainFragment)
+                }
+            }
+            ExtractionConflictHelper.ACTION_RESOLVE_EXTRACTION_CONFLICT -> {
+                ExtractionConflictHelper.parseConflictEvent(intent)?.let { event ->
+                    ExtractionConflictHelper.showConflictDialog(
+                        context = this,
+                        fileOperationsDao = FileOperationsDao(this),
+                        event = event,
+                        onRetryStarted = {
+                            when (val fragment = supportFragmentManager.findFragmentById(R.id.container)) {
+                                is MainFragment -> fragment.showExtractionProgress()
+                                is com.wirelessalien.zipxtract.fragment.ArchiveFragment -> fragment.showExtractionProgress()
+                                is com.wirelessalien.zipxtract.fragment.SevenZipFragment -> fragment.showExtractionProgress()
+                            }
+                        }
+                    )
                 }
             }
         }

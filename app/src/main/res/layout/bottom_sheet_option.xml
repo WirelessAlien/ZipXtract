@@ -240,6 +240,16 @@
             android:layout_marginTop="2dp"
             android:textAppearance="@style/TextAppearance.Material3.BodySmall.Emphasized"/>
 
+        <com.google.android.material.checkbox.MaterialCheckBox
+            android:id="@+id/checkboxCreateSubfolder"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginTop="8dp"
+            android:checked="true"
+            android:text="@string/create_subfolder" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnExtract"
             android:layout_width="match_parent"
@@ -247,7 +257,7 @@
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="16dp"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="12dp"
             android:layout_marginBottom="20dp"
             android:maxLines="1"
             android:ellipsize="end"

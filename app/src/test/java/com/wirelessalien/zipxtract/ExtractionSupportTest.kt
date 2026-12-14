@@ -17,9 +17,11 @@
 package com.wirelessalien.zipxtract
 
 import com.wirelessalien.zipxtract.service.DamagedArchiveException
+import com.wirelessalien.zipxtract.service.ExtractConflictPolicy
 import com.wirelessalien.zipxtract.service.ExtractFailure
 import com.wirelessalien.zipxtract.service.ExtractionCancelledException
 import com.wirelessalien.zipxtract.service.ExtractionSupport
+import com.wirelessalien.zipxtract.service.TypeMismatchException
 import com.wirelessalien.zipxtract.service.WrongPasswordException
 import net.sf.sevenzipjbinding.ExtractOperationResult
 import net.sf.sevenzipjbinding.SevenZipException
@@ -83,6 +85,172 @@ class ExtractionSupportTest {
             assertTrue(keep.isFile)
             ExtractionSupport.discard(out)
             ExtractionSupport.discard(null)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resolveDestinationDirRespectsCreateSubfolder() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-resolve").toFile()
+        try {
+            val direct = ExtractionSupport.resolveDestinationDir(root, "archive", createSubfolder = false)
+            assertEquals(root, direct)
+
+            val firstSub = ExtractionSupport.resolveDestinationDir(root, "archive", createSubfolder = true)
+            assertEquals(File(root, "archive"), firstSub)
+            firstSub.mkdirs()
+
+            val secondSub = ExtractionSupport.resolveDestinationDir(root, "archive", createSubfolder = true)
+            assertEquals(File(root, "archive (1)"), secondSub)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun discardDoesNotDeleteParentWhenCreateSubfolderIsFalse() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-discard-nosub").toFile()
+        try {
+            val keep = File(root, "existing.txt").also { it.writeText("user data") }
+            ExtractionSupport.discard(root, createSubfolder = false)
+            assertTrue(root.exists())
+            assertTrue(keep.isFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun scanEntryConflictsDetectsFileAndTypeMismatches() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-scan").toFile()
+        try {
+            File(root, "existing.txt").writeText("old")
+            File(root, "existingDir").mkdirs()
+            File(root, "existingFile").writeText("blocker")
+
+            val scan = ExtractionSupport.scanEntryConflicts(
+                root,
+                sequenceOf(
+                    "new.txt" to false,
+                    "existing.txt" to false,
+                    "existingDir" to false,
+                    "existingFile/child.txt" to false
+                )
+            )
+            assertEquals(3, scan.conflictCount)
+            assertTrue(scan.hasTypeMismatch)
+            assertEquals("existingDir", scan.firstMismatchPath)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resolveEntryTargetHandlesSkipKeepBothAndReplaceMismatch() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-resolve-policy").toFile()
+        try {
+            File(root, "doc.txt").writeText("old")
+            File(root, "folder").mkdirs()
+            File(root, "blocked").writeText("file")
+
+            // SKIP skips existing file and type-mismatched entries, keeps new
+            assertNull(ExtractionSupport.resolveEntryTarget(root, "doc.txt", false, ExtractConflictPolicy.SKIP))
+            assertNull(ExtractionSupport.resolveEntryTarget(root, "folder", false, ExtractConflictPolicy.SKIP))
+            assertEquals(File(root, "fresh.txt"), ExtractionSupport.resolveEntryTarget(root, "fresh.txt", false, ExtractConflictPolicy.SKIP))
+
+            // KEEP_BOTH auto-renames colliding file and remaps blocked directory
+            val renamedFile = ExtractionSupport.resolveEntryTarget(root, "doc.txt", false, ExtractConflictPolicy.KEEP_BOTH)!!
+            assertEquals("doc (1).txt", renamedFile.name)
+
+            val renamedDirs = mutableMapOf<String, String>()
+            val remappedDir = ExtractionSupport.resolveEntryTarget(root, "blocked", true, ExtractConflictPolicy.KEEP_BOTH, renamedDirs)!!
+            assertEquals("blocked (1)", remappedDir.name)
+            val childUnderRemapped = ExtractionSupport.resolveEntryTarget(root, "blocked/inner.txt", false, ExtractConflictPolicy.KEEP_BOTH, renamedDirs)!!
+            assertEquals(File(root, "blocked (1)/inner.txt"), childUnderRemapped)
+
+            // REPLACE throws TypeMismatchException on file-vs-directory mismatch
+            var threw = false
+            try {
+                ExtractionSupport.resolveEntryTarget(root, "folder", false, ExtractConflictPolicy.REPLACE)
+            } catch (_: TypeMismatchException) {
+                threw = true
+            }
+            assertTrue(threw)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun remapBlockedAncestorUsesCleanPrefixWhenMultipleAncestorsBlocked() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-remap-multi").toFile()
+        try {
+            File(root, "a").writeText("fileA")
+
+            val renamedDirs = mutableMapOf<String, String>()
+            val pre = ExtractionSupport.resolveEntryTarget(root, "a/x.txt", false, ExtractConflictPolicy.KEEP_BOTH, renamedDirs)
+            assertEquals(File(root, "a (1)/x.txt"), pre)
+            assertEquals("a (1)", renamedDirs["a"])
+
+            File(root, "a (1)/b").apply {
+                parentFile?.mkdirs()
+                writeText("fileB")
+            }
+
+            val first = ExtractionSupport.resolveEntryTarget(root, "a/b/c.txt", false, ExtractConflictPolicy.KEEP_BOTH, renamedDirs)
+            assertEquals(File(root, "a (1)/b (1)/c.txt"), first)
+            assertEquals("a (1)/b (1)", renamedDirs["a/b"])
+
+            val second = ExtractionSupport.resolveEntryTarget(root, "a/b/d.txt", false, ExtractConflictPolicy.KEEP_BOTH, renamedDirs)
+            assertEquals(File(root, "a (1)/b (1)/d.txt"), second)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun scanEntryConflictsHandlesSanitizationAndBlankFallback() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-scan-sanitize").toFile()
+        try {
+            File(root, "archive").writeText("existing")
+            File(root, "sub/file.txt").apply {
+                parentFile?.mkdirs()
+                writeText("existing")
+            }
+
+            val result = ExtractionSupport.scanEntryConflicts(
+                root,
+                sequenceOf(
+                    "" to false,
+                    "./sub/file.txt" to false,
+                    "../escape.txt" to false
+                ),
+                archiveName = "archive.gz"
+            )
+            assertEquals(2, result.conflictCount)
+            assertFalse(result.hasTypeMismatch)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resolveEntryTargetNormalizesDotSlashAndRejectsTraversal() {
+        val root = java.nio.file.Files.createTempDirectory("zipxtract-resolve-norm").toFile()
+        try {
+            File(root, "dir").writeText("file")
+            val renamedDirs = mutableMapOf<String, String>()
+            val resolved = ExtractionSupport.resolveEntryTarget(
+                root,
+                "./dir/file.txt",
+                false,
+                ExtractConflictPolicy.KEEP_BOTH,
+                renamedDirs
+            )
+            assertEquals(File(root, "dir (1)/file.txt"), resolved)
+            assertEquals("dir (1)", renamedDirs["dir"])
+            assertNull(ExtractionSupport.resolveEntryTarget(root, "../escape.txt", false, ExtractConflictPolicy.KEEP_BOTH))
         } finally {
             root.deleteRecursively()
         }

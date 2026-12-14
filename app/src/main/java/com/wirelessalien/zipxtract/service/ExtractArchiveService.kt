@@ -46,6 +46,7 @@ import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.ExtractionConflictHelper
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -178,6 +179,8 @@ class ExtractArchiveService : Service() {
         val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
         val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
+        val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
+        val conflictPolicy = ExtractConflictPolicy.fromString(intent?.getStringExtra(ServiceConstants.EXTRA_CONFLICT_POLICY))
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val itemsToExtract = intent?.getStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT)
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
@@ -243,7 +246,7 @@ class ExtractArchiveService : Service() {
                     directFilePath!!
                 }
 
-                extractArchive(filePath, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits)
+                extractArchive(filePath, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder, conflictPolicy)
                 if (jobId != null) {
                     fileOperationsDao.deleteFilesForJob(jobId)
                 }
@@ -300,7 +303,9 @@ class ExtractArchiveService : Service() {
         useAppNameDir: Boolean,
         destinationPath: String?,
         itemsToExtract: ArrayList<String>?,
-        bypassZipLimits: Boolean = false
+        bypassZipLimits: Boolean = false,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
     ) {
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
@@ -313,11 +318,11 @@ class ExtractArchiveService : Service() {
         val file = File(filePath)
         when {
             file.extension.equals("zip", ignoreCase = true) -> {
-                extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits)
+                extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder, conflictPolicy)
                 return
             }
             file.extension.equals("tar", ignoreCase = true) -> {
-                extractTarArchive(file, useAppNameDir, destinationPath)
+                extractTarArchive(file, useAppNameDir, destinationPath, createSubfolder, conflictPolicy)
                 return
             }
         }
@@ -356,45 +361,58 @@ class ExtractArchiveService : Service() {
             }
 
             val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
-            var newFileName = baseFileName
-            var destinationDir = File(parentDir, newFileName)
-            var counter = 1
-
-            while (destinationDir.exists()) {
-                newFileName = "$baseFileName ($counter)"
-                destinationDir = File(parentDir, newFileName)
-                counter++
-            }
+            val destinationDir = ExtractionSupport.resolveDestinationDir(parentDir, baseFileName, createSubfolder)
             createdDir = destinationDir
             sevenZipFailure = null
+            conflictEmitted = false
 
-            var success = trySevenZip(file, destinationDir, password, itemsToExtract)
+            var success = trySevenZip(file, destinationDir, password, itemsToExtract, useAppNameDir, destinationPath, bypassZipLimits, createSubfolder, conflictPolicy)
             if (success) {
-                if (useAppNameDir) {
+                if (useAppNameDir && !conflictEmitted) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
 
-            ExtractionSupport.discard(destinationDir)
-            success = tryLibArchiveAndroid(file, destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
+            success = tryLibArchiveAndroid(
+                file = file,
+                destinationDir = destinationDir,
+                itemsToExtract = itemsToExtract,
+                password = password,
+                useAppNameDir = useAppNameDir,
+                destinationPath = destinationPath,
+                bypassZipLimits = bypassZipLimits,
+                createSubfolder = createSubfolder,
+                conflictPolicy = conflictPolicy
+            )
             if (success) {
-                if (useAppNameDir) {
+                if (useAppNameDir && !conflictEmitted) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
 
-            ExtractionSupport.discard(destinationDir)
-            success = tryApacheCommonsCompress(file, destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
+            success = tryApacheCommonsCompress(
+                file = file,
+                destinationDir = destinationDir,
+                itemsToExtract = itemsToExtract,
+                password = password,
+                useAppNameDir = useAppNameDir,
+                destinationPath = destinationPath,
+                bypassZipLimits = bypassZipLimits,
+                createSubfolder = createSubfolder,
+                conflictPolicy = conflictPolicy
+            )
             if (success) {
-                if (useAppNameDir) {
+                if (useAppNameDir && !conflictEmitted) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
                 return
             }
 
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
             val failureMessage = when (sevenZipFailure) {
                 ExtractFailure.DAMAGED -> getString(R.string.archive_damaged)
                 ExtractFailure.UNREADABLE_HEADER -> getString(R.string.archive_open_failed_encrypted)
@@ -407,23 +425,33 @@ class ExtractArchiveService : Service() {
             }
 
         } catch (e: kotlinx.coroutines.CancellationException) {
-            ExtractionSupport.discard(createdDir)
+            ExtractionSupport.discard(createdDir, createSubfolder)
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
         } catch (e: CancellationException) {
             // Operation cancelled, stop service
-            ExtractionSupport.discard(createdDir)
+            ExtractionSupport.discard(createdDir, createSubfolder)
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
         } catch (e: Exception) {
-            ExtractionSupport.discard(createdDir)
+            ExtractionSupport.discard(createdDir, createSubfolder)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         }
     }
 
-    private fun trySevenZip(file: File, destinationDir: File, password: String?, itemsToExtract: ArrayList<String>?): Boolean {
+    private fun trySevenZip(
+        file: File,
+        destinationDir: File,
+        password: String?,
+        itemsToExtract: ArrayList<String>?,
+        useAppNameDir: Boolean,
+        destinationPath: String?,
+        bypassZipLimits: Boolean,
+        createSubfolder: Boolean,
+        conflictPolicy: ExtractConflictPolicy
+    ): Boolean {
         var inStream: RandomAccessFileInStream? = null
         try {
             inStream = RandomAccessFileInStream(RandomAccessFile(file, "r"))
@@ -431,9 +459,7 @@ class ExtractArchiveService : Service() {
             destinationDir.mkdirs()
 
             try {
-                val extractCallback = ExtractCallback(inArchive, destinationDir, password, file.name)
-                
-                if (!itemsToExtract.isNullOrEmpty()) {
+                val selectedIndices: IntArray? = if (!itemsToExtract.isNullOrEmpty()) {
                     val itemsSet = itemsToExtract.map { it.removeSuffix("/") }.toSet()
                     val indices = mutableListOf<Int>()
                     val count = inArchive.numberOfItems
@@ -443,10 +469,58 @@ class ExtractArchiveService : Service() {
                             indices.add(i)
                         }
                     }
-                    inArchive.extract(indices.toIntArray(), false, extractCallback)
+                    indices.toIntArray()
                 } else {
-                    inArchive.extract(null, false, extractCallback)
+                    null
                 }
+
+                if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                    val itemIndices = selectedIndices?.asSequence() ?: (0 until inArchive.numberOfItems).asSequence()
+                    val scan = ExtractionSupport.scanEntryConflicts(
+                        destinationDir,
+                        itemIndices.mapNotNull { idx ->
+                            if (SevenZipExtractHelper.isArchiveLink(inArchive, idx)) return@mapNotNull null
+                            val rawPath = inArchive.getStringProperty(idx, PropID.PATH) ?: return@mapNotNull null
+                            val isDir = java.lang.Boolean.TRUE == inArchive.getProperty(idx, PropID.IS_FOLDER)
+                            rawPath to isDir
+                        },
+                        file.name
+                    )
+                    if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
+                        emitConflictEvent(
+                            filePath = file.absolutePath,
+                            password = password,
+                            destinationPath = destinationPath,
+                            itemsToExtract = itemsToExtract,
+                            useAppNameDir = useAppNameDir,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = bypassZipLimits,
+                            conflictCount = scan.conflictCount,
+                            hasTypeMismatch = scan.hasTypeMismatch
+                        )
+                        stopForegroundService()
+                        return true
+                    } else if (conflictPolicy == ExtractConflictPolicy.REPLACE && scan.hasTypeMismatch) {
+                        emitConflictEvent(
+                            filePath = file.absolutePath,
+                            password = password,
+                            destinationPath = destinationPath,
+                            itemsToExtract = itemsToExtract,
+                            useAppNameDir = useAppNameDir,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = bypassZipLimits,
+                            conflictCount = 1,
+                            hasTypeMismatch = true,
+                            typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                            isTypeMismatchFailure = true
+                        )
+                        stopForegroundService()
+                        return true
+                    }
+                }
+
+                val extractCallback = ExtractCallback(inArchive, destinationDir, password, file.name, createSubfolder, conflictPolicy)
+                inArchive.extract(selectedIndices, false, extractCallback)
 
                 if (extractCallback.hasError) {
                     return false
@@ -460,6 +534,7 @@ class ExtractArchiveService : Service() {
                     return true
                 }
             } catch (e: SevenZipException) {
+                ExtractionSupport.typeMismatchOf(e)?.let { throw it }
                 if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                     throw CancellationException("Cancelled")
                 }
@@ -473,6 +548,22 @@ class ExtractArchiveService : Service() {
             } finally {
                 inArchive.close()
             }
+        } catch (e: TypeMismatchException) {
+            emitConflictEvent(
+                filePath = file.absolutePath,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                bypassZipLimits = bypassZipLimits,
+                conflictCount = 1,
+                hasTypeMismatch = true,
+                typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                isTypeMismatchFailure = true
+            )
+            stopForegroundService()
+            return true
         } catch (e: FatalExtractionException) {
             throw e
         } catch (e: CancellationException) {
@@ -501,12 +592,143 @@ class ExtractArchiveService : Service() {
         return itemsSet.contains(normalized) || itemsSet.any { selected -> normalized.startsWith("$selected/") }
     }
 
+    private fun scanLibArchiveConflicts(
+        file: File,
+        destinationDir: File,
+        itemsSet: Set<String>?
+    ): ConflictScanResult? {
+        var archive: Long = 0
+        return try {
+            FileInputStream(file).use { fileInput ->
+                val fileDescriptor = fileInput.fd
+                archive = Archive.readNew()
+                Archive.setCharset(
+                    archive,
+                    StandardCharsets.UTF_8.name().toByteArray(StandardCharsets.UTF_8)
+                )
+                Archive.readSupportFilterAll(archive)
+                Archive.readSupportFormatAll(archive)
+
+                val buffer = ByteBuffer.allocateDirect(65536)
+                Archive.readSetCallbackData(archive, fileDescriptor)
+                Archive.readSetReadCallback(
+                    archive,
+                    object : Archive.ReadCallback<FileDescriptor> {
+                        override fun onRead(archive: Long, clientData: FileDescriptor): ByteBuffer? {
+                            buffer.clear()
+                            return try {
+                                if (extractionJob?.isActive == false) {
+                                    throw ExtractionCancelledException()
+                                }
+                                Os.read(clientData, buffer)
+                                buffer.flip()
+                                buffer
+                            } catch (e: ExtractionCancelledException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    })
+                Archive.readSetSkipCallback(
+                    archive,
+                    object : Archive.SkipCallback<FileDescriptor> {
+                        override fun onSkip(archive: Long, clientData: FileDescriptor, request: Long): Long {
+                            return try {
+                                Os.lseek(clientData, request, OsConstants.SEEK_CUR)
+                            } catch (_: Exception) {
+                                0
+                            }
+                        }
+                    })
+                Archive.readSetSeekCallback(
+                    archive,
+                    object : Archive.SeekCallback<FileDescriptor> {
+                        override fun onSeek(archive: Long, clientData: FileDescriptor, offset: Long, whence: Int): Long {
+                            return try {
+                                Os.lseek(clientData, offset, whence)
+                            } catch (_: Exception) {
+                                0
+                            }
+                        }
+                    })
+
+                Archive.readOpen1(archive)
+                val entries = mutableListOf<Pair<String, Boolean>>()
+                var entry = Archive.readNextHeader(archive)
+                while (entry != 0L) {
+                    val entryPath = getEntryPath(entry)
+                    if (entryPath.isNotBlank() && shouldExtractEntry(entryPath, itemsSet)) {
+                        entries.add(entryPath to entryPath.endsWith("/"))
+                    }
+                    entry = Archive.readNextHeader(archive)
+                }
+                ExtractionSupport.scanEntryConflicts(destinationDir, entries.asSequence(), file.name)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (archive != 0L) {
+                Archive.free(archive)
+            }
+        }
+    }
+
     private fun tryLibArchiveAndroid(
         file: File,
         destinationDir: File,
-        itemsToExtract: ArrayList<String>? = null
+        itemsToExtract: ArrayList<String>? = null,
+        password: String? = null,
+        useAppNameDir: Boolean = false,
+        destinationPath: String? = null,
+        bypassZipLimits: Boolean = false,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
     ): Boolean {
         try {
+            val itemsSet = itemsToExtract?.takeIf { it.isNotEmpty() }
+                ?.map { it.replace("\\", "/").removeSuffix("/") }
+                ?.toSet()
+
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                val scan = scanLibArchiveConflicts(file, destinationDir, itemsSet)
+                if (scan != null) {
+                    if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
+                        emitConflictEvent(
+                            filePath = file.absolutePath,
+                            password = password,
+                            destinationPath = destinationPath,
+                            itemsToExtract = itemsToExtract,
+                            useAppNameDir = useAppNameDir,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = bypassZipLimits,
+                            conflictCount = scan.conflictCount,
+                            hasTypeMismatch = scan.hasTypeMismatch
+                        )
+                        stopForegroundService()
+                        return true
+                    } else if (conflictPolicy == ExtractConflictPolicy.REPLACE && scan.hasTypeMismatch) {
+                        emitConflictEvent(
+                            filePath = file.absolutePath,
+                            password = password,
+                            destinationPath = destinationPath,
+                            itemsToExtract = itemsToExtract,
+                            useAppNameDir = useAppNameDir,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = bypassZipLimits,
+                            conflictCount = 1,
+                            hasTypeMismatch = true,
+                            typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                            isTypeMismatchFailure = true
+                        )
+                        stopForegroundService()
+                        return true
+                    }
+                }
+            }
+
             val totalBytes = file.length()
             var bytesProcessed = 0L
             var lastProgress = -1
@@ -597,11 +819,10 @@ class ExtractArchiveService : Service() {
 
                         Archive.readOpen1(archive)
                         val directories = mutableListOf<DirectoryInfo>()
+                        val renamedDirs = mutableMapOf<String, String>()
 
                         val canonicalDstPath = destinationDir.canonicalPath
-                        val itemsSet = itemsToExtract?.takeIf { it.isNotEmpty() }
-                            ?.map { it.replace("\\", "/").removeSuffix("/") }
-                            ?.toSet()
+                        val safeDstPrefix = if (canonicalDstPath.endsWith(File.separator)) canonicalDstPath else canonicalDstPath + File.separator
                         var extractedAny = false
                         var entry = Archive.readNextHeader(archive)
                         while (entry != 0L) {
@@ -612,9 +833,20 @@ class ExtractArchiveService : Service() {
                             }
                             extractedAny = true
                             progressReporter.onFileStarted(entryPath)
-                            val outputFile = File(destinationDir, entryPath.replace('\\', '/'))
-                            if (!outputFile.canonicalPath.startsWith(canonicalDstPath + File.separator) && outputFile.canonicalPath != canonicalDstPath) {
+                            val rawOutputFile = File(destinationDir, entryPath.replace('\\', '/'))
+                            if (!rawOutputFile.canonicalPath.startsWith(safeDstPrefix) && rawOutputFile.canonicalPath != canonicalDstPath) {
                                 throw IOException("Zip Slip detected: $entryPath")
+                            }
+
+                            val isDirEntry = entryPath.endsWith("/")
+                            val outputFile = if (!createSubfolder) {
+                                ExtractionSupport.resolveEntryTarget(destinationDir, entryPath, isDirEntry, conflictPolicy, renamedDirs)
+                            } else {
+                                rawOutputFile
+                            }
+                            if (outputFile == null) {
+                                entry = Archive.readNextHeader(archive)
+                                continue
                             }
 
                             val lastModifiedTime = if (ArchiveEntry.mtimeIsSet(entry)) {
@@ -623,12 +855,11 @@ class ExtractArchiveService : Service() {
                                 System.currentTimeMillis()
                             }
 
-                            outputFile.parentFile?.mkdirs()
-
-                            if (entryPath.endsWith("/") || outputFile.isDirectory) {
+                            if (isDirEntry || outputFile.isDirectory) {
                                 outputFile.mkdirs()
                                 directories.add(DirectoryInfo(outputFile.path, lastModifiedTime))
                             } else {
+                                outputFile.parentFile?.mkdirs()
                                 BufferedOutputStream(outputFile.outputStream()).use { outputStream ->
                                     while (true) {
                                         readBuffer.clear()
@@ -655,6 +886,23 @@ class ExtractArchiveService : Service() {
                         EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
                         
                         return true
+                    } catch (e: TypeMismatchException) {
+                        ExtractionSupport.discard(destinationDir, createSubfolder)
+                        emitConflictEvent(
+                            filePath = file.absolutePath,
+                            password = password,
+                            destinationPath = destinationPath,
+                            itemsToExtract = itemsToExtract,
+                            useAppNameDir = useAppNameDir,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = bypassZipLimits,
+                            conflictCount = 1,
+                            hasTypeMismatch = true,
+                            typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                            isTypeMismatchFailure = true
+                        )
+                        stopForegroundService()
+                        return true
                     } catch (e: Exception) {
                         if (e is CancellationException) {
                             throw e
@@ -672,6 +920,23 @@ class ExtractArchiveService : Service() {
                     }
                 }
             }
+        } catch (e: TypeMismatchException) {
+            ExtractionSupport.discard(destinationDir, createSubfolder)
+            emitConflictEvent(
+                filePath = file.absolutePath,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                bypassZipLimits = bypassZipLimits,
+                conflictCount = 1,
+                hasTypeMismatch = true,
+                typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                isTypeMismatchFailure = true
+            )
+            stopForegroundService()
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -683,18 +948,76 @@ class ExtractArchiveService : Service() {
     private fun tryApacheCommonsCompress(
         file: File,
         destinationDir: File,
-        itemsToExtract: ArrayList<String>? = null
+        itemsToExtract: ArrayList<String>? = null,
+        password: String? = null,
+        useAppNameDir: Boolean = false,
+        destinationPath: String? = null,
+        bypassZipLimits: Boolean = false,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
     ): Boolean {
         try {
+            val itemsSet = itemsToExtract?.takeIf { it.isNotEmpty() }
+                ?.map { it.replace("\\", "/").removeSuffix("/") }
+                ?.toSet()
+
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                val scan = BufferedInputStream(FileInputStream(file)).use { scanBis ->
+                    val scanAis: ArchiveInputStream<out org.apache.commons.compress.archivers.ArchiveEntry> = ArchiveStreamFactory().createArchiveInputStream(scanBis)
+                    scanAis.use { scanInput ->
+                        val entries = sequence {
+                            var e = scanInput.nextEntry
+                            while (e != null) {
+                                if (shouldExtractEntry(e.name, itemsSet) && scanInput.canReadEntryData(e)) {
+                                    yield(e.name to e.isDirectory)
+                                }
+                                e = scanInput.nextEntry
+                            }
+                        }
+                        ExtractionSupport.scanEntryConflicts(destinationDir, entries, file.name)
+                    }
+                }
+                if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
+                    emitConflictEvent(
+                        filePath = file.absolutePath,
+                        password = password,
+                        destinationPath = destinationPath,
+                        itemsToExtract = itemsToExtract,
+                        useAppNameDir = useAppNameDir,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = bypassZipLimits,
+                        conflictCount = scan.conflictCount,
+                        hasTypeMismatch = scan.hasTypeMismatch
+                    )
+                    stopForegroundService()
+                    return true
+                } else if (conflictPolicy == ExtractConflictPolicy.REPLACE && scan.hasTypeMismatch) {
+                    emitConflictEvent(
+                        filePath = file.absolutePath,
+                        password = password,
+                        destinationPath = destinationPath,
+                        itemsToExtract = itemsToExtract,
+                        useAppNameDir = useAppNameDir,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = bypassZipLimits,
+                        conflictCount = 1,
+                        hasTypeMismatch = true,
+                        typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                        isTypeMismatchFailure = true
+                    )
+                    stopForegroundService()
+                    return true
+                }
+            }
+
             BufferedInputStream(FileInputStream(file)).use { bis ->
                 val ais: ArchiveInputStream<out org.apache.commons.compress.archivers.ArchiveEntry> = ArchiveStreamFactory().createArchiveInputStream(bis)
                 ais.use { input ->
                     val canonicalDstPath = destinationDir.canonicalPath
-                    val itemsSet = itemsToExtract?.takeIf { it.isNotEmpty() }
-                        ?.map { it.replace("\\", "/").removeSuffix("/") }
-                        ?.toSet()
+                    val safeDstPrefix = if (canonicalDstPath.endsWith(File.separator)) canonicalDstPath else canonicalDstPath + File.separator
                     var extractedAny = false
                     val directories = mutableListOf<DirectoryInfo>()
+                    val renamedDirs = mutableMapOf<String, String>()
                     val buffer = ByteArray(65536)
                     var entry = input.nextEntry
                     while (entry != null) {
@@ -703,9 +1026,19 @@ class ExtractArchiveService : Service() {
                             continue
                         }
                         extractedAny = true
-                        val outputFile = File(destinationDir, entry.name.replace('\\', '/'))
-                        if (!outputFile.canonicalPath.startsWith(canonicalDstPath + File.separator) && outputFile.canonicalPath != canonicalDstPath) {
+                        val rawOutputFile = File(destinationDir, entry.name.replace('\\', '/'))
+                        if (!rawOutputFile.canonicalPath.startsWith(safeDstPrefix) && rawOutputFile.canonicalPath != canonicalDstPath) {
                             throw IOException("Zip Slip detected: ${entry.name}")
+                        }
+
+                        val outputFile = if (!createSubfolder) {
+                            ExtractionSupport.resolveEntryTarget(destinationDir, entry.name, entry.isDirectory, conflictPolicy, renamedDirs)
+                        } else {
+                            rawOutputFile
+                        }
+                        if (outputFile == null) {
+                            entry = input.nextEntry
+                            continue
                         }
 
                         if (entry.isDirectory) {
@@ -739,6 +1072,23 @@ class ExtractArchiveService : Service() {
                     return true
                 }
             }
+        } catch (e: TypeMismatchException) {
+            ExtractionSupport.discard(destinationDir, createSubfolder)
+            emitConflictEvent(
+                filePath = file.absolutePath,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                bypassZipLimits = bypassZipLimits,
+                conflictCount = 1,
+                hasTypeMismatch = true,
+                typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                isTypeMismatchFailure = true
+            )
+            stopForegroundService()
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -758,7 +1108,13 @@ class ExtractArchiveService : Service() {
         }
     }
 
-    private fun extractTarArchive(file: File, useAppNameDir: Boolean, destinationPath: String?) {
+    private fun extractTarArchive(
+        file: File,
+        useAppNameDir: Boolean,
+        destinationPath: String?,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
+    ) {
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
         val extractPath = sharedPreferences.getString(PREFERENCE_EXTRACT_DIR_PATH, null)
 
@@ -790,23 +1146,60 @@ class ExtractArchiveService : Service() {
         }
 
         val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
-        var newFileName = baseFileName
-        var destinationDir = File(parentDir, newFileName)
-        var counter = 1
-
-        while (destinationDir.exists()) {
-            newFileName = "$baseFileName ($counter)"
-            destinationDir = File(parentDir, newFileName)
-            counter++
-        }
+        val destinationDir = ExtractionSupport.resolveDestinationDir(parentDir, baseFileName, createSubfolder)
 
         destinationDir.mkdirs()
 
         try {
+            if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                val scan = TarArchiveInputStream(BufferedInputStream(FileInputStream(file))).use { scanInput ->
+                    val entries = sequence {
+                        var e = scanInput.nextEntry
+                        while (e != null) {
+                            yield(e.name to e.isDirectory)
+                            e = scanInput.nextEntry
+                        }
+                    }
+                    ExtractionSupport.scanEntryConflicts(destinationDir, entries, file.name)
+                }
+                if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
+                    emitConflictEvent(
+                        filePath = file.absolutePath,
+                        password = null,
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        useAppNameDir = useAppNameDir,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = false,
+                        conflictCount = scan.conflictCount,
+                        hasTypeMismatch = scan.hasTypeMismatch
+                    )
+                    stopForegroundService()
+                    return
+                } else if (conflictPolicy == ExtractConflictPolicy.REPLACE && scan.hasTypeMismatch) {
+                    emitConflictEvent(
+                        filePath = file.absolutePath,
+                        password = null,
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        useAppNameDir = useAppNameDir,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = false,
+                        conflictCount = 1,
+                        hasTypeMismatch = true,
+                        typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                        isTypeMismatchFailure = true
+                    )
+                    stopForegroundService()
+                    return
+                }
+            }
+
             val totalBytes = file.length()
             var bytesRead = 0L
             val buffer = ByteArray(65536)
             val directories = mutableListOf<DirectoryInfo>()
+            val renamedDirs = mutableMapOf<String, String>()
             var lastProgress = -1
             val canonicalDstPath = destinationDir.canonicalPath
             val safeDstPath = if (canonicalDstPath.endsWith(File.separator)) canonicalDstPath else canonicalDstPath + File.separator
@@ -814,11 +1207,21 @@ class ExtractArchiveService : Service() {
             TarArchiveInputStream(BufferedInputStream(FileInputStream(file))).use { tarInput ->
                 var entry: TarArchiveEntry? = tarInput.nextEntry
                 while (entry != null) {
-                    val outputFile = File(destinationDir, entry.name.replace('\\', '/'))
+                    val rawOutputFile = File(destinationDir, entry.name.replace('\\', '/'))
                     progressReporter.onFileStarted(entry.name)
                     
-                    if (!outputFile.canonicalPath.startsWith(safeDstPath) && outputFile.canonicalPath != canonicalDstPath) {
+                    if (!rawOutputFile.canonicalPath.startsWith(safeDstPath) && rawOutputFile.canonicalPath != canonicalDstPath) {
                         throw IOException("Zip Slip detected: ${entry.name}")
+                    }
+
+                    val outputFile = if (!createSubfolder) {
+                        ExtractionSupport.resolveEntryTarget(destinationDir, entry.name, entry.isDirectory, conflictPolicy, renamedDirs)
+                    } else {
+                        rawOutputFile
+                    }
+                    if (outputFile == null) {
+                        entry = tarInput.nextEntry
+                        continue
                     }
 
                     if (entry.isDirectory) {
@@ -831,7 +1234,7 @@ class ExtractArchiveService : Service() {
                             var n: Int
                             while (tarInput.read(buffer).also { n = it } != -1) {
                                 if (extractionJob?.isActive == false) {
-                                    ExtractionSupport.discard(destinationDir)
+                                    ExtractionSupport.discard(destinationDir, createSubfolder)
                                     EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                                     stopForegroundService()
                                     return
@@ -856,26 +1259,57 @@ class ExtractArchiveService : Service() {
             scanForNewFiles(destinationDir)
             showCompletionNotification(destinationDir)
             EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
+        } catch (e: TypeMismatchException) {
+            emitConflictEvent(
+                filePath = file.absolutePath,
+                password = null,
+                destinationPath = destinationPath,
+                itemsToExtract = null,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                bypassZipLimits = false,
+                conflictCount = 1,
+                hasTypeMismatch = true,
+                typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                isTypeMismatchFailure = true
+            )
+            stopForegroundService()
         } catch (e: IOException) {
             if (e.message == "Cancelled" || extractionJob?.isActive == false) {
-                ExtractionSupport.discard(destinationDir)
+                ExtractionSupport.discard(destinationDir, createSubfolder)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 stopForegroundService()
                 return
             }
             e.printStackTrace()
             try {
-                ExtractionSupport.discard(destinationDir)
-                if (tryLibArchiveAndroid(file, destinationDir)) return
-                ExtractionSupport.discard(destinationDir)
-                if (tryApacheCommonsCompress(file, destinationDir)) return
+                ExtractionSupport.discard(destinationDir, createSubfolder)
+                if (tryLibArchiveAndroid(
+                        file = file,
+                        destinationDir = destinationDir,
+                        useAppNameDir = useAppNameDir,
+                        destinationPath = destinationPath,
+                        createSubfolder = createSubfolder,
+                        conflictPolicy = conflictPolicy
+                    )
+                ) return
+                ExtractionSupport.discard(destinationDir, createSubfolder)
+                if (tryApacheCommonsCompress(
+                        file = file,
+                        destinationDir = destinationDir,
+                        useAppNameDir = useAppNameDir,
+                        destinationPath = destinationPath,
+                        createSubfolder = createSubfolder,
+                        conflictPolicy = conflictPolicy
+                    )
+                ) return
             } catch (c: CancellationException) {
-                ExtractionSupport.discard(destinationDir)
+                ExtractionSupport.discard(destinationDir, createSubfolder)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 stopForegroundService()
                 return
             }
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
             if (extractionJob?.isActive == false) return
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
@@ -888,7 +1322,9 @@ class ExtractArchiveService : Service() {
         useAppNameDir: Boolean,
         destinationPath: String?,
         itemsToExtract: ArrayList<String>?,
-        bypassZipLimits: Boolean = false
+        bypassZipLimits: Boolean = false,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
     ) {
         var destinationDir: File? = null
         var completed = false
@@ -930,15 +1366,7 @@ class ExtractArchiveService : Service() {
             }
 
             val baseFileName = file.nameWithoutExtension.ifEmpty { file.name }
-            var newFileName = baseFileName
-            var finalDestinationDir = File(parentDir, newFileName)
-            var counter = 1
-
-            while (finalDestinationDir.exists()) {
-                newFileName = "$baseFileName ($counter)"
-                finalDestinationDir = File(parentDir, newFileName)
-                counter++
-            }
+            val finalDestinationDir = ExtractionSupport.resolveDestinationDir(parentDir, baseFileName, createSubfolder)
             destinationDir = finalDestinationDir
 
             zipFile.isRunInThread = true
@@ -946,10 +1374,66 @@ class ExtractArchiveService : Service() {
             val unzipParameters = ZipSecurityHelper.createSafeUnzipParameters()
             val initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(finalDestinationDir)
 
-            if (itemsToExtract != null && itemsToExtract.isNotEmpty()) {
-                val itemsSet = itemsToExtract.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
-                val headersToExtract = zipFile.fileHeaders.filter { header ->
-                    shouldExtractEntry(header.fileName, itemsSet)
+            if (!createSubfolder) {
+                val headersToScan = if (itemsToExtract != null && itemsToExtract.isNotEmpty()) {
+                    val itemsSet = itemsToExtract.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
+                    zipFile.fileHeaders.filter { shouldExtractEntry(it.fileName, itemsSet) }
+                } else {
+                    zipFile.fileHeaders
+                }
+                if (conflictPolicy == ExtractConflictPolicy.ASK) {
+                    val scan = ExtractionSupport.scanEntryConflicts(
+                        finalDestinationDir,
+                        headersToScan.asSequence().map { it.fileName to it.isDirectory }
+                    )
+                    if (scan.conflictCount > 0) {
+                        completed = true
+                        emitConflictEvent(
+                            filePath = file.absolutePath,
+                            password = password,
+                            destinationPath = destinationPath,
+                            itemsToExtract = itemsToExtract,
+                            useAppNameDir = useAppNameDir,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = bypassZipLimits,
+                            conflictCount = scan.conflictCount,
+                            hasTypeMismatch = scan.hasTypeMismatch
+                        )
+                        stopForegroundService()
+                        return
+                    }
+                } else if (conflictPolicy == ExtractConflictPolicy.REPLACE) {
+                    val scan = ExtractionSupport.scanEntryConflicts(
+                        finalDestinationDir,
+                        headersToScan.asSequence().map { it.fileName to it.isDirectory }
+                    )
+                    if (scan.hasTypeMismatch) {
+                        completed = true
+                        emitConflictEvent(
+                            filePath = file.absolutePath,
+                            password = password,
+                            destinationPath = destinationPath,
+                            itemsToExtract = itemsToExtract,
+                            useAppNameDir = useAppNameDir,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = bypassZipLimits,
+                            conflictCount = 1,
+                            hasTypeMismatch = true,
+                            typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                            isTypeMismatchFailure = true
+                        )
+                        stopForegroundService()
+                        return
+                    }
+                }
+            }
+
+            if ((itemsToExtract != null && itemsToExtract.isNotEmpty()) || (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.SKIP || conflictPolicy == ExtractConflictPolicy.KEEP_BOTH))) {
+                val headersToExtract = if (itemsToExtract != null && itemsToExtract.isNotEmpty()) {
+                    val itemsSet = itemsToExtract.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
+                    zipFile.fileHeaders.filter { header -> shouldExtractEntry(header.fileName, itemsSet) }
+                } else {
+                    zipFile.fileHeaders
                 }
                 if (headersToExtract.isEmpty()) {
                     val errorMessage = getString(R.string.general_error_msg)
@@ -959,19 +1443,38 @@ class ExtractArchiveService : Service() {
                 }
                 validateZipEntries(headersToExtract, finalDestinationDir, bypassLimits = bypassZipLimits)
                 finalDestinationDir.mkdirs()
-                for (fileHeader in headersToExtract) {
-                    if (fileHeader.isDirectory) {
-                        val destFile = File(finalDestinationDir, fileHeader.fileName)
-                        val directoryPath = destFile.path
-                        val lastModified = if (fileHeader.lastModifiedTime > 0) fileHeader.lastModifiedTimeEpoch else System.currentTimeMillis()
-                        directories.add(DirectoryInfo(directoryPath, lastModified))
+                val renamedDirs = mutableMapOf<String, String>()
+                val resolvedPairs = headersToExtract.mapNotNull { header ->
+                    val target = if (!createSubfolder) {
+                        ExtractionSupport.resolveEntryTarget(finalDestinationDir, header.fileName, header.isDirectory, conflictPolicy, renamedDirs)
+                    } else {
+                        File(finalDestinationDir, header.fileName)
+                    } ?: return@mapNotNull null
+                    val relName = target.relativeTo(finalDestinationDir).path.replace('\\', '/')
+                    if (header.isDirectory) {
+                        val lastModified = if (header.lastModifiedTime > 0) header.lastModifiedTimeEpoch else System.currentTimeMillis()
+                        directories.add(DirectoryInfo(target.path, lastModified))
                     }
+                    header to relName
                 }
-                val totalUncompressedSize = headersToExtract.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
+                if (resolvedPairs.isEmpty()) {
+                    completed = true
+                    scanForNewFiles(finalDestinationDir)
+                    showCompletionNotification(finalDestinationDir)
+                    EventBus.emit(AppEvent.ExtractionComplete(finalDestinationDir.absolutePath, currentTaskId))
+                    if (useAppNameDir) FileUtils.deleteInternalFileIfNeeded(this, file)
+                    return
+                }
+                val totalUncompressedSize = resolvedPairs.sumOf { it.first.uncompressedSize.coerceAtLeast(0L) }
                 var cumulativeBytesWritten = 0L
                 var lastProgress = -1
-                for ((index, header) in headersToExtract.withIndex()) {
-                    zipFile.extractFile(header, finalDestinationDir.absolutePath, unzipParameters)
+                for ((index, pair) in resolvedPairs.withIndex()) {
+                    val (header, relName) = pair
+                    if (!createSubfolder && relName != header.fileName.replace('\\', '/').trimStart('/').trimEnd('/')) {
+                        zipFile.extractFile(header, finalDestinationDir.absolutePath, relName, unzipParameters)
+                    } else {
+                        zipFile.extractFile(header, finalDestinationDir.absolutePath, unzipParameters)
+                    }
 
                     progressMonitor = zipFile.progressMonitor
                     while (!progressMonitor!!.state.equals(ProgressMonitor.State.READY)) {
@@ -981,13 +1484,13 @@ class ExtractArchiveService : Service() {
                             initialAvailableBytes = initialAvailableBytes,
                             bypassLimits = bypassZipLimits
                         )?.let { limitError ->
-                            abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError)
+                            abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError, createSubfolder)
                         }
                         if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
                             val percentDone = if (totalUncompressedSize > 0L) {
                                 (((cumulativeBytesWritten + progressMonitor!!.workCompleted) * 100) / totalUncompressedSize).toInt().coerceIn(0, 100)
                             } else {
-                                ((index * 100 + progressMonitor!!.percentDone) / headersToExtract.size).coerceIn(0, 100)
+                                ((index * 100 + progressMonitor!!.percentDone) / resolvedPairs.size).coerceIn(0, 100)
                             }
                             val activeFile = progressMonitor!!.fileName?.takeIf { it.isNotBlank() } ?: header.fileName
                             if (percentDone > lastProgress) {
@@ -1001,7 +1504,8 @@ class ExtractArchiveService : Service() {
                     if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
                         break
                     } else if (progressMonitor!!.result == ProgressMonitor.Result.ERROR) {
-                        throw progressMonitor!!.exception
+                        progressMonitor!!.exception?.let { throw it }
+                        break
                     }
                 }
             } else {
@@ -1026,7 +1530,7 @@ class ExtractArchiveService : Service() {
                         initialAvailableBytes = initialAvailableBytes,
                         bypassLimits = bypassZipLimits
                     )?.let { limitError ->
-                        abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError)
+                        abortZipExtractionForLimit(progressMonitor!!, finalDestinationDir, limitError, createSubfolder)
                     }
                     if (progressMonitor!!.state.equals(ProgressMonitor.State.BUSY)) {
                         val percentDone = (progressMonitor!!.percentDone)
@@ -1041,7 +1545,7 @@ class ExtractArchiveService : Service() {
             }
 
             if (progressMonitor!!.result == ProgressMonitor.Result.CANCELLED) {
-                ExtractionSupport.discard(destinationDir)
+                ExtractionSupport.discard(destinationDir, createSubfolder)
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             } else if (progressMonitor!!.result == ProgressMonitor.Result.SUCCESS) {
                 completed = true
@@ -1060,19 +1564,37 @@ class ExtractArchiveService : Service() {
                 } else {
                     exception?.message ?: getString(R.string.general_error_msg)
                 }
-                ExtractionSupport.discard(destinationDir)
+                ExtractionSupport.discard(destinationDir, createSubfolder)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
             }
 
+        } catch (e: TypeMismatchException) {
+            completed = true
+            emitConflictEvent(
+                filePath = file.absolutePath,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                bypassZipLimits = bypassZipLimits,
+                conflictCount = 1,
+                hasTypeMismatch = true,
+                typeMismatchMessage = getString(R.string.extract_type_mismatch_message, e.entryPath),
+                isTypeMismatchFailure = true
+            )
+            stopForegroundService()
         } catch (e: kotlinx.coroutines.CancellationException) {
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
         } catch (e: ZipLimitExceededException) {
-            destinationDir?.let { dir ->
-                if (dir.exists() && dir.listFiles().isNullOrEmpty()) {
-                    dir.delete()
+            if (createSubfolder) {
+                destinationDir?.let { dir ->
+                    if (dir.exists() && dir.listFiles().isNullOrEmpty()) {
+                        dir.delete()
+                    }
                 }
             }
             val errorMessage = e.message ?: getString(R.string.general_error_msg)
@@ -1084,6 +1606,8 @@ class ExtractArchiveService : Service() {
                 itemsToExtract = itemsToExtract,
                 isMultipartZip = false,
                 useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder,
+                conflictPolicy = conflictPolicy,
                 taskId = currentTaskId
             )
             showLimitExceededNotification(event)
@@ -1092,23 +1616,45 @@ class ExtractArchiveService : Service() {
             e.printStackTrace()
             if (e.type == ZipException.Type.UNKNOWN_COMPRESSION_METHOD && destinationDir != null) {
                 try {
-                    ExtractionSupport.discard(destinationDir)
-                    if (tryLibArchiveAndroid(file, destinationDir, itemsToExtract)) {
+                    ExtractionSupport.discard(destinationDir, createSubfolder)
+                    if (tryLibArchiveAndroid(
+                            file = file,
+                            destinationDir = destinationDir,
+                            itemsToExtract = itemsToExtract,
+                            password = password,
+                            useAppNameDir = useAppNameDir,
+                            destinationPath = destinationPath,
+                            bypassZipLimits = bypassZipLimits,
+                            createSubfolder = createSubfolder,
+                            conflictPolicy = conflictPolicy
+                        )
+                    ) {
                         completed = true
                         return
                     }
-                    ExtractionSupport.discard(destinationDir)
-                    if (tryApacheCommonsCompress(file, destinationDir, itemsToExtract)) {
+                    ExtractionSupport.discard(destinationDir, createSubfolder)
+                    if (tryApacheCommonsCompress(
+                            file = file,
+                            destinationDir = destinationDir,
+                            itemsToExtract = itemsToExtract,
+                            password = password,
+                            useAppNameDir = useAppNameDir,
+                            destinationPath = destinationPath,
+                            bypassZipLimits = bypassZipLimits,
+                            createSubfolder = createSubfolder,
+                            conflictPolicy = conflictPolicy
+                        )
+                    ) {
                         completed = true
                         return
                     }
                 } catch (c: CancellationException) {
-                    ExtractionSupport.discard(destinationDir)
+                    ExtractionSupport.discard(destinationDir, createSubfolder)
                     EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                     return
                 }
             }
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
 
             val errorMessage = when (e.type) {
                 ZipException.Type.WRONG_PASSWORD -> getString(R.string.wrong_password)
@@ -1124,7 +1670,7 @@ class ExtractArchiveService : Service() {
                 while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
                     Thread.sleep(25)
                 }
-                ExtractionSupport.discard(destinationDir)
+                ExtractionSupport.discard(destinationDir, createSubfolder)
             }
         }
     }
@@ -1141,8 +1687,11 @@ class ExtractArchiveService : Service() {
         private val inArchive: IInArchive,
         private val dstDir: File,
         private val password: String?,
-        private val archiveName: String
+        private val archiveName: String,
+        private val createSubfolder: Boolean = true,
+        private val conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
     ) : IArchiveExtractCallback, ICryptoGetTextPassword {
+        private val renamedDirs = mutableMapOf<String, String>()
         private var uos: BufferedOutputStream? = null
         private var totalSize: Long = 0
         private var extractedSize: Long = 0
@@ -1258,13 +1807,20 @@ class ExtractArchiveService : Service() {
             val isDir: Boolean = java.lang.Boolean.TRUE == inArchive.getProperty(p0, PropID.IS_FOLDER)
             progressReporter.onFileStarted(rawPath)
 
-            val targetFile = SevenZipExtractHelper.resolveTargetFile(
+            val baseTarget = SevenZipExtractHelper.resolveTargetFile(
                 rawPath = rawPath,
                 isDir = isDir,
                 dstDir = dstDir,
                 dstDirCanonicalPath = dstDirCanonicalPath,
                 archiveName = archiveName
             )
+            val targetFile = if (!createSubfolder) {
+                val relPath = baseTarget.relativeTo(dstDir).path.replace('\\', '/')
+                ExtractionSupport.resolveEntryTarget(dstDir, relPath, isDir, conflictPolicy, renamedDirs)
+                    ?: return ISequentialOutStream { data -> data.size }
+            } else {
+                baseTarget
+            }
             this.currentUnpackedFile = targetFile
 
             if (isDir) {
@@ -1361,14 +1917,15 @@ class ExtractArchiveService : Service() {
     private suspend fun abortZipExtractionForLimit(
         monitor: ProgressMonitor,
         destinationDir: File,
-        limitError: String
+        limitError: String,
+        createSubfolder: Boolean = true
     ): Nothing {
         monitor.isCancelAllTasks = true
         val deadline = System.currentTimeMillis() + 5000L
         while (monitor.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
             kotlinx.coroutines.delay(25)
         }
-        destinationDir.deleteRecursively()
+        ExtractionSupport.discard(destinationDir, createSubfolder)
         throw ZipLimitExceededException(limitError)
     }
 
@@ -1379,6 +1936,8 @@ class ExtractArchiveService : Service() {
             putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
             putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
+            putExtra(ServiceConstants.EXTRA_CONFLICT_POLICY, event.conflictPolicy.name)
             putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
             if (!event.itemsToExtract.isNullOrEmpty()) {
                 putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, event.itemsToExtract)
@@ -1430,6 +1989,41 @@ class ExtractArchiveService : Service() {
             val paths = files.map { it.absolutePath }
             FileUtils.scanFiles(this, paths)
         }
+    }
+
+    private var conflictEmitted = false
+
+    private fun emitConflictEvent(
+        filePath: String,
+        password: String?,
+        destinationPath: String?,
+        itemsToExtract: ArrayList<String>?,
+        useAppNameDir: Boolean,
+        createSubfolder: Boolean,
+        bypassZipLimits: Boolean,
+        conflictCount: Int,
+        hasTypeMismatch: Boolean,
+        typeMismatchMessage: String? = null,
+        isTypeMismatchFailure: Boolean = false
+    ) {
+        val event = AppEvent.ExtractionConflict(
+            filePath = filePath,
+            password = password,
+            destinationPath = destinationPath,
+            itemsToExtract = itemsToExtract,
+            serviceType = ExtractionConflictHelper.SERVICE_ARCHIVE,
+            useAppNameDir = useAppNameDir,
+            createSubfolder = createSubfolder,
+            bypassZipLimits = bypassZipLimits,
+            conflictCount = conflictCount,
+            hasTypeMismatch = hasTypeMismatch,
+            typeMismatchMessage = typeMismatchMessage,
+            isTypeMismatchFailure = isTypeMismatchFailure,
+            taskId = currentTaskId
+        )
+        conflictEmitted = true
+        ExtractionConflictHelper.showConflictNotification(this, event)
+        EventBus.emit(event)
     }
 
     private class FatalExtractionException(message: String) : Exception(message)

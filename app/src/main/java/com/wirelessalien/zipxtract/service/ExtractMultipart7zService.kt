@@ -43,6 +43,7 @@ import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.ArchiveOpenMultipart7zCallback
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.ExtractionConflictHelper
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
@@ -123,6 +124,8 @@ class ExtractMultipart7zService : Service() {
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
+        val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
+        val conflictPolicy = ExtractConflictPolicy.fromString(intent?.getStringExtra(ServiceConstants.EXTRA_CONFLICT_POLICY))
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
         progressReporter.reset()
@@ -150,7 +153,7 @@ class ExtractMultipart7zService : Service() {
                 }
 
                 val modifiedFilePath = getModifiedFilePath(filesToExtract ?: "")
-                extractArchive(modifiedFilePath, destinationPath)
+                extractArchive(modifiedFilePath, destinationPath, createSubfolder, conflictPolicy)
                 fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
@@ -203,7 +206,12 @@ class ExtractMultipart7zService : Service() {
         return builder.build()
     }
 
-    private fun extractArchive(filePath: String, destinationPath: String?) {
+    private fun extractArchive(
+        filePath: String,
+        destinationPath: String?,
+        createSubfolder: Boolean = true,
+        conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
+    ) {
 
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
@@ -240,15 +248,7 @@ class ExtractMultipart7zService : Service() {
         }
 
         val baseFileName = File(filePath).nameWithoutExtension
-        var newFileName = baseFileName
-        var destinationDir = File(parentDir, newFileName)
-        var counter = 1
-
-        while (destinationDir.exists()) {
-            newFileName = "$baseFileName ($counter)"
-            destinationDir = File(parentDir, newFileName)
-            counter++
-        }
+        val destinationDir = ExtractionSupport.resolveDestinationDir(parentDir, baseFileName, createSubfolder)
 
         destinationDir.mkdirs()
         try {
@@ -258,12 +258,61 @@ class ExtractMultipart7zService : Service() {
             val inArchive: IInArchive = SevenZip.openInArchive(archiveFormat, inStream, OpenCallback())
 
             try {
-                val extractCallback = ExtractCallback(inArchive, destinationDir, file.name)
+                if (!createSubfolder && (conflictPolicy == ExtractConflictPolicy.ASK || conflictPolicy == ExtractConflictPolicy.REPLACE)) {
+                    val scan = ExtractionSupport.scanEntryConflicts(
+                        destinationDir,
+                        (0 until inArchive.numberOfItems).asSequence().mapNotNull { idx ->
+                            if (SevenZipExtractHelper.isArchiveLink(inArchive, idx)) return@mapNotNull null
+                            val rawPath = inArchive.getStringProperty(idx, PropID.PATH) ?: return@mapNotNull null
+                            val isDir = java.lang.Boolean.TRUE == inArchive.getProperty(idx, PropID.IS_FOLDER)
+                            rawPath to isDir
+                        },
+                        file.name
+                    )
+                    if (conflictPolicy == ExtractConflictPolicy.ASK && scan.conflictCount > 0) {
+                        val event = AppEvent.ExtractionConflict(
+                            filePath = filePath,
+                            password = password?.let { String(it) },
+                            destinationPath = destinationPath,
+                            itemsToExtract = null,
+                            serviceType = ExtractionConflictHelper.SERVICE_MULTIPART_7Z,
+                            useAppNameDir = false,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = false,
+                            conflictCount = scan.conflictCount,
+                            hasTypeMismatch = scan.hasTypeMismatch,
+                            taskId = currentTaskId
+                        )
+                        ExtractionConflictHelper.showConflictNotification(this, event)
+                        EventBus.emit(event)
+                        return
+                    } else if (conflictPolicy == ExtractConflictPolicy.REPLACE && scan.hasTypeMismatch) {
+                        val event = AppEvent.ExtractionConflict(
+                            filePath = filePath,
+                            password = password?.let { String(it) },
+                            destinationPath = destinationPath,
+                            itemsToExtract = null,
+                            serviceType = ExtractionConflictHelper.SERVICE_MULTIPART_7Z,
+                            useAppNameDir = false,
+                            createSubfolder = createSubfolder,
+                            bypassZipLimits = false,
+                            conflictCount = 1,
+                            hasTypeMismatch = true,
+                            typeMismatchMessage = getString(R.string.extract_type_mismatch_message, scan.firstMismatchPath ?: ""),
+                            isTypeMismatchFailure = true,
+                            taskId = currentTaskId
+                        )
+                        ExtractionConflictHelper.showConflictNotification(this, event)
+                        EventBus.emit(event)
+                        return
+                    }
+                }
+                val extractCallback = ExtractCallback(inArchive, destinationDir, file.name, createSubfolder, conflictPolicy)
                 inArchive.extract(null, false, extractCallback)
 
                 if (extractCallback.hasError) {
                     // Error already handled
-                    ExtractionSupport.discard(destinationDir)
+                    ExtractionSupport.discard(destinationDir, createSubfolder)
                 } else {
                     FileUtils.setLastModifiedTime(extractCallback.directories)
                     scanForNewFiles(destinationDir)
@@ -271,8 +320,27 @@ class ExtractMultipart7zService : Service() {
                     EventBus.emit(AppEvent.ExtractionComplete(destinationDir.path, currentTaskId))
                 }
             } catch (e: SevenZipException) {
-                ExtractionSupport.discard(destinationDir)
-                if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
+                ExtractionSupport.discard(destinationDir, createSubfolder)
+                val mismatch = ExtractionSupport.typeMismatchOf(e)
+                if (mismatch != null) {
+                    val event = AppEvent.ExtractionConflict(
+                        filePath = filePath,
+                        password = password?.let { String(it) },
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        serviceType = ExtractionConflictHelper.SERVICE_MULTIPART_7Z,
+                        useAppNameDir = false,
+                        createSubfolder = createSubfolder,
+                        bypassZipLimits = false,
+                        conflictCount = 1,
+                        hasTypeMismatch = true,
+                        typeMismatchMessage = getString(R.string.extract_type_mismatch_message, mismatch.entryPath),
+                        isTypeMismatchFailure = true,
+                        taskId = currentTaskId
+                    )
+                    ExtractionConflictHelper.showConflictNotification(this, event)
+                    EventBus.emit(event)
+                } else if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                     EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 } else if (ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD) {
                     showErrorNotification(getString(R.string.wrong_password))
@@ -291,7 +359,7 @@ class ExtractMultipart7zService : Service() {
             }
         } catch (e: SevenZipException) {
             // Opening failed (extraction errors are handled in the inner catch)
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
             e.printStackTrace()
             val message = if (ExtractionSupport.hasSevenZipSignature(file)) {
                 getString(R.string.archive_open_failed_encrypted)
@@ -301,7 +369,7 @@ class ExtractMultipart7zService : Service() {
             showErrorNotification(message)
             EventBus.emit(AppEvent.ExtractionError(message, currentTaskId))
         } catch (e: IOException) {
-            ExtractionSupport.discard(destinationDir)
+            ExtractionSupport.discard(destinationDir, createSubfolder)
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
@@ -319,8 +387,11 @@ class ExtractMultipart7zService : Service() {
     private inner class ExtractCallback(
         private val inArchive: IInArchive,
         private val dstDir: File,
-        private val archiveName: String
+        private val archiveName: String,
+        private val createSubfolder: Boolean = true,
+        private val conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK
     ) : IArchiveExtractCallback, ICryptoGetTextPassword {
+        private val renamedDirs = mutableMapOf<String, String>()
         private var uos: BufferedOutputStream? = null
         private var totalSize: Long = 0
         private var extractedSize: Long = 0
@@ -439,13 +510,20 @@ class ExtractMultipart7zService : Service() {
             val isDir: Boolean = java.lang.Boolean.TRUE == inArchive.getProperty(p0, PropID.IS_FOLDER)
             progressReporter.onFileStarted(rawPath)
 
-            val targetFile = SevenZipExtractHelper.resolveTargetFile(
+            val baseTarget = SevenZipExtractHelper.resolveTargetFile(
                 rawPath = rawPath,
                 isDir = isDir,
                 dstDir = dstDir,
                 dstDirCanonicalPath = dstDirCanonicalPath,
                 archiveName = archiveName
             )
+            val targetFile = if (!createSubfolder) {
+                val relPath = baseTarget.relativeTo(dstDir).path.replace('\\', '/')
+                ExtractionSupport.resolveEntryTarget(dstDir, relPath, isDir, conflictPolicy, renamedDirs)
+                    ?: return ISequentialOutStream { data -> data.size }
+            } else {
+                baseTarget
+            }
             this.currentUnpackedFile = targetFile
 
             if (isDir) {

@@ -35,6 +35,8 @@ object ServiceConstants {
     const val EXTRA_DESTINATION_PATH = "extra_destination_path"
     const val EXTRA_IS_COPY_ACTION = "extra_is_copy_action"
     const val EXTRA_USE_APP_NAME_DIR = "use_app_name_dir"
+    const val EXTRA_CREATE_SUBFOLDER = "create_subfolder"
+    const val EXTRA_CONFLICT_POLICY = "conflict_policy"
     const val EXTRA_COMPRESSION_FORMAT = "compression_format"
     const val EXTRA_ARCHIVE_PATH = "archivePath"
     const val EXTRA_ITEMS_TO_ADD_JOB_ID = "com.wirelessalien.zipxtract.EXTRA_ITEMS_TO_ADD_JOB_ID"

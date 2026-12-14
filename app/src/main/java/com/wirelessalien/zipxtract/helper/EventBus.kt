@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.helper
 
+import com.wirelessalien.zipxtract.service.ExtractConflictPolicy
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +42,23 @@ sealed class AppEvent {
         val itemsToExtract: ArrayList<String>?,
         val isMultipartZip: Boolean,
         val useAppNameDir: Boolean,
+        val createSubfolder: Boolean = true,
+        val conflictPolicy: ExtractConflictPolicy = ExtractConflictPolicy.ASK,
+        override val taskId: Long? = null
+    ) : AppEvent()
+    data class ExtractionConflict(
+        val filePath: String,
+        val password: String?,
+        val destinationPath: String?,
+        val itemsToExtract: ArrayList<String>?,
+        val serviceType: String,
+        val useAppNameDir: Boolean,
+        val createSubfolder: Boolean,
+        val bypassZipLimits: Boolean,
+        val conflictCount: Int,
+        val hasTypeMismatch: Boolean,
+        val typeMismatchMessage: String? = null,
+        val isTypeMismatchFailure: Boolean = false,
         override val taskId: Long? = null
     ) : AppEvent()
     data class ArchiveProgress(val progress: Int, override val taskId: Long? = null) : AppEvent()

@@ -397,4 +397,14 @@
     <string name="show_details">Show details</string>
     <string name="hide_details">Hide details</string>
     <string name="waiting_for_files">Preparing files…</string>
+    <string name="create_subfolder_on_extract">Create subfolder when extracting</string>
+    <string name="create_subfolder_on_extract_summary">Extract archive contents into a new folder named after the archive</string>
+    <string name="create_subfolder">Create subfolder</string>
+    <string name="extract_conflict_title">Files Already Exist</string>
+    <string name="extract_conflict_message">%1$d item(s) already exist in the destination folder. How would you like to proceed?</string>
+    <string name="extract_conflict_type_mismatch_note">\n\nNote: Some items conflict between files and folders and cannot be replaced directly.</string>
+    <string name="extract_type_mismatch_title">Cannot Replace Item</string>
+    <string name="extract_type_mismatch_message">Cannot replace existing item at \"%1$s\" because one is a file and the other is a folder.\n\nWould you like to rename the extracted items (Keep Both) or skip them?</string>
+    <string name="rename_keep_both">Rename (Keep Both)</string>
+    <string name="another_task_in_progress">Another operation is already in progress</string>
 </resources>

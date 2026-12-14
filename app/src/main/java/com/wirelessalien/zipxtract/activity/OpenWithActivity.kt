@@ -73,6 +73,9 @@ class OpenWithActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            createSubfolder = savedInstanceState.getBoolean(KEY_CREATE_SUBFOLDER, true)
+        }
         fileOperationsDao = FileOperationsDao(this)
 
         handleCrashLog()
@@ -201,11 +204,26 @@ class OpenWithActivity : AppCompatActivity() {
         }
     }
 
+    private var createSubfolder = true
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_CREATE_SUBFOLDER, createSubfolder)
+    }
+
+    companion object {
+        private const val KEY_CREATE_SUBFOLDER = "key_create_subfolder"
+    }
+
     private fun resolveExtractionDestination(
         resolvedSourceDir: String?,
         onResolved: (destinationPath: String?, useAppNameDir: Boolean) -> Unit
     ) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        createSubfolder = prefs.getBoolean(
+            BroadcastConstants.PREFERENCE_CREATE_SUBFOLDER_ON_EXTRACT,
+            true
+        )
         val extractMode = prefs.getString(
             BroadcastConstants.PREFERENCE_OPEN_WITH_EXTRACT_MODE,
             BroadcastConstants.EXTRACT_MODE_DEFAULT_FOLDER
@@ -296,6 +314,16 @@ class OpenWithActivity : AppCompatActivity() {
         }
 
         container.addView(radioGroup)
+
+        val subfolderCheckBox = android.widget.CheckBox(this).apply {
+            text = getString(R.string.create_subfolder)
+            isChecked = createSubfolder
+            setPadding(0, (8 * density).toInt(), 0, 0)
+            setOnCheckedChangeListener { _, isChecked ->
+                createSubfolder = isChecked
+            }
+        }
+        container.addView(subfolderCheckBox)
 
         var handled = false
         MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
@@ -671,6 +699,7 @@ class OpenWithActivity : AppCompatActivity() {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -687,6 +716,7 @@ class OpenWithActivity : AppCompatActivity() {
         val intent = Intent(this, ExtractCsArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -705,6 +735,7 @@ class OpenWithActivity : AppCompatActivity() {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -801,6 +832,7 @@ class OpenWithActivity : AppCompatActivity() {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -819,6 +851,7 @@ class OpenWithActivity : AppCompatActivity() {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
