@@ -880,10 +880,13 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                 val itemsToExtract = ArrayList<String>()
                 items.forEach { itemsToExtract.add(it.path) }
 
+                val createSubfolder = PreferenceManager.getDefaultSharedPreferences(requireContext())
+                    .getBoolean(BroadcastConstants.PREFERENCE_EXTRACT_CREATE_SUBFOLDER, true)
                 val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
                     putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
                     putExtra(ServiceConstants.EXTRA_PASSWORD, password)
                     putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                    putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
                     putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
                     putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
                 }

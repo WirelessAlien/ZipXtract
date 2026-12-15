@@ -201,11 +201,17 @@ class OpenWithActivity : AppCompatActivity() {
         }
     }
 
+    private var selectedCreateSubfolder: Boolean = true
+
     private fun resolveExtractionDestination(
         resolvedSourceDir: String?,
         onResolved: (destinationPath: String?, useAppNameDir: Boolean) -> Unit
     ) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        selectedCreateSubfolder = prefs.getBoolean(
+            BroadcastConstants.PREFERENCE_EXTRACT_CREATE_SUBFOLDER,
+            true
+        )
         val extractMode = prefs.getString(
             BroadcastConstants.PREFERENCE_OPEN_WITH_EXTRACT_MODE,
             BroadcastConstants.EXTRACT_MODE_DEFAULT_FOLDER
@@ -216,15 +222,30 @@ class OpenWithActivity : AppCompatActivity() {
         )
 
         if (!askEveryTime) {
-            if (extractMode == BroadcastConstants.EXTRACT_MODE_CURRENT_FOLDER && !resolvedSourceDir.isNullOrBlank()) {
-                onResolved(resolvedSourceDir, false)
-            } else {
-                onResolved(null, true)
+            if (extractMode == BroadcastConstants.EXTRACT_MODE_CURRENT_FOLDER) {
+                if (!resolvedSourceDir.isNullOrBlank()) {
+                    onResolved(resolvedSourceDir, false)
+                    return
+                }
+                // Source folder is inaccessible or opaque external URI: ask explicitly instead of silently extracting elsewhere.
+                showChooseExtractLocationDialog(
+                    resolvedSourceDir = null,
+                    defaultExtractMode = extractMode,
+                    showInaccessibleWarning = true,
+                    onResolved = onResolved
+                )
+                return
             }
+            onResolved(null, true)
             return
         }
 
-        showChooseExtractLocationDialog(resolvedSourceDir, extractMode, onResolved)
+        showChooseExtractLocationDialog(
+            resolvedSourceDir = resolvedSourceDir,
+            defaultExtractMode = extractMode,
+            showInaccessibleWarning = false,
+            onResolved = onResolved
+        )
     }
 
     private fun getDefaultExtractFolderPath(): String {
@@ -242,6 +263,7 @@ class OpenWithActivity : AppCompatActivity() {
     private fun showChooseExtractLocationDialog(
         resolvedSourceDir: String?,
         defaultExtractMode: String,
+        showInaccessibleWarning: Boolean = false,
         onResolved: (destinationPath: String?, useAppNameDir: Boolean) -> Unit
     ) {
         val density = resources.displayMetrics.density
@@ -251,6 +273,15 @@ class OpenWithActivity : AppCompatActivity() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padH, padV, padH, 0)
+        }
+
+        if (showInaccessibleWarning) {
+            val warningText = TextView(this).apply {
+                text = getString(R.string.source_folder_inaccessible)
+                textSize = 13f
+                setPadding(0, 0, 0, (12 * density).toInt())
+            }
+            container.addView(warningText)
         }
 
         val radioGroup = RadioGroup(this)
@@ -297,12 +328,20 @@ class OpenWithActivity : AppCompatActivity() {
 
         container.addView(radioGroup)
 
+        val subfolderSwitch = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.create_subfolder_title)
+            isChecked = selectedCreateSubfolder
+            setPadding(0, (12 * density).toInt(), 0, 0)
+        }
+        container.addView(subfolderSwitch)
+
         var handled = false
         MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.choose_extract_location_title))
             .setView(container)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 handled = true
+                selectedCreateSubfolder = subfolderSwitch.isChecked
                 when (radioGroup.checkedRadioButtonId) {
                     radioCurrent.id -> onResolved(resolvedSourceDir, false)
                     radioCustom.id -> {
@@ -578,7 +617,7 @@ class OpenWithActivity : AppCompatActivity() {
             .setView(dialogBinding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
                 val password = passwordEditText.text.toString()
-                handleFileExtraction(filePath, password, destinationPath, useAppNameDir)
+                handleFileExtraction(filePath, password.ifBlank { null }, destinationPath, useAppNameDir)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
                 handleFileExtraction(filePath, null, destinationPath, useAppNameDir)
@@ -666,11 +705,18 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
+        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
+            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
+            File(file).name,
+            destinationPath
+        )
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -683,10 +729,17 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
+        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
+            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
+            File(file).name,
+            destinationPath
+        )
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractCsArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -700,11 +753,18 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
+        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
+            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
+            File(file).name,
+            destinationPath
+        )
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractRarService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -796,11 +856,18 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
+        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
+            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
+            File(file).name,
+            destinationPath
+        )
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractMultipartZipService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }
@@ -814,11 +881,18 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
+        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
+            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
+            File(file).name,
+            destinationPath
+        )
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractMultipart7zService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
             putExtra(ServiceConstants.EXTRA_PASSWORD, password)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
             if (!destinationPath.isNullOrBlank()) {
                 putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
             }

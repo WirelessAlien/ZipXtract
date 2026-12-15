@@ -377,6 +377,17 @@
     <string name="extract_or_archive_message">What would you like to do with %1$s?\n\nTip: You can also use \"Open with\" from your file manager to extract archives directly.</string>
     <string name="extract_action">Extract</string>
     <string name="create_archive_action">Create Archive</string>
+    <string name="create_subfolder_title">Create subfolder</string>
+    <string name="create_subfolder_pref_summary">Extract archives into a new folder named after the archive by default</string>
+    <string name="create_subfolder_info_title">Create subfolder</string>
+    <string name="create_subfolder_info_message">When enabled, files are extracted into a new subfolder named after the archive.\n\nWhen disabled, files are extracted directly into the selected output folder while preserving internal paths.</string>
+    <string name="folder_conflict_dialog_title">Folder already exists</string>
+    <string name="folder_conflict_dialog_message">Folder \"%1$s\" already exists in the destination.</string>
+    <string name="conflict_protected_source_message">\"%1$s\" is part of the source archive. Replacing it is disabled to protect your archive.</string>
+    <string name="conflict_notification_title">File or folder conflict</string>
+    <string name="conflict_notification_message">Tap to resolve conflict for \"%1$s\"</string>
+    <string name="destination_not_writable">Destination folder is not writable or inaccessible</string>
+    <string name="source_folder_inaccessible">Source folder is inaccessible or read-only. Please choose an extraction folder.</string>
 
     <!-- Billing & Support -->
     <string name="get_premium">Get Premium</string>

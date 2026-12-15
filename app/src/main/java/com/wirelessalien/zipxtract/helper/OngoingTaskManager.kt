@@ -88,6 +88,9 @@ object OngoingTaskManager {
             is AppEvent.ArchiveCancelled -> {
                 cancelTask(TaskType.ARCHIVE, event.taskId)
             }
+            is AppEvent.ExtractionConflict -> {
+                // Handled by ExtractionConflictBridge / active UI
+            }
         }
     }
 

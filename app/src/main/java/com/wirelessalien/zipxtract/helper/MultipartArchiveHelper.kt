@@ -150,6 +150,100 @@ object MultipartArchiveHelper {
         return file
     }
 
+    /**
+     * Collects all on-disk volume files belonging to the same multipart archive set as [file],
+     * including [file] itself. Used to protect all source parts from being overwritten or deleted.
+     */
+    fun resolveAllVolumeFiles(file: File): Set<File> {
+        val result = LinkedHashSet<File>()
+        result.add(canonicalOrAbsoluteFile(file))
+        val parentDir = file.parentFile ?: return result
+        if (!parentDir.isDirectory) return result
+        val siblings = parentDir.listFiles() ?: return result
+
+        val fileName = file.name
+        val zipNumMatch = Regex("^(.*?)\\.zip\\.\\d{3}$", RegexOption.IGNORE_CASE).find(fileName)
+        val zPartMatch = Regex("^(.*)\\.z\\d{2}$", RegexOption.IGNORE_CASE).find(fileName)
+        val rarPartMatch = Regex("^(.*)\\.part\\d+\\.rar$", RegexOption.IGNORE_CASE).find(fileName)
+        val rPartMatch = Regex("^(.*)\\.r\\d{2}$", RegexOption.IGNORE_CASE).find(fileName)
+        val sevenZMatch = Regex("^(.*?)\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE).find(fileName)
+        val numPartMatch = Regex("^(.*)\\.\\d{3}$", RegexOption.IGNORE_CASE).find(fileName)
+
+        when {
+            zipNumMatch != null -> {
+                val base = Regex.escape(zipNumMatch.groupValues[1])
+                val pattern = Regex("^$base\\.zip\\.\\d{3}$", RegexOption.IGNORE_CASE)
+                siblings.filter { pattern.matches(it.name) }.forEach { result.add(canonicalOrAbsoluteFile(it)) }
+            }
+            zPartMatch != null || file.extension.equals("zip", ignoreCase = true) -> {
+                val base = if (zPartMatch != null) {
+                    zPartMatch.groupValues[1]
+                } else {
+                    fileName.substringBeforeLast('.')
+                }
+                val escaped = Regex.escape(base)
+                val pattern = Regex("^$escaped\\.(zip|z\\d{2})$", RegexOption.IGNORE_CASE)
+                if (zPartMatch != null || isMultipartZip(file)) {
+                    siblings.filter { pattern.matches(it.name) }.forEach { result.add(canonicalOrAbsoluteFile(it)) }
+                }
+            }
+            sevenZMatch != null -> {
+                val base = Regex.escape(sevenZMatch.groupValues[1])
+                val pattern = Regex("^$base\\.7z\\.\\d{3}$", RegexOption.IGNORE_CASE)
+                siblings.filter { pattern.matches(it.name) }.forEach { result.add(canonicalOrAbsoluteFile(it)) }
+            }
+            rarPartMatch != null -> {
+                val base = Regex.escape(rarPartMatch.groupValues[1])
+                val pattern = Regex("^$base\\.part\\d+\\.rar$", RegexOption.IGNORE_CASE)
+                siblings.filter { pattern.matches(it.name) }.forEach { result.add(canonicalOrAbsoluteFile(it)) }
+            }
+            rPartMatch != null || file.extension.equals("rar", ignoreCase = true) -> {
+                val base = if (rPartMatch != null) {
+                    rPartMatch.groupValues[1]
+                } else {
+                    fileName.substringBeforeLast('.')
+                }
+                val escaped = Regex.escape(base)
+                val pattern = Regex("^$escaped\\.(rar|r\\d{2})$", RegexOption.IGNORE_CASE)
+                val hasRarParts = rPartMatch != null || siblings.any {
+                    Regex("^$escaped\\.r\\d{2}$", RegexOption.IGNORE_CASE).matches(it.name)
+                }
+                if (hasRarParts) {
+                    siblings.filter { pattern.matches(it.name) }.forEach { result.add(canonicalOrAbsoluteFile(it)) }
+                }
+            }
+            numPartMatch != null -> {
+                val base = Regex.escape(numPartMatch.groupValues[1])
+                val pattern = Regex("^$base\\.\\d{3}$", RegexOption.IGNORE_CASE)
+                siblings.filter { pattern.matches(it.name) }.forEach { result.add(canonicalOrAbsoluteFile(it)) }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Returns canonical paths of all source archive files/volumes associated with [file].
+     */
+    fun resolveProtectedSourcePaths(file: File): Set<String> =
+        resolveAllVolumeFiles(file).mapTo(LinkedHashSet()) { canonicalOrAbsolutePath(it) }
+
+    fun isProtectedSourceFile(targetFile: File, protectedPaths: Set<String>): Boolean {
+        if (protectedPaths.isEmpty()) return false
+        return protectedPaths.contains(canonicalOrAbsolutePath(targetFile))
+    }
+
+    private fun canonicalOrAbsoluteFile(file: File): File = try {
+        file.canonicalFile
+    } catch (_: Exception) {
+        file.absoluteFile
+    }
+
+    private fun canonicalOrAbsolutePath(file: File): String = try {
+        file.canonicalPath
+    } catch (_: Exception) {
+        file.absolutePath
+    }
+
     private fun findExistingSiblingCaseInsensitive(
         parentDir: File?,
         vararg candidateNames: String

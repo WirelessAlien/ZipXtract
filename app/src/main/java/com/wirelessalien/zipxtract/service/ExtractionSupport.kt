@@ -97,5 +97,131 @@ object ExtractionSupport {
     fun discard(dir: File?) {
         if (dir != null && dir.exists()) dir.deleteRecursively()
     }
+
+    /**
+     * Resolves the extraction output directory inside [parentDir].
+     * When [createSubfolder] is true, picks a unique non-existent subfolder named after [archiveFile]
+     * and creates it. When false, returns [parentDir] directly without creating a subfolder.
+     */
+    fun resolveExtractionDestination(
+        parentDir: File,
+        archiveFile: File,
+        createSubfolder: Boolean
+    ): ExtractionDestination {
+        if (!parentDir.exists()) {
+            parentDir.mkdirs()
+        }
+        if (!createSubfolder) {
+            return ExtractionDestination(parentDir, isSubfolderCreated = false)
+        }
+        val baseFileName = archiveFile.nameWithoutExtension.ifEmpty { archiveFile.name }
+        var newFile = File(parentDir, baseFileName)
+        var counter = 1
+        while (newFile.exists()) {
+            newFile = File(parentDir, "$baseFileName ($counter)")
+            counter++
+        }
+        newFile.mkdirs()
+        return ExtractionDestination(newFile, isSubfolderCreated = true)
+    }
+
+    /**
+     * Checks whether [dir] exists (or can be created) and is writable.
+     */
+    fun isWritableDirectory(dir: File?): Boolean {
+        if (dir == null) return false
+        if (!dir.exists() && !dir.mkdirs()) return false
+        return dir.isDirectory && dir.canWrite()
+    }
+}
+
+data class ExtractionDestination(
+    val outputDir: File,
+    val isSubfolderCreated: Boolean
+)
+
+/**
+ * Tracks newly created files and directories during an extraction run so that failures,
+ * cancellations, or retries never recursively delete a shared parent directory, pre-existing
+ * files, or protected source archive parts.
+ */
+class TrackedExtractionSession(
+    val destinationDir: File,
+    val isSharedParent: Boolean,
+    private val protectedSourcePaths: Set<String> = emptySet()
+) {
+    private val createdFiles = LinkedHashSet<File>()
+    private val createdDirs = LinkedHashSet<File>()
+    private val destinationCanonical: String = canonicalOrAbsolutePath(destinationDir)
+
+    @Synchronized
+    fun ensureParentDirs(dir: File?): Boolean {
+        if (dir == null) return true
+        val dirCanonical = canonicalOrAbsolutePath(dir)
+        if (dirCanonical == destinationCanonical) {
+            return destinationDir.exists() || destinationDir.mkdirs()
+        }
+        if (dir.exists()) return dir.isDirectory
+
+        val missingAncestors = ArrayList<File>()
+        var cursor: File? = dir
+        while (cursor != null && canonicalOrAbsolutePath(cursor) != destinationCanonical && !cursor.exists()) {
+            missingAncestors.add(cursor)
+            cursor = cursor.parentFile
+        }
+        if (!dir.mkdirs() && !dir.isDirectory) return false
+        for (i in missingAncestors.indices.reversed()) {
+            createdDirs.add(missingAncestors[i])
+        }
+        return true
+    }
+
+    @Synchronized
+    fun recordCreatedDir(dir: File) {
+        if (canonicalOrAbsolutePath(dir) != destinationCanonical) {
+            createdDirs.add(dir)
+        }
+    }
+
+    @Synchronized
+    fun recordCreatedFile(file: File) {
+        if (!protectedSourcePaths.contains(canonicalOrAbsolutePath(file))) {
+            createdFiles.add(file)
+        }
+    }
+
+    @Synchronized
+    fun discardOnFailure() {
+        if (!isSharedParent) {
+            val containsProtected = protectedSourcePaths.any { path ->
+                path == destinationCanonical || path.startsWith(destinationCanonical + File.separator)
+            }
+            if (!containsProtected) {
+                ExtractionSupport.discard(destinationDir)
+                return
+            }
+        }
+        for (file in createdFiles) {
+            val path = canonicalOrAbsolutePath(file)
+            if (!protectedSourcePaths.contains(path) && file.isFile) {
+                file.delete()
+            }
+        }
+        val dirsBottomUp = createdDirs.toList().reversed()
+        for (dir in dirsBottomUp) {
+            val path = canonicalOrAbsolutePath(dir)
+            if (path != destinationCanonical && dir.isDirectory && dir.listFiles()?.isEmpty() == true) {
+                dir.delete()
+            }
+        }
+        createdFiles.clear()
+        createdDirs.clear()
+    }
+
+    private fun canonicalOrAbsolutePath(file: File): String = try {
+        file.canonicalPath
+    } catch (_: Exception) {
+        file.absolutePath
+    }
 }
 
