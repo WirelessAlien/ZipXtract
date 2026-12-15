@@ -901,10 +901,7 @@ class ExtractArchiveService : Service() {
                             var n: Int
                             while (tarInput.read(buffer).also { n = it } != -1) {
                                 if (extractionJob?.isActive == false) {
-                                    session.discardOnFailure()
-                                    EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-                                    stopForegroundService()
-                                    return
+                                    throw ExtractionCancelledException()
                                 }
                                 output.write(buffer, 0, n)
                                 bytesRead += n
@@ -1018,14 +1015,13 @@ class ExtractArchiveService : Service() {
                 val canonicalDstPath = finalDestinationDir.canonicalPath
                 val totalSize = headersToExtract.sumOf { if (!it.isDirectory) it.uncompressedSize.coerceAtLeast(0L) else 0L }
                 var totalExtractedBytes = 0L
+                var nextLimitCheckBytes = 0L
                 var lastProgress = -1
                 val buffer = ByteArray(65536)
 
                 for (header in headersToExtract) {
                     if (extractionJob?.isActive == false || !kotlinx.coroutines.currentCoroutineContext().isActive) {
-                        session.discardOnFailure()
-                        EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-                        return
+                        throw ExtractionCancelledException()
                     }
                     if (ZipSecurityHelper.isSymbolicLink(header)) continue
 
@@ -1043,36 +1039,43 @@ class ExtractArchiveService : Service() {
                         directories.add(DirectoryInfo(targetFile.path, lastModified))
                     } else {
                         val existedBefore = targetFile.exists()
-                        zipFile.getInputStream(header).use { input ->
-                            BufferedOutputStream(FileOutputStream(targetFile)).use { output ->
-                                if (!existedBefore) {
-                                    session.recordCreatedFile(targetFile)
-                                }
-                                var n: Int
-                                while (input.read(buffer).also { n = it } != -1) {
-                                    if (extractionJob?.isActive == false) {
-                                        session.discardOnFailure()
-                                        EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-                                        return
+                        try {
+                            zipFile.getInputStream(header).use { input ->
+                                BufferedOutputStream(FileOutputStream(targetFile)).use { output ->
+                                    if (!existedBefore) {
+                                        session.recordCreatedFile(targetFile)
                                     }
-                                    output.write(buffer, 0, n)
-                                    totalExtractedBytes += n
-                                    ZipSecurityHelper.checkRuntimeLimits(
-                                        totalExtractedBytes,
-                                        finalDestinationDir,
-                                        initialAvailableBytes = initialAvailableBytes,
-                                        bypassLimits = bypassZipLimits
-                                    )?.let { limitError ->
-                                        session.discardOnFailure()
-                                        throw ZipLimitExceededException(limitError)
-                                    }
-                                    val progress = if (totalSize > 0L) ((totalExtractedBytes * 100) / totalSize).toInt().coerceIn(0, 100) else 100
-                                    if (progress > lastProgress) {
-                                        lastProgress = progress
-                                        progressReporter.onProgress(progress, header.fileName)
+                                    var n: Int
+                                    while (input.read(buffer).also { n = it } != -1) {
+                                        if (extractionJob?.isActive == false) {
+                                            throw ExtractionCancelledException()
+                                        }
+                                        output.write(buffer, 0, n)
+                                        totalExtractedBytes += n
+                                        if (totalExtractedBytes >= nextLimitCheckBytes) {
+                                            nextLimitCheckBytes = totalExtractedBytes + (4L * 1024L * 1024L)
+                                            ZipSecurityHelper.checkRuntimeLimits(
+                                                totalExtractedBytes,
+                                                finalDestinationDir,
+                                                initialAvailableBytes = initialAvailableBytes,
+                                                bypassLimits = bypassZipLimits
+                                            )?.let { limitError ->
+                                                throw ZipLimitExceededException(limitError)
+                                            }
+                                        }
+                                        val progress = if (totalSize > 0L) ((totalExtractedBytes * 100) / totalSize).toInt().coerceIn(0, 100) else 100
+                                        if (progress > lastProgress) {
+                                            lastProgress = progress
+                                            progressReporter.onProgress(progress, header.fileName)
+                                        }
                                     }
                                 }
                             }
+                        } catch (e: IOException) {
+                            if (extractionJob?.isActive == false) {
+                                throw ExtractionCancelledException()
+                            }
+                            throw e
                         }
                         if (header.lastModifiedTime > 0) {
                             targetFile.setLastModified(header.lastModifiedTimeEpoch)
@@ -1262,8 +1265,32 @@ class ExtractArchiveService : Service() {
                 ZipException.Type.UNSUPPORTED_ENCRYPTION -> getString(R.string.general_error_msg)
                 else -> e.message ?: getString(R.string.general_error_msg)
             }
-            showErrorNotification(errorMessage)
-            EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+            if (extractionJob?.isActive == false) {
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            } else {
+                showErrorNotification(errorMessage)
+                EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+            }
+        } catch (e: IOException) {
+            session?.discardOnFailure()
+            if (extractionJob?.isActive == false) {
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            } else {
+                e.printStackTrace()
+                val msg = e.message ?: getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, currentTaskId))
+            }
+        } catch (e: Exception) {
+            session?.discardOnFailure()
+            if (extractionJob?.isActive == false) {
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            } else {
+                e.printStackTrace()
+                val msg = e.message ?: getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, currentTaskId))
+            }
         } finally {
             if (!completed) {
                 val deadline = System.currentTimeMillis() + 5000L

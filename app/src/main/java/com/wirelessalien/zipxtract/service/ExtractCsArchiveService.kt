@@ -339,8 +339,7 @@ class ExtractCsArchiveService : Service() {
                             var n: Int
                             while (tarInput.read(buffer).also { n = it } != -1) {
                                 if (extractionJob?.isActive == false) {
-                                    session.discardOnFailure()
-                                    return
+                                    throw ExtractionCancelledException()
                                 }
                                 output.write(buffer, 0, n)
                                 bytesRead += n

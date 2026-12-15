@@ -250,7 +250,7 @@ class ExtractionConflictState(
             }
 
             // Ensure ancestor directories exist and aren't blocked by an existing regular file
-            val blockingAncestor = findBlockingFileAncestor(target.parentFile, destinationCanonical)
+            val blockingAncestor = findBlockingFileAncestor(target.parentFile, destinationDir)
             if (blockingAncestor != null) {
                 val ancestorRel = relativeTo(destinationCanonical, blockingAncestor) ?: blockingAncestor.name
                 resolveFileVsFolderParent(destinationDir, destinationCanonical, ancestorRel, blockingAncestor, session)
@@ -443,16 +443,13 @@ class ExtractionConflictState(
 
     private fun findBlockingFileAncestor(
         startDir: File?,
-        destinationCanonical: String
+        destinationDir: File
     ): File? {
+        val destAbs = destinationDir.absolutePath
         var cursor = startDir
         while (cursor != null) {
-            val canonical = try {
-                cursor.canonicalPath
-            } catch (_: Exception) {
-                return null
-            }
-            if (canonical == destinationCanonical || !canonical.startsWith(destinationCanonical + File.separator)) {
+            val abs = cursor.absolutePath
+            if (abs == destAbs || !abs.startsWith(destAbs + File.separator)) {
                 return null
             }
             if (cursor.exists() && !cursor.isDirectory) {
@@ -486,6 +483,13 @@ class ExtractionConflictState(
         relativePath: String
     ): File? {
         val candidate = File(destinationDir, relativePath)
+        val isSimpleRelative = !relativePath.startsWith("/") &&
+            !relativePath.contains("..") &&
+            relativePath.indexOf('\u0000') < 0 &&
+            !(relativePath.length >= 2 && relativePath[1] == ':')
+        if (isSimpleRelative) {
+            return candidate
+        }
         val candidateCanonical = try {
             candidate.canonicalPath
         } catch (_: Exception) {
