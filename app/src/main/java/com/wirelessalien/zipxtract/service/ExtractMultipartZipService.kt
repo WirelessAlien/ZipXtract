@@ -41,6 +41,7 @@ import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFI
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
+import com.wirelessalien.zipxtract.helper.ArchiveOpenMultipart7zCallback
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.ExtractionConflictAction
 import com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
@@ -51,6 +52,7 @@ import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.OngoingTaskManager
+import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
 import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
@@ -63,13 +65,27 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.progress.ProgressMonitor
+import net.sf.sevenzipjbinding.ExtractAskMode
+import net.sf.sevenzipjbinding.ExtractOperationResult
+import net.sf.sevenzipjbinding.IArchiveExtractCallback
+import net.sf.sevenzipjbinding.IArchiveOpenCallback
+import net.sf.sevenzipjbinding.ICryptoGetTextPassword
+import net.sf.sevenzipjbinding.IInArchive
+import net.sf.sevenzipjbinding.IInStream
+import net.sf.sevenzipjbinding.ISequentialOutStream
+import net.sf.sevenzipjbinding.PropID
+import net.sf.sevenzipjbinding.SevenZip
+import net.sf.sevenzipjbinding.SevenZipException
+import net.sf.sevenzipjbinding.impl.VolumedArchiveInStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Date
 
 class ExtractMultipartZipService : Service() {
 
@@ -262,13 +278,6 @@ class ExtractMultipartZipService : Service() {
             val firstPartFile = MultipartArchiveHelper.resolveFirstZipVolume(file)
             val protectedSourcePaths = MultipartArchiveHelper.resolveProtectedSourcePaths(file)
 
-            val zipFile = ZipFile(firstPartFile)
-            zipFile.isRunInThread = true
-
-            if (!password.isNullOrEmpty()) {
-                zipFile.setPassword(password.toCharArray())
-            }
-
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
             val extractPath = sharedPreferences.getString(PREFERENCE_EXTRACT_DIR_PATH, null)
 
@@ -303,13 +312,33 @@ class ExtractMultipartZipService : Service() {
 
             val resolvedDest = ExtractionSupport.resolveExtractionDestination(parentDir, file, createSubfolder)
             val extractDir = resolvedDest.outputDir
-            val fileHeaders = zipFile.fileHeaders
-            ZipSecurityHelper.validateZipEntries(fileHeaders, extractDir, bypassLimits = bypassZipLimits)
             session = TrackedExtractionSession(
                 destinationDir = extractDir,
                 isSharedParent = !resolvedDest.isSubfolderCreated,
                 protectedSourcePaths = protectedSourcePaths
             )
+
+            if (MultipartArchiveHelper.isNonPkwareMultipartZip(firstPartFile)) {
+                completed = extractNonPkwareWithSevenZip(
+                    firstPartFile = firstPartFile,
+                    extractDir = extractDir,
+                    isSubfolderCreated = resolvedDest.isSubfolderCreated,
+                    password = password,
+                    session = session,
+                    protectedSourcePaths = protectedSourcePaths
+                )
+                return
+            }
+
+            val zipFile = ZipFile(firstPartFile)
+            zipFile.isRunInThread = true
+
+            if (!password.isNullOrEmpty()) {
+                zipFile.setPassword(password.toCharArray())
+            }
+
+            val fileHeaders = zipFile.fileHeaders
+            ZipSecurityHelper.validateZipEntries(fileHeaders, extractDir, bypassLimits = bypassZipLimits)
             val initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(extractDir)
             val directories = mutableListOf<DirectoryInfo>()
             val canonicalExtractPath = extractDir.canonicalPath
@@ -535,6 +564,269 @@ class ExtractMultipartZipService : Service() {
                 session?.discardOnFailure()
             }
         }
+    }
+
+    private fun extractNonPkwareWithSevenZip(
+        firstPartFile: File,
+        extractDir: File,
+        isSubfolderCreated: Boolean,
+        password: String?,
+        session: TrackedExtractionSession,
+        protectedSourcePaths: Set<String>
+    ): Boolean {
+        val inputDir = firstPartFile.absoluteFile.parentFile ?: File(".")
+        val conflictState = ExtractionConflictState(
+            createSubfolder = isSubfolderCreated,
+            protectedSourcePaths = protectedSourcePaths
+        ) { entryName, targetFile, isDirectory, isProtected ->
+            val taskId = currentTaskId ?: 0L
+            if (taskId > 0L) {
+                ExtractionConflictBridge.awaitResolution(
+                    context = this@ExtractMultipartZipService,
+                    taskId = taskId,
+                    entryName = entryName,
+                    targetFile = targetFile,
+                    isDirectory = isDirectory,
+                    isProtectedSource = isProtected
+                )
+            } else {
+                ExtractionConflictDecision(ExtractionConflictAction.SKIP)
+            }
+        }
+
+        val archiveOpenVolumeCallback = ArchiveOpenMultipart7zCallback(inputDir)
+        var inArchive: IInArchive? = null
+        try {
+            val inStream: IInStream = VolumedArchiveInStream(firstPartFile.name, archiveOpenVolumeCallback)
+            inArchive = SevenZip.openInArchive(null, inStream, OpenCallback(password))
+
+            val extractCallback = SevenZipExtractCallback(
+                inArchive = inArchive,
+                dstDir = extractDir,
+                password = password,
+                archiveName = firstPartFile.name,
+                session = session,
+                conflictState = conflictState,
+                protectedSourcePaths = protectedSourcePaths
+            )
+            inArchive.extract(null, false, extractCallback)
+
+            if (extractCallback.hasError) {
+                session.discardOnFailure()
+                val errorMessage = getString(R.string.general_error_msg)
+                showErrorNotification(errorMessage)
+                EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+                return false
+            }
+
+            FileUtils.setLastModifiedTime(extractCallback.directories)
+            scanForNewFiles(extractDir)
+            showCompletionNotification(extractDir)
+            EventBus.emit(AppEvent.ExtractionComplete(extractDir.absolutePath, currentTaskId))
+            return true
+        } catch (e: SevenZipException) {
+            session.discardOnFailure()
+            if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
+                EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            } else if (ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD) {
+                showErrorNotification(getString(R.string.wrong_password))
+                EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
+            } else if (ExtractionSupport.failureOf(e) == ExtractFailure.DAMAGED) {
+                showErrorNotification(getString(R.string.archive_damaged))
+                EventBus.emit(AppEvent.ExtractionError(getString(R.string.archive_damaged), currentTaskId))
+            } else {
+                e.printStackTrace()
+                val msg = e.message ?: getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, currentTaskId))
+            }
+            return false
+        } finally {
+            try {
+                inArchive?.close()
+            } catch (_: Exception) {
+            }
+            archiveOpenVolumeCallback.close()
+        }
+    }
+
+    private inner class OpenCallback(private val password: String?) : IArchiveOpenCallback, ICryptoGetTextPassword {
+        override fun setCompleted(p0: Long?, p1: Long?) {}
+        override fun setTotal(p0: Long?, p1: Long?) {}
+        override fun cryptoGetTextPassword(): String = password ?: ""
+    }
+
+    private inner class SevenZipExtractCallback(
+        private val inArchive: IInArchive,
+        private val dstDir: File,
+        private val password: String?,
+        private val archiveName: String,
+        private val session: TrackedExtractionSession,
+        private val conflictState: ExtractionConflictState,
+        private val protectedSourcePaths: Set<String>
+    ) : IArchiveExtractCallback, ICryptoGetTextPassword {
+        private var uos: BufferedOutputStream? = null
+        private var totalSize: Long = 0L
+        private var currentFileIndex: Int = -1
+        private var currentUnpackedFile: File? = null
+        private var currentItemFailed: Boolean = false
+        private var currentEncrypted: Boolean = false
+        private var lastProgress: Int = -1
+        var hasError: Boolean = false
+        val directories = mutableListOf<DirectoryInfo>()
+        private val dstDirCanonicalPath: String = dstDir.canonicalPath
+
+        override fun setOperationResult(result: ExtractOperationResult?) {
+            try {
+                uos?.flush()
+                uos?.close()
+            } catch (_: IOException) {
+                currentItemFailed = true
+                hasError = true
+            } finally {
+                uos = null
+            }
+
+            when (result) {
+                ExtractOperationResult.WRONG_PASSWORD,
+                ExtractOperationResult.DATAERROR,
+                ExtractOperationResult.CRCERROR,
+                ExtractOperationResult.UNAVAILABLE,
+                ExtractOperationResult.HEADERS_ERROR,
+                ExtractOperationResult.UNEXPECTED_END -> {
+                    hasError = true
+                    cleanupCurrentFile()
+                    val failure = ExtractionSupport.classify(result, currentEncrypted) ?: ExtractFailure.DAMAGED
+                    throw ExtractionSupport.exceptionFor(failure)
+                }
+                ExtractOperationResult.OK -> {
+                    if (currentItemFailed) {
+                        hasError = true
+                        cleanupCurrentFile()
+                    } else {
+                        val file = currentUnpackedFile
+                        if (file != null && file.exists() && currentFileIndex >= 0) {
+                            try {
+                                val modTime = inArchive.getProperty(currentFileIndex, PropID.LAST_MODIFICATION_TIME) as? Date
+                                if (modTime != null && modTime.time > 0) {
+                                    file.setLastModified(modTime.time)
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    currentUnpackedFile = null
+                    currentFileIndex = -1
+                }
+                else -> {
+                    hasError = true
+                    cleanupCurrentFile()
+                }
+            }
+        }
+
+        private fun cleanupCurrentFile() {
+            try {
+                val file = currentUnpackedFile
+                if (file != null && file.exists() && file.isFile &&
+                    !MultipartArchiveHelper.isProtectedSourceFile(file, protectedSourcePaths)
+                ) {
+                    file.delete()
+                }
+            } catch (_: Exception) {
+            } finally {
+                currentUnpackedFile = null
+                currentFileIndex = -1
+            }
+        }
+
+        override fun getStream(index: Int, extractAskMode: ExtractAskMode?): ISequentialOutStream {
+            currentFileIndex = index
+            currentItemFailed = false
+            currentEncrypted = inArchive.getProperty(index, PropID.ENCRYPTED) == true
+
+            if (extractAskMode != null && extractAskMode != ExtractAskMode.EXTRACT) {
+                return ISequentialOutStream { data -> data.size }
+            }
+
+            if (SevenZipExtractHelper.isArchiveLink(inArchive, index)) {
+                return ISequentialOutStream { data -> data.size }
+            }
+
+            val rawPath: String? = inArchive.getStringProperty(index, PropID.PATH)
+            val isDir: Boolean = java.lang.Boolean.TRUE == inArchive.getProperty(index, PropID.IS_FOLDER)
+            progressReporter.onFileStarted(rawPath)
+
+            val sanitized = FileUtils.sanitizeRelativePath(rawPath ?: "")
+                ?: FileUtils.fallbackArchiveEntryName(archiveName)
+            val targetFile = runBlocking {
+                conflictState.resolveTarget(
+                    destinationDir = dstDir,
+                    destinationCanonical = dstDirCanonicalPath,
+                    relativePath = sanitized,
+                    isDirectory = isDir,
+                    session = session
+                )
+            }
+            if (targetFile == null) {
+                currentUnpackedFile = null
+                return ISequentialOutStream { data -> data.size }
+            }
+            currentUnpackedFile = targetFile
+
+            if (isDir) {
+                val modTime = (inArchive.getProperty(index, PropID.LAST_MODIFICATION_TIME) as? Date)?.time
+                val lastModified = if (modTime != null && modTime > 0) modTime else System.currentTimeMillis()
+                directories.add(DirectoryInfo(targetFile.path, lastModified))
+            } else {
+                try {
+                    val existedBefore = targetFile.exists()
+                    if (!existedBefore) {
+                        session.recordCreatedFile(targetFile)
+                    }
+                    targetFile.createNewFile()
+                    uos = BufferedOutputStream(FileOutputStream(targetFile), 64 * 1024)
+                } catch (e: IOException) {
+                    currentItemFailed = true
+                    hasError = true
+                    throw SevenZipException("Failed to create file: ${targetFile.path}", e)
+                }
+            }
+
+            return ISequentialOutStream { data: ByteArray ->
+                if (!isDir) {
+                    val out = uos ?: throw SevenZipException("OutputStream was not initialized for file: ${targetFile.path}")
+                    try {
+                        out.write(data)
+                    } catch (e: IOException) {
+                        currentItemFailed = true
+                        hasError = true
+                        throw SevenZipException("Failed to write to file: ${targetFile.path}", e)
+                    }
+                }
+                data.size
+            }
+        }
+
+        override fun prepareOperation(extractAskMode: ExtractAskMode?) {}
+
+        override fun setCompleted(complete: Long) {
+            if (extractionJob?.isActive == false) {
+                throw ExtractionCancelledException()
+            }
+            if (hasError) return
+            val progress = if (totalSize > 0L) ((complete.toDouble() / totalSize) * 100).toInt().coerceIn(0, 100) else 0
+            if (progress > lastProgress) {
+                lastProgress = progress
+                updateProgress(progress)
+            }
+        }
+
+        override fun setTotal(total: Long) {
+            totalSize = total
+        }
+
+        override fun cryptoGetTextPassword(): String = password ?: ""
     }
 
     private fun updateProgress(progress: Int) {

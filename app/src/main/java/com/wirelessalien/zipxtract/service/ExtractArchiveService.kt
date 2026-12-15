@@ -378,6 +378,9 @@ class ExtractArchiveService : Service() {
         val file = File(filePath)
         when {
             file.extension.equals("zip", ignoreCase = true) -> {
+                if (tryExtractZipWithSevenZip(file, password, useAppNameDir, destinationPath, itemsToExtract, createSubfolder)) {
+                    return
+                }
                 extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder)
                 return
             }
@@ -498,6 +501,9 @@ class ExtractArchiveService : Service() {
                         if (path != null && (itemsSet.contains(path) || itemsSet.any { selected -> path.startsWith("$selected/") })) {
                             indices.add(i)
                         }
+                    }
+                    if (indices.isEmpty()) {
+                        return false
                     }
                     inArchive.extract(indices.toIntArray(), false, extractCallback)
                 } else {
@@ -950,6 +956,67 @@ class ExtractArchiveService : Service() {
             if (extractionJob?.isActive == false) return
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
+        }
+    }
+
+    private suspend fun tryExtractZipWithSevenZip(
+        file: File,
+        password: String?,
+        useAppNameDir: Boolean,
+        destinationPath: String?,
+        itemsToExtract: ArrayList<String>?,
+        createSubfolder: Boolean = true
+    ): Boolean {
+        var session: TrackedExtractionSession? = null
+        try {
+            val parentDir = resolveParentDir(file, useAppNameDir, destinationPath)
+            if (!ExtractionSupport.isWritableDirectory(parentDir)) {
+                val errorMessage = getString(R.string.destination_not_writable)
+                showErrorNotification(errorMessage)
+                EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+                stopForegroundService()
+                return true
+            }
+
+            val resolvedDest = ExtractionSupport.resolveExtractionDestination(parentDir, file, createSubfolder)
+            val destinationDir = resolvedDest.outputDir
+            val protectedSourcePaths = MultipartArchiveHelper.resolveProtectedSourcePaths(file)
+            session = TrackedExtractionSession(
+                destinationDir = destinationDir,
+                isSharedParent = !resolvedDest.isSubfolderCreated,
+                protectedSourcePaths = protectedSourcePaths
+            )
+            val conflictState = createConflictState(resolvedDest.isSubfolderCreated, protectedSourcePaths)
+            sevenZipFailure = null
+
+            val success = trySevenZip(file, destinationDir, password, itemsToExtract, session, conflictState, protectedSourcePaths)
+            if (success) {
+                if (useAppNameDir) {
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
+                }
+                return true
+            }
+            session.discardOnFailure()
+            return false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            session?.discardOnFailure()
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            stopForegroundService()
+            return true
+        } catch (e: CancellationException) {
+            session?.discardOnFailure()
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            stopForegroundService()
+            return true
+        } catch (e: FatalExtractionException) {
+            session?.discardOnFailure()
+            val errorMessage = e.message ?: getString(R.string.general_error_msg)
+            showErrorNotification(errorMessage)
+            EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+            return true
+        } catch (_: Exception) {
+            session?.discardOnFailure()
+            return false
         }
     }
 

@@ -35,8 +35,12 @@ object MultipartArchiveHelper {
         }
 
         val fileName = file.name.lowercase()
-        return fileName.matches(Regex(".*\\.zip\\.\\d{3}")) ||
+        return isNonPkwareMultipartZip(file) ||
                 fileName.matches(Regex(".*\\.z\\d{2}"))
+    }
+
+    fun isNonPkwareMultipartZip(file: File): Boolean {
+        return file.name.lowercase().matches(Regex(".*\\.zip\\.\\d{3}"))
     }
 
     fun isMultipart7z(file: File): Boolean {
