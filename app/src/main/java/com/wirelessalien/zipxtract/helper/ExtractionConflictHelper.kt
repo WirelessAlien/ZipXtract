@@ -133,7 +133,7 @@ object ExtractionConflictBridge {
             action = ACTION_RESOLVE_EXTRACTION_CONFLICT
             putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            MainActivity.attachInternalNonce(this)
+            MainActivity.attachInternalNonce(context, this)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,

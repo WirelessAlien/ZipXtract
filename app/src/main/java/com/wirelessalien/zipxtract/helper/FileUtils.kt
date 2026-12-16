@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.helper
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.os.Build
@@ -31,6 +32,7 @@ import java.nio.file.Files
 
 object FileUtils {
 
+    @SuppressLint("NewApi")
     fun isSymbolicLink(file: File): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0) {
             return try {
@@ -167,7 +169,7 @@ object FileUtils {
 
         // Try fast move (rename)
         if (source.renameTo(destination)) {
-            if (destination.isDirectory) {
+            if (!isSymbolicLink(destination) && destination.isDirectory) {
                 // If it was a directory, we need to traverse it to count files and report paths
                 walkDirectoryAfterMove(source, destination, destination, progressCallback, scanCallback)
             } else {

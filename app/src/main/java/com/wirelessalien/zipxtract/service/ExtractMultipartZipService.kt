@@ -64,6 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -225,7 +226,7 @@ class ExtractMultipartZipService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         extractionJob?.cancel()
-        serviceScope.cancel()
+        serviceScope.coroutineContext.cancelChildren()
         stopForegroundService()
         stopSelf(startId)
     }
@@ -874,7 +875,7 @@ class ExtractMultipartZipService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, destination.absolutePath)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            MainActivity.attachInternalNonce(this)
+            MainActivity.attachInternalNonce(this@ExtractMultipartZipService, this)
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 

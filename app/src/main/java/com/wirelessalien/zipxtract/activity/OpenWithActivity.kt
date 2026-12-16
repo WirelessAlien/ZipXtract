@@ -398,7 +398,6 @@ class OpenWithActivity : AppCompatActivity() {
             finish()
         } else if (file.extension.equals("tar", ignoreCase = true)) {
             startExtractionService(filePath, null, destinationPath, useAppNameDir)
-            finish()
         } else {
             val loadingDialog = MaterialAlertDialogBuilder(this@OpenWithActivity, R.style.MaterialDialog)
                 .setMessage(getString(R.string.please_wait))
@@ -416,35 +415,22 @@ class OpenWithActivity : AppCompatActivity() {
                     withContext(Dispatchers.Main) {
                         if (isMultipartZip) {
                             if (isEncrypted) showPasswordInputMultiZipDialog(filePath, destinationPath, useAppNameDir)
-                            else {
-                                startMultiZipExtractionService(filePath, null, destinationPath, useAppNameDir)
-                                finish()
-                            }
+                            else startMultiZipExtractionService(filePath, null, destinationPath, useAppNameDir)
                         } else if (isMultipart7z) {
                             if (isEncrypted) showPasswordInputMulti7zDialog(filePath, destinationPath, useAppNameDir)
-                            else {
-                                startMulti7zExtractionService(filePath, null, destinationPath, useAppNameDir)
-                                finish()
-                            }
+                            else startMulti7zExtractionService(filePath, null, destinationPath, useAppNameDir)
                         } else if (isMultipartRar) {
                             if (isEncrypted) showPasswordInputMultiRarDialog(filePath, destinationPath, useAppNameDir)
-                            else {
-                                startRarExtractionService(filePath, null, destinationPath, useAppNameDir)
-                                finish()
-                            }
+                            else startRarExtractionService(filePath, null, destinationPath, useAppNameDir)
                         } else {
                             if (file.extension.equals("rar", ignoreCase = true)) {
                                 if (isEncrypted) showPasswordInputMultiRarDialog(filePath, destinationPath, useAppNameDir)
-                                else {
-                                    startRarExtractionService(filePath, null, destinationPath, useAppNameDir)
-                                    finish()
-                                }
+                                else startRarExtractionService(filePath, null, destinationPath, useAppNameDir)
                             } else {
                                 if (isEncrypted) {
                                     showPasswordInputDialog(filePath, destinationPath, useAppNameDir)
                                 } else {
                                     startExtractionService(filePath, null, destinationPath, useAppNameDir)
-                                    finish()
                                 }
                             }
                         }
@@ -593,7 +579,7 @@ class OpenWithActivity : AppCompatActivity() {
                             if (!resolvedSourceDir.isNullOrBlank()) {
                                 putExtra(MainActivity.EXTRA_OUTPUT_DIR_PATH, resolvedSourceDir)
                             }
-                            MainActivity.attachInternalNonce(this)
+                            MainActivity.attachInternalNonce(appContext, this)
                         }
                         withContext(Dispatchers.Main) {
                             startActivity(mainActivityIntent)
@@ -617,19 +603,22 @@ class OpenWithActivity : AppCompatActivity() {
     ) {
         val dialogBinding = PasswordInputOpenWithBinding.inflate(layoutInflater)
         val passwordEditText = dialogBinding.passwordInput
+        var actionTaken = false
 
         MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.enter_password))
             .setView(dialogBinding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                actionTaken = true
                 val password = passwordEditText.text.toString()
                 handleFileExtraction(filePath, password.ifBlank { null }, destinationPath, useAppNameDir)
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                actionTaken = true
                 handleFileExtraction(filePath, null, destinationPath, useAppNameDir)
             }
-            .setOnDismissListener {
-                finish()
+            .setOnCancelListener {
+                if (!actionTaken) finish()
             }
             .show()
     }
@@ -721,11 +710,13 @@ class OpenWithActivity : AppCompatActivity() {
         return uris.mapNotNull { uri -> getRealPathFromURI(uri, context) }
     }
 
-    private fun startExtractionService(
+    private fun launchExtractionService(
+        serviceClass: Class<*>,
         file: String,
         password: String?,
         destinationPath: String?,
-        useAppNameDir: Boolean
+        useAppNameDir: Boolean,
+        includePassword: Boolean
     ) {
         val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
             com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
@@ -733,20 +724,58 @@ class OpenWithActivity : AppCompatActivity() {
             destinationPath
         )
         val appContext = applicationContext
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-            val intent = Intent(appContext, ExtractArchiveService::class.java).apply {
-                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                if (!destinationPath.isNullOrBlank()) {
-                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+        lifecycleScope.launch {
+            var jobId: String? = null
+            var started = false
+            try {
+                jobId = withContext(Dispatchers.IO) {
+                    fileOperationsDao.addFilesForJob(listOf(file))
+                }
+                val intent = Intent(appContext, serviceClass).apply {
+                    putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                    if (includePassword) {
+                        putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
+                    }
+                    putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+                    putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+                    if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                    if (!destinationPath.isNullOrBlank()) {
+                        putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                    }
+                }
+                started = com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(
+                    this@OpenWithActivity,
+                    intent
+                )
+            } finally {
+                if (!started) {
+                    val failedJobId = jobId
+                    if (failedJobId != null) {
+                        kotlinx.coroutines.withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            try {
+                                fileOperationsDao.deleteFilesForJob(failedJobId)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    if (taskId != null) {
+                        com.wirelessalien.zipxtract.helper.OngoingTaskManager.clearTask()
+                    }
+                }
+                if (!isFinishing && !isDestroyed) {
+                    finish()
                 }
             }
-            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
         }
+    }
+
+    private fun startExtractionService(
+        file: String,
+        password: String?,
+        destinationPath: String?,
+        useAppNameDir: Boolean
+    ) {
+        launchExtractionService(ExtractArchiveService::class.java, file, password, destinationPath, useAppNameDir, includePassword = true)
     }
 
     private fun startExtractionCsService(
@@ -754,25 +783,7 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
-        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
-            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
-            File(file).name,
-            destinationPath
-        )
-        val appContext = applicationContext
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-            val intent = Intent(appContext, ExtractCsArchiveService::class.java).apply {
-                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                if (!destinationPath.isNullOrBlank()) {
-                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
-                }
-            }
-            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
-        }
+        launchExtractionService(ExtractCsArchiveService::class.java, file, null, destinationPath, useAppNameDir, includePassword = false)
     }
 
     private fun startRarExtractionService(
@@ -781,26 +792,7 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
-        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
-            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
-            File(file).name,
-            destinationPath
-        )
-        val appContext = applicationContext
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-            val intent = Intent(appContext, ExtractRarService::class.java).apply {
-                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                if (!destinationPath.isNullOrBlank()) {
-                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
-                }
-            }
-            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
-        }
+        launchExtractionService(ExtractRarService::class.java, file, password, destinationPath, useAppNameDir, includePassword = true)
     }
 
     private fun showPasswordInputMultiRarDialog(
@@ -810,21 +802,22 @@ class OpenWithActivity : AppCompatActivity() {
     ) {
         val dialogBinding = PasswordInputOpenWithBinding.inflate(layoutInflater)
         val passwordEditText = dialogBinding.passwordInput
+        var actionTaken = false
 
         MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.enter_password))
             .setView(dialogBinding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                actionTaken = true
                 val password = passwordEditText.text.toString()
                 startRarExtractionService(filePath, password, destinationPath, useAppNameDir)
-                finish()
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                actionTaken = true
                 startRarExtractionService(filePath, null, destinationPath, useAppNameDir)
-                finish()
             }
-            .setOnDismissListener {
-                finish()
+            .setOnCancelListener {
+                if (!actionTaken) finish()
             }
             .show()
     }
@@ -836,21 +829,22 @@ class OpenWithActivity : AppCompatActivity() {
     ) {
         val dialogBinding = PasswordInputOpenWithBinding.inflate(layoutInflater)
         val passwordEditText = dialogBinding.passwordInput
+        var actionTaken = false
 
         MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.enter_password))
             .setView(dialogBinding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                actionTaken = true
                 val password = passwordEditText.text.toString()
                 startMultiZipExtractionService(filePath, password, destinationPath, useAppNameDir)
-                finish()
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                actionTaken = true
                 startMultiZipExtractionService(filePath, null, destinationPath, useAppNameDir)
-                finish()
             }
-            .setOnDismissListener {
-                finish()
+            .setOnCancelListener {
+                if (!actionTaken) finish()
             }
             .show()
     }
@@ -862,21 +856,22 @@ class OpenWithActivity : AppCompatActivity() {
     ) {
         val dialogBinding = PasswordInputOpenWithBinding.inflate(layoutInflater)
         val passwordEditText = dialogBinding.passwordInput
+        var actionTaken = false
 
         MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.enter_password))
             .setView(dialogBinding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                actionTaken = true
                 val password = passwordEditText.text.toString()
                 startMulti7zExtractionService(filePath, password, destinationPath, useAppNameDir)
-                finish()
             }
             .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                actionTaken = true
                 startMulti7zExtractionService(filePath, null, destinationPath, useAppNameDir)
-                finish()
             }
-            .setOnDismissListener {
-                finish()
+            .setOnCancelListener {
+                if (!actionTaken) finish()
             }
             .show()
     }
@@ -887,26 +882,7 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
-        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
-            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
-            File(file).name,
-            destinationPath
-        )
-        val appContext = applicationContext
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-            val intent = Intent(appContext, ExtractMultipartZipService::class.java).apply {
-                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                if (!destinationPath.isNullOrBlank()) {
-                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
-                }
-            }
-            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
-        }
+        launchExtractionService(ExtractMultipartZipService::class.java, file, password, destinationPath, useAppNameDir, includePassword = true)
     }
 
     private fun startMulti7zExtractionService(
@@ -915,25 +891,6 @@ class OpenWithActivity : AppCompatActivity() {
         destinationPath: String?,
         useAppNameDir: Boolean
     ) {
-        val taskId = com.wirelessalien.zipxtract.helper.OngoingTaskManager.startTaskWithId(
-            com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
-            File(file).name,
-            destinationPath
-        )
-        val appContext = applicationContext
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-            val intent = Intent(appContext, ExtractMultipart7zService::class.java).apply {
-                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                if (!destinationPath.isNullOrBlank()) {
-                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
-                }
-            }
-            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
-        }
+        launchExtractionService(ExtractMultipart7zService::class.java, file, password, destinationPath, useAppNameDir, includePassword = true)
     }
 }

@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -45,6 +46,7 @@ class CopyMoveService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeJobs = AtomicInteger(0)
+    private val stopLock = Any()
     @Volatile
     private var latestStartId = -1
 
@@ -66,40 +68,51 @@ class CopyMoveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         fileOperationsDao = FileOperationsDao(this)
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val isCopyAction = intent?.getBooleanExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, true)
 
-        startForegroundCompat(isCopyAction ?: true)
-
-        if (jobId == null || destinationPath == null || isCopyAction == null) {
+        val safeJobId: String
+        val safeDestinationPath: String
+        val safeIsCopyAction: Boolean
+        synchronized(stopLock) {
+            latestStartId = startId
             if (activeJobs.get() <= 0) {
-                stopForegroundService()
-                stopSelf(latestStartId)
+                startForegroundCompat(isCopyAction ?: true)
             }
-            return START_NOT_STICKY
+            if (jobId == null || destinationPath == null || isCopyAction == null) {
+                if (activeJobs.get() <= 0) {
+                    stopForegroundService()
+                    stopSelf(latestStartId)
+                }
+                return START_NOT_STICKY
+            }
+            safeJobId = jobId
+            safeDestinationPath = destinationPath
+            safeIsCopyAction = isCopyAction
+            activeJobs.incrementAndGet()
         }
 
-        activeJobs.incrementAndGet()
         serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:CopyMoveWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
-                val filePairs = fileOperationsDao.getFilePairsForJob(jobId)
-                copyMoveFiles(filePairs, destinationPath, isCopyAction)
+                val filePairs = fileOperationsDao.getFilePairsForJob(safeJobId)
+                copyMoveFiles(filePairs, safeDestinationPath, safeIsCopyAction)
             } finally {
                 try {
-                    fileOperationsDao.deleteFilesForJob(jobId)
+                    fileOperationsDao.deleteFilesForJob(safeJobId)
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                if (activeJobs.decrementAndGet() <= 0) {
-                    stopForegroundService()
-                    if (latestStartId != -1) {
-                        stopSelf(latestStartId)
+                synchronized(stopLock) {
+                    if (activeJobs.decrementAndGet() <= 0) {
+                        stopForegroundService()
+                        if (latestStartId != -1) {
+                            stopSelf(latestStartId)
+                        }
                     }
                 }
             }
@@ -109,7 +122,7 @@ class CopyMoveService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        serviceScope.cancel()
+        serviceScope.coroutineContext.cancelChildren()
         stopForegroundService()
         stopSelf(startId)
     }

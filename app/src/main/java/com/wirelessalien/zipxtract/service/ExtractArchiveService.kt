@@ -66,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -281,7 +282,7 @@ class ExtractArchiveService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         extractionJob?.cancel()
-        serviceScope.cancel()
+        serviceScope.coroutineContext.cancelChildren()
         stopForegroundService()
         stopSelf(startId)
     }
@@ -720,6 +721,7 @@ class ExtractArchiveService : Service() {
                                     clientData: FileDescriptor,
                                     request: Long
                                 ): Long {
+                                    if (request <= 0L) return 0L
                                     try {
                                         val before = Os.lseek(clientData, 0L, OsConstants.SEEK_CUR)
                                         val after = Os.lseek(clientData, request, OsConstants.SEEK_CUR)
@@ -1822,7 +1824,7 @@ class ExtractArchiveService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, destination.absolutePath)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            MainActivity.attachInternalNonce(this)
+            MainActivity.attachInternalNonce(this@ExtractArchiveService, this)
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 

@@ -52,6 +52,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import org.apache.commons.compress.compressors.CompressorException
 import org.apache.commons.compress.compressors.CompressorStreamFactory
 import java.io.BufferedInputStream
@@ -106,7 +107,9 @@ class CompressCsArchiveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundCompat()
+        if (compressionJob?.isActive != true) {
+            startForegroundCompat()
+        }
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val compressionFormat = intent?.getStringExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
@@ -155,7 +158,7 @@ class CompressCsArchiveService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         compressionJob?.cancel()
-        serviceScope.cancel()
+        serviceScope.coroutineContext.cancelChildren()
         stopForegroundService()
         stopSelf(startId)
     }
@@ -428,7 +431,7 @@ class CompressCsArchiveService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, file.parent)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            MainActivity.attachInternalNonce(this)
+            MainActivity.attachInternalNonce(this@CompressCsArchiveService, this)
         }
 
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

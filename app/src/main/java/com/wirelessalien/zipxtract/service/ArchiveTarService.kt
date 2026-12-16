@@ -51,6 +51,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import net.sf.sevenzipjbinding.IOutCreateCallback
 import net.sf.sevenzipjbinding.IOutItemTar
 import net.sf.sevenzipjbinding.ISequentialInStream
@@ -113,7 +114,9 @@ class ArchiveTarService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
-        startForegroundCompat()
+        if (archiveJob?.isActive != true) {
+            startForegroundCompat()
+        }
         val rawArchiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
             if (archiveJob?.isActive != true) {
                 stopForegroundService()
@@ -156,7 +159,7 @@ class ArchiveTarService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         archiveJob?.cancel()
-        serviceScope.cancel()
+        serviceScope.coroutineContext.cancelChildren()
         stopForegroundService()
         stopSelf(startId)
     }
@@ -451,7 +454,7 @@ class ArchiveTarService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, file.parent)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            MainActivity.attachInternalNonce(this)
+            MainActivity.attachInternalNonce(this@ArchiveTarService, this)
         }
 
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

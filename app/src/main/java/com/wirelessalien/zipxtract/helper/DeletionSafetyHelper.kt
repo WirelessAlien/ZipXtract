@@ -12,6 +12,7 @@ import com.wirelessalien.zipxtract.databinding.BottomSheetConfirmDeleteBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -85,6 +86,10 @@ object DeletionSafetyHelper {
         protectedExactRoots: Set<String>,
         protectedSubtrees: Set<String>
     ): Boolean {
+        // Symlinks are unlinked directly without descending, so do not resolve their targets.
+        if (FileUtils.isSymbolicLink(file)) {
+            return false
+        }
         val canonical = try {
             file.canonicalPath
         } catch (_: Exception) {
@@ -101,13 +106,14 @@ object DeletionSafetyHelper {
         return false
     }
 
-    fun calculateTotalSize(files: List<File>): Long {
+    fun calculateTotalSize(files: List<File>, isCancelled: () -> Boolean = { false }): Long {
         var total = 0L
         val stack = ArrayDeque<File>()
         for (file in files) {
             stack.addLast(file)
         }
         while (stack.isNotEmpty()) {
+            if (isCancelled()) return total
             val current = stack.removeLast()
             if (FileUtils.isSymbolicLink(current)) {
                 continue
@@ -128,7 +134,8 @@ object DeletionSafetyHelper {
         files: List<File>,
         onConfirmed: () -> Unit
     ) {
-        if (files.any { isProtectedPath(context, it) }) {
+        val isProtected = createProtectedPathChecker(context)
+        if (files.any { isProtected(it) }) {
             Toast.makeText(
                 context,
                 context.getString(R.string.delete_protected_path_error),
@@ -166,9 +173,9 @@ object DeletionSafetyHelper {
         var sizeJob: Job? = null
         if (hasDirectories) {
             sizeJob = CoroutineScope(Dispatchers.IO).launch {
-                val recursiveBytes = calculateTotalSize(files)
+                val recursiveBytes = calculateTotalSize(files) { !isActive }
                 withContext(Dispatchers.Main) {
-                    if (dialog.isShowing) {
+                    if (isActive && dialog.isShowing) {
                         updateSummary(recursiveBytes)
                     }
                 }

@@ -1585,7 +1585,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.btnOpenWith.setOnClickListener {
-            val uri = FileProvider.getUriForFile(requireContext().applicationContext, "${BuildConfig.APPLICATION_ID}.provider", file)
+            val uri = getShareableUri(file) ?: run {
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
             val mime: String = getMimeType(uri.toString())
 
             // Open file with user selected app
@@ -1614,7 +1617,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.btnShare.setOnClickListener {
-            val uri = FileProvider.getUriForFile(requireContext().applicationContext, "${BuildConfig.APPLICATION_ID}.provider", file)
+            val uri = getShareableUri(file) ?: run {
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
             val mime: String = getMimeType(uri.toString())
 
             val intent = Intent(Intent.ACTION_SEND)
@@ -1903,7 +1909,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.btnShare.setOnClickListener {
-            val uri = FileProvider.getUriForFile(requireContext().applicationContext, "${BuildConfig.APPLICATION_ID}.provider", file)
+            val uri = getShareableUri(file) ?: run {
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
             val mime: String = getMimeType(uri.toString())
 
             val intent = Intent(Intent.ACTION_SEND)
@@ -1916,8 +1925,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         binding.btnOpenWith.setOnClickListener {
-
-            val uri = FileProvider.getUriForFile(requireContext().applicationContext, "${BuildConfig.APPLICATION_ID}.provider", file)
+            val uri = getShareableUri(file) ?: run {
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
             val mime: String = getMimeType(uri.toString())
 
             // Open file with user selected app
@@ -2014,6 +2025,23 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 startMultiZipExtractionService(file, null, destinationPath, createSubfolder)
             }
             .show()
+    }
+
+    private fun getShareableUri(file: File): Uri? {
+        if (com.wirelessalien.zipxtract.helper.FileUtils.isInsideDataDir(requireContext(), file)) {
+            Toast.makeText(requireContext(), getString(R.string.cannot_access_internal_path), Toast.LENGTH_SHORT).show()
+            return null
+        }
+        return try {
+            FileProvider.getUriForFile(
+                requireContext().applicationContext,
+                "${BuildConfig.APPLICATION_ID}.provider",
+                file
+            )
+        } catch (_: IllegalArgumentException) {
+            Toast.makeText(requireContext(), getString(R.string.general_error_msg), Toast.LENGTH_SHORT).show()
+            null
+        }
     }
 
     private fun startExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {

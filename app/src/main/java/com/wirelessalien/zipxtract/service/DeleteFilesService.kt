@@ -39,13 +39,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import java.io.File
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicInteger
 
 class DeleteFilesService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeJobs = AtomicInteger(0)
+    private val stopLock = Any()
     @Volatile
     private var latestStartId = -1
 
@@ -67,38 +70,46 @@ class DeleteFilesService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         fileOperationsDao = FileOperationsDao(this)
-        startForegroundCompat()
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-        if (jobId == null) {
+        val safeJobId: String
+        synchronized(stopLock) {
+            latestStartId = startId
             if (activeJobs.get() <= 0) {
-                stopForegroundService()
-                stopSelf(latestStartId)
+                startForegroundCompat()
             }
-            return START_NOT_STICKY
+            if (jobId == null) {
+                if (activeJobs.get() <= 0) {
+                    stopForegroundService()
+                    stopSelf(latestStartId)
+                }
+                return START_NOT_STICKY
+            }
+            safeJobId = jobId
+            activeJobs.incrementAndGet()
         }
 
-        activeJobs.incrementAndGet()
         serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:DeleteFilesWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
-                val filesToDelete = fileOperationsDao.getFilesForJob(jobId).map { File(it) }
+                val filesToDelete = fileOperationsDao.getFilesForJob(safeJobId).map { File(it) }
                 deleteFiles(filesToDelete)
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
                 try {
-                    fileOperationsDao.deleteFilesForJob(jobId)
+                    fileOperationsDao.deleteFilesForJob(safeJobId)
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                if (activeJobs.decrementAndGet() <= 0) {
-                    stopForegroundService()
-                    if (latestStartId != -1) {
-                        stopSelf(latestStartId)
+                synchronized(stopLock) {
+                    if (activeJobs.decrementAndGet() <= 0) {
+                        stopForegroundService()
+                        if (latestStartId != -1) {
+                            stopSelf(latestStartId)
+                        }
                     }
                 }
             }
@@ -108,7 +119,7 @@ class DeleteFilesService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        serviceScope.cancel()
+        serviceScope.coroutineContext.cancelChildren()
         stopForegroundService()
         stopSelf(startId)
     }
@@ -125,52 +136,50 @@ class DeleteFilesService : Service() {
         }
 
         var totalFilesCount = 0
-        fun countSafe(file: File) {
-            if (isProtected(file)) return
-            if (FileUtils.isSymbolicLink(file)) {
-                totalFilesCount++
-                updateNotification(0, totalFilesCount)
-                return
-            }
-            if (file.isDirectory) {
-                file.listFiles()?.forEach { countSafe(it) }
-            }
+        val countStack = ArrayDeque<File>()
+        safeRoots.forEach { countStack.addLast(it) }
+        while (countStack.isNotEmpty()) {
+            val current = countStack.removeLast()
+            if (isProtected(current)) continue
             totalFilesCount++
             updateNotification(0, totalFilesCount)
+            if (!FileUtils.isSymbolicLink(current) && current.isDirectory) {
+                current.listFiles()?.forEach { child ->
+                    countStack.addLast(child)
+                }
+            }
         }
-        safeRoots.forEach { countSafe(it) }
         updateNotification(0, totalFilesCount, true)
 
         var deletedFilesCount = 0
         val pathsToScan = mutableSetOf<String>()
 
-        fun deleteSafe(currentFile: File) {
+        // Iterative post-order traversal (children before parent) without descending into symlinks.
+        val traverseStack = ArrayDeque<Pair<File, Boolean>>()
+        for (i in safeRoots.indices.reversed()) {
+            traverseStack.addLast(safeRoots[i] to false)
+        }
+        while (traverseStack.isNotEmpty()) {
+            val (currentFile, visited) = traverseStack.removeLast()
             if (isProtected(currentFile)) {
                 android.util.Log.w("DeleteFilesService", "Refusing to delete protected path: ${currentFile.absolutePath}")
-                return
+                continue
             }
-            if (FileUtils.isSymbolicLink(currentFile)) {
+            if (!visited && !FileUtils.isSymbolicLink(currentFile) && currentFile.isDirectory) {
+                traverseStack.addLast(currentFile to true)
+                val children = currentFile.listFiles()
+                if (children != null) {
+                    for (i in children.indices.reversed()) {
+                        traverseStack.addLast(children[i] to false)
+                    }
+                }
+            } else {
                 pathsToScan.add(currentFile.absolutePath)
                 if (currentFile.delete()) {
                     deletedFilesCount++
                     updateNotification(deletedFilesCount, totalFilesCount)
                 }
-                return
             }
-            if (currentFile.isDirectory) {
-                currentFile.listFiles()?.forEach { child ->
-                    deleteSafe(child)
-                }
-            }
-            pathsToScan.add(currentFile.absolutePath)
-            if (currentFile.delete()) {
-                deletedFilesCount++
-                updateNotification(deletedFilesCount, totalFilesCount)
-            }
-        }
-
-        for (file in safeRoots) {
-            deleteSafe(file)
         }
 
         FileUtils.scanFiles(this, pathsToScan)

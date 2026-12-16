@@ -498,7 +498,7 @@ class MainActivity : AppCompatActivity() {
         val isInternalAction = action == ACTION_CREATE_ARCHIVE ||
             action == ACTION_OPEN_DIRECTORY ||
             action == com.wirelessalien.zipxtract.helper.ExtractionConflictBridge.ACTION_RESOLVE_EXTRACTION_CONFLICT
-        if (isInternalAction && intent.getStringExtra(EXTRA_INTERNAL_NONCE) != PROCESS_NONCE) {
+        if (isInternalAction && intent.getStringExtra(EXTRA_INTERNAL_NONCE) != getOrCreateInternalNonce(this)) {
             return
         }
 
@@ -638,10 +638,35 @@ class MainActivity : AppCompatActivity() {
         const val ACTION_OPEN_DIRECTORY = "com.wirelessalien.zipxtract.ACTION_OPEN_DIRECTORY"
         const val EXTRA_DIRECTORY_PATH = "com.wirelessalien.zipxtract.EXTRA_DIRECTORY_PATH"
         private const val EXTRA_INTERNAL_NONCE = "com.wirelessalien.zipxtract.EXTRA_INTERNAL_NONCE"
-        private val PROCESS_NONCE: String = java.util.UUID.randomUUID().toString()
+        private const val INTERNAL_AUTH_PREFS = "internal_intent_auth"
+        private const val KEY_INTERNAL_NONCE = "nonce"
 
-        fun attachInternalNonce(intent: Intent): Intent {
-            return intent.putExtra(EXTRA_INTERNAL_NONCE, PROCESS_NONCE)
+        @Volatile
+        private var cachedNonce: String? = null
+
+        fun getOrCreateInternalNonce(context: android.content.Context): String {
+            cachedNonce?.let { return it }
+            return synchronized(this) {
+                cachedNonce?.let { return it }
+                val prefs = context.applicationContext.getSharedPreferences(
+                    INTERNAL_AUTH_PREFS,
+                    android.content.Context.MODE_PRIVATE
+                )
+                val existing = prefs.getString(KEY_INTERNAL_NONCE, null)
+                val resolved = if (!existing.isNullOrBlank()) {
+                    existing
+                } else {
+                    java.util.UUID.randomUUID().toString().also { generated ->
+                        prefs.edit { putString(KEY_INTERNAL_NONCE, generated) }
+                    }
+                }
+                cachedNonce = resolved
+                resolved
+            }
+        }
+
+        fun attachInternalNonce(context: android.content.Context, intent: Intent): Intent {
+            return intent.putExtra(EXTRA_INTERNAL_NONCE, getOrCreateInternalNonce(context))
         }
     }
 }

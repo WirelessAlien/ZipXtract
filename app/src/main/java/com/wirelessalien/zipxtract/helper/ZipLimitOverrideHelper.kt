@@ -51,29 +51,46 @@ object ZipLimitOverrideHelper {
                     File(event.filePath).name,
                     event.destinationPath
                 ) ?: return@setPositiveButton
-                onRetryStarted()
                 val appContext = context.applicationContext
                 CoroutineScope(Dispatchers.IO).launch {
-                    val jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
-                    val targetService = event.targetServiceClass ?: if (event.isMultipartZip) {
-                        ExtractMultipartZipService::class.java
-                    } else {
-                        ExtractArchiveService::class.java
-                    }
-                    val intent = Intent(appContext, targetService).apply {
-                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                        putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
-                        putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
-                        putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
-                        putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
-                        putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
-                        putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                        if (!event.itemsToExtract.isNullOrEmpty() && !event.isMultipartZip) {
-                            putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, event.itemsToExtract)
+                    var jobId: String? = null
+                    var started = false
+                    try {
+                        jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
+                        val targetService = event.targetServiceClass ?: if (event.isMultipartZip) {
+                            ExtractMultipartZipService::class.java
+                        } else {
+                            ExtractArchiveService::class.java
                         }
-                    }
-                    withContext(Dispatchers.Main) {
-                        ServiceStartHelper.startForegroundServiceSafely(context, intent)
+                        val intent = Intent(appContext, targetService).apply {
+                            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                            putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
+                            putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
+                            putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
+                            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
+                            putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
+                            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                            if (!event.itemsToExtract.isNullOrEmpty() && !event.isMultipartZip) {
+                                putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, event.itemsToExtract)
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            started = ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
+                            if (started) {
+                                onRetryStarted()
+                            }
+                        }
+                    } finally {
+                        if (!started) {
+                            val failedJobId = jobId
+                            if (failedJobId != null) {
+                                try {
+                                    fileOperationsDao.deleteFilesForJob(failedJobId)
+                                } catch (_: Exception) {
+                                }
+                            }
+                            OngoingTaskManager.clearTask()
+                        }
                     }
                 }
             }
