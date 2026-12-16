@@ -102,28 +102,38 @@ class ArchiveTarService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
-        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
-        val archiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-        if (jobId == null) {
-            sendErrorBroadcast(getString(R.string.general_error_msg))
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        val compressionFormat = intent.getStringExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT) ?: "TAR_ONLY"
-        val compressionLevel = intent.getIntExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, 3)
-        val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
-
+    private fun startForegroundCompat() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0))
         }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
+        startForegroundCompat()
+        val rawArchiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
+            if (archiveJob?.isActive != true) {
+                stopForegroundService()
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+        val archiveName = FileUtils.sanitizeArchiveName(rawArchiveName)
+        val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+        if (jobId == null) {
+            sendErrorBroadcast(getString(R.string.general_error_msg))
+            if (archiveJob?.isActive != true) {
+                stopForegroundService()
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+        val compressionFormat = intent.getStringExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT) ?: "TAR_ONLY"
+        val compressionLevel = intent.getIntExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, 3)
+        val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
 
         archiveJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -132,13 +142,23 @@ class ArchiveTarService : Service() {
             try {
                 val filesToArchive = fileOperationsDao.getFilesForJob(jobId)
                 createTarFile(archiveName, filesToArchive, compressionFormat, compressionLevel, destinationPath)
-                fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
+                try {
+                    fileOperationsDao.deleteFilesForJob(jobId)
+                } catch (_: Exception) {
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        archiveJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -235,28 +255,29 @@ class ArchiveTarService : Service() {
             var tempTarFile: File? = null
             var completed = false
 
+            val openedRafs = mutableListOf<RandomAccessFile>()
             val compressionActive = compressionFormat != "TAR_ONLY"
             try {
                 if (!compressionActive) {
                     // Direct TAR creation (no intermediate compression)
                     RandomAccessFile(finalTarFile, "rw").use { raf ->
-                        val outArchive = SevenZip.openOutArchiveTar()
-                        outArchive.createArchive(
-                            RandomAccessFileOutStream(raf), filesToArchive.size,
-                            createArchiveCallback(filesToArchive, baseDirectory, compressionActive)
-                        )
-                        outArchive.close()
+                        SevenZip.openOutArchiveTar().use { outArchive ->
+                            outArchive.createArchive(
+                                RandomAccessFileOutStream(raf), filesToArchive.size,
+                                createArchiveCallback(filesToArchive, baseDirectory, compressionActive, openedRafs)
+                            )
+                        }
                     }
                 } else {
                     // Two-step: 1. Create temporary TAR, 2. Compress temporary TAR
                     tempTarFile = File.createTempFile("archive", ".tar", cacheDir)
                     RandomAccessFile(tempTarFile, "rw").use { tempRaf ->
-                        val outArchive = SevenZip.openOutArchiveTar()
-                        outArchive.createArchive(
-                            RandomAccessFileOutStream(tempRaf), filesToArchive.size,
-                            createArchiveCallback(filesToArchive, baseDirectory, compressionActive)
-                        )
-                        outArchive.close()
+                        SevenZip.openOutArchiveTar().use { outArchive ->
+                            outArchive.createArchive(
+                                RandomAccessFileOutStream(tempRaf), filesToArchive.size,
+                                createArchiveCallback(filesToArchive, baseDirectory, compressionActive, openedRafs)
+                            )
+                        }
                     }
 
                     tempTarFile.inputStream().use { fis ->
@@ -318,6 +339,13 @@ class ArchiveTarService : Service() {
                 showErrorNotification(e.message ?: getString(R.string.general_error_msg))
                 EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
             } finally {
+                openedRafs.forEach { raf ->
+                    try {
+                        raf.close()
+                    } catch (_: IOException) {
+                    }
+                }
+                openedRafs.clear()
                 tempTarFile?.delete()
                 // finalTarFile is a name that did not exist before this run, so it is safe to remove
                 if (!completed) ExtractionSupport.discard(finalTarFile)
@@ -330,10 +358,23 @@ class ArchiveTarService : Service() {
         }
     }
 
-    private fun createArchiveCallback(filesToArchive: List<String>, baseDirectory: String, compressionActive: Boolean): IOutCreateCallback<IOutItemTar> {
+    private fun createArchiveCallback(
+        filesToArchive: List<String>,
+        baseDirectory: String,
+        compressionActive: Boolean,
+        openedRafs: MutableList<RandomAccessFile>
+    ): IOutCreateCallback<IOutItemTar> {
         val totalSize = filesToArchive.sumOf { File(it).length() }
+        var currentRaf: RandomAccessFile? = null
         return object : IOutCreateCallback<IOutItemTar> {
-            override fun setOperationResult(operationResultOk: Boolean) {}
+            override fun setOperationResult(operationResultOk: Boolean) {
+                try {
+                    currentRaf?.close()
+                } catch (_: IOException) {
+                }
+                currentRaf?.let { openedRafs.remove(it) }
+                currentRaf = null
+            }
 
             override fun setTotal(total: Long) {}
 
@@ -368,7 +409,11 @@ class ArchiveTarService : Service() {
             }
 
             override fun getStream(i: Int): ISequentialInStream? {
-                return if (File(filesToArchive[i]).isDirectory) null else RandomAccessFileInStream(RandomAccessFile(filesToArchive[i], "r"))
+                if (File(filesToArchive[i]).isDirectory) return null
+                val raf = RandomAccessFile(filesToArchive[i], "r")
+                currentRaf = raf
+                openedRafs.add(raf)
+                return RandomAccessFileInStream(raf)
             }
         }
     }
@@ -406,6 +451,7 @@ class ArchiveTarService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, file.parent)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            MainActivity.attachInternalNonce(this)
         }
 
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

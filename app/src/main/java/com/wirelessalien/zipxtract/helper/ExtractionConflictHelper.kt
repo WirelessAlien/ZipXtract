@@ -133,6 +133,7 @@ object ExtractionConflictBridge {
             action = ACTION_RESOLVE_EXTRACTION_CONFLICT
             putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            MainActivity.attachInternalNonce(this)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -285,7 +286,7 @@ class ExtractionConflictState(
 
         if (!createSubfolder) {
             val mappedRel = applyFolderMappings(normalizedRel) ?: return null
-            val target = resolveSafeChild(destinationDir, destinationCanonical, mappedRel)
+            val target = resolveSafeChild(destinationDir, destinationCanonical, mappedRel, isDirectory)
                 ?: return null
 
             if (isDirectory) {
@@ -299,7 +300,7 @@ class ExtractionConflictState(
                 resolveFileVsFolderParent(destinationDir, destinationCanonical, ancestorRel, blockingAncestor, session)
                     ?: return null
                 val remappedAfterAncestor = applyFolderMappings(normalizedRel) ?: return null
-                val finalTarget = resolveSafeChild(destinationDir, destinationCanonical, remappedAfterAncestor)
+                val finalTarget = resolveSafeChild(destinationDir, destinationCanonical, remappedAfterAncestor, isDirectory = false)
                     ?: return null
                 return resolveFileConflict(normalizedRel, finalTarget, session)
             }
@@ -308,7 +309,7 @@ class ExtractionConflictState(
         }
 
         // Subfolder mode: destinationDir is newly created for this job
-        val target = resolveSafeChild(destinationDir, destinationCanonical, normalizedRel)
+        val target = resolveSafeChild(destinationDir, destinationCanonical, normalizedRel, isDirectory)
             ?: return null
         if (isDirectory) {
             if (!session.ensureParentDirs(target)) return null
@@ -539,7 +540,8 @@ class ExtractionConflictState(
     private fun resolveSafeChild(
         destinationDir: File,
         destinationCanonical: String,
-        relativePath: String
+        relativePath: String,
+        isDirectory: Boolean
     ): File? {
         val candidate = File(destinationDir, relativePath)
         val candidateCanonical = try {
@@ -552,9 +554,8 @@ class ExtractionConflictState(
         } else {
             destinationCanonical + File.separator
         }
-        if (candidateCanonical != destinationCanonical &&
-            !candidateCanonical.startsWith(safePrefix)
-        ) {
+        val isAtRoot = candidateCanonical == destinationCanonical
+        if ((!isAtRoot && !candidateCanonical.startsWith(safePrefix)) || (isAtRoot && !isDirectory)) {
             throw SecurityException("Zip Slip vulnerability detected: $relativePath")
         }
         return candidate

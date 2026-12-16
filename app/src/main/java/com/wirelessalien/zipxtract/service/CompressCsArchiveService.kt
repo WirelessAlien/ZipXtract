@@ -97,23 +97,28 @@ class CompressCsArchiveService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    private fun startForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, createNotification(0))
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundCompat()
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val compressionFormat = intent?.getStringExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
-
         if (jobId == null || compressionFormat == null) {
-            stopSelf(startId)
+            if (compressionJob?.isActive != true) {
+                stopForegroundService()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0))
         }
 
         compressionJob = serviceScope.launch {
@@ -123,7 +128,6 @@ class CompressCsArchiveService : Service() {
             try {
                 val filesToCompress = fileOperationsDao.getFilesForJob(jobId)
                 if (filesToCompress.isEmpty()) {
-                    fileOperationsDao.deleteFilesForJob(jobId)
                     return@launch
                 }
                 if (filesToCompress.size > 1) {
@@ -136,15 +140,24 @@ class CompressCsArchiveService : Service() {
                 } else {
                     compressArchive(filePath, compressionFormat, destinationPath)
                 }
-                fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
+                try {
+                    fileOperationsDao.deleteFilesForJob(jobId)
+                } catch (_: Exception) {
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
 
-
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        compressionJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -415,6 +428,7 @@ class CompressCsArchiveService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, file.parent)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            MainActivity.attachInternalNonce(this)
         }
 
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

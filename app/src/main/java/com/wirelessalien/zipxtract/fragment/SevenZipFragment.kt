@@ -595,14 +595,22 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                         val pathsToRemove = selectedItems.map { it.path }
                         ensureUpdatePassword {
                             binding.progressBar.visibility = View.VISIBLE
-                            val jobId = fileOperationsDao.addFilesForJob(pathsToRemove)
-                            val intent = Intent(requireContext(), Update7zService::class.java).apply {
-                                putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
-                                putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
-                                putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
+                            val appContext = requireContext().applicationContext
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                val jobId = withContext(Dispatchers.IO) {
+                                    fileOperationsDao.addFilesForJob(pathsToRemove)
+                                }
+                                if (!isAdded) return@launch
+                                val intent = Intent(appContext, Update7zService::class.java).apply {
+                                    putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
+                                    putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
+                                    putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
+                                }
+                                if (!com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)) {
+                                    binding.progressBar.visibility = View.GONE
+                                }
+                                mode?.finish()
                             }
-                            ContextCompat.startForegroundService(requireContext(), intent)
-                            mode?.finish()
                         }
                     }
                     true
@@ -734,7 +742,9 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                     putExtra(ServiceConstants.EXTRA_UPDATE_MODE, updateMode.name)
                     putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
                 }
-                ContextCompat.startForegroundService(requireContext(), intent)
+                if (!com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)) {
+                    binding.progressBar.visibility = View.GONE
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
                 Toast.makeText(requireContext(), R.string.general_error_msg, Toast.LENGTH_SHORT).show()
@@ -898,8 +908,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                     putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
                     putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, itemsToExtract)
                 }
-                ContextCompat.startForegroundService(requireContext(), intent)
-                serviceStarted = true
+                serviceStarted = com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)
             } finally {
                 if (!serviceStarted) {
                     OngoingTaskManager.clearTask()

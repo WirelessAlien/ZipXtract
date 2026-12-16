@@ -74,15 +74,16 @@ class ArchiveSplitZipService : Service() {
             Regex("^" + Regex.escape(baseName) + "\\.z\\d+$", RegexOption.IGNORE_CASE)
 
         internal fun resolveOutputZipFile(parentDir: File, archiveName: String): File {
+            val safeName = FileUtils.sanitizeArchiveName(archiveName)
             val partRegex = Regex("^(.+)\\.z\\d+$", RegexOption.IGNORE_CASE)
             val occupiedBaseNames = parentDir.listFiles()
                 ?.mapNotNull { partRegex.matchEntire(it.name)?.groupValues?.get(1)?.lowercase() }
                 ?.toHashSet()
                 .orEmpty()
-            var candidate = File(parentDir, "$archiveName.zip")
+            var candidate = File(parentDir, "$safeName.zip")
             var counter = 1
             while (candidate.exists() || candidate.nameWithoutExtension.lowercase() in occupiedBaseNames) {
-                candidate = File(parentDir, "$archiveName ($counter).zip")
+                candidate = File(parentDir, "$safeName ($counter).zip")
                 counter++
             }
             return candidate
@@ -123,9 +124,21 @@ class ArchiveSplitZipService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    private fun startForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, createNotification(0))
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundCompat()
         val archiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
-            stopSelf(startId)
+            if (archiveJob?.isActive != true) {
+                stopForegroundService()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
         val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
@@ -165,17 +178,14 @@ class ArchiveSplitZipService : Service() {
 
         if (jobId == null) {
             sendErrorBroadcast(getString(R.string.general_error_msg))
-            stopSelf(startId)
+            if (archiveJob?.isActive != true) {
+                stopForegroundService()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
 
         val splitSize = intent.getLongExtra(ServiceConstants.EXTRA_SPLIT_SIZE, 64)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0))
-        }
 
         archiveJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -184,13 +194,23 @@ class ArchiveSplitZipService : Service() {
             try {
                 val filesToArchive = fileOperationsDao.getFilesForJob(jobId)
                 createSplitZipFile(archiveName, password, compressionMethod, compressionLevel, isEncrypted, encryptionMethod, aesStrength, filesToArchive, splitSize, destinationPath)
-                fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
+                try {
+                    fileOperationsDao.deleteFilesForJob(jobId)
+                } catch (_: Exception) {
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        archiveJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -395,6 +415,7 @@ class ArchiveSplitZipService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, file.parent)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            MainActivity.attachInternalNonce(this)
         }
 
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

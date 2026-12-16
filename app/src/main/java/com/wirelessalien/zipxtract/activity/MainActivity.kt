@@ -62,6 +62,7 @@ import com.wirelessalien.zipxtract.databinding.ActivityMainBinding
 import com.wirelessalien.zipxtract.databinding.DialogCrashLogBinding
 import com.wirelessalien.zipxtract.fragment.ArchiveFragment
 import com.wirelessalien.zipxtract.fragment.MainFragment
+import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.MimeTypeHelper
 import com.wirelessalien.zipxtract.helper.SearchHistoryManager
 import com.wirelessalien.zipxtract.helper.Searchable
@@ -493,17 +494,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIntent() {
-        when (intent.action) {
+        val action = intent.action ?: return
+        val isInternalAction = action == ACTION_CREATE_ARCHIVE ||
+            action == ACTION_OPEN_DIRECTORY ||
+            action == com.wirelessalien.zipxtract.helper.ExtractionConflictBridge.ACTION_RESOLVE_EXTRACTION_CONFLICT
+        if (isInternalAction && intent.getStringExtra(EXTRA_INTERNAL_NONCE) != PROCESS_NONCE) {
+            return
+        }
+
+        when (action) {
             ACTION_CREATE_ARCHIVE -> {
                 val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
                 val archiveType = intent.getStringExtra(EXTRA_ARCHIVE_TYPE)
-                val outputDirPath = intent.getStringExtra(EXTRA_OUTPUT_DIR_PATH)
+                val rawOutputDirPath = intent.getStringExtra(EXTRA_OUTPUT_DIR_PATH)
+                val outputDirPath = if (!rawOutputDirPath.isNullOrBlank() &&
+                    !FileUtils.isInsideDataDir(this, File(rawOutputDirPath))
+                ) {
+                    rawOutputDirPath
+                } else {
+                    null
+                }
                 if (jobId != null && archiveType != null) {
                     val mainFragment = MainFragment().apply {
                         arguments = Bundle().apply {
                             putString(MainFragment.ARG_JOB_ID, jobId)
                             putString(MainFragment.ARG_ARCHIVE_TYPE, archiveType)
-                            if (!outputDirPath.isNullOrBlank()) {
+                            if (outputDirPath != null) {
                                 putString(MainFragment.ARG_OUTPUT_DIR_PATH, outputDirPath)
                             }
                         }
@@ -514,7 +530,7 @@ class MainActivity : AppCompatActivity() {
             }
             ACTION_OPEN_DIRECTORY -> {
                 val directoryPath = intent.getStringExtra(EXTRA_DIRECTORY_PATH)
-                if (directoryPath != null) {
+                if (directoryPath != null && !FileUtils.isInsideDataDir(this, File(directoryPath))) {
                     val mainFragment = MainFragment().apply {
                         arguments = Bundle().apply {
                             putString(MainFragment.ARG_DIRECTORY_PATH, directoryPath)
@@ -621,5 +637,11 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_OUTPUT_DIR_PATH = "com.wirelessalien.zipxtract.EXTRA_OUTPUT_DIR_PATH"
         const val ACTION_OPEN_DIRECTORY = "com.wirelessalien.zipxtract.ACTION_OPEN_DIRECTORY"
         const val EXTRA_DIRECTORY_PATH = "com.wirelessalien.zipxtract.EXTRA_DIRECTORY_PATH"
+        private const val EXTRA_INTERNAL_NONCE = "com.wirelessalien.zipxtract.EXTRA_INTERNAL_NONCE"
+        private val PROCESS_NONCE: String = java.util.UUID.randomUUID().toString()
+
+        fun attachInternalNonce(intent: Intent): Intent {
+            return intent.putExtra(EXTRA_INTERNAL_NONCE, PROCESS_NONCE)
+        }
     }
 }

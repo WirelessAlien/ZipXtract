@@ -198,24 +198,31 @@ class ExtractMultipart7zService : Service() {
                     directFilePath
                 }
                 if (filesToExtract?.isEmpty() == true) {
-                    if (!jobId.isNullOrEmpty()) {
-                        fileOperationsDao.deleteFilesForJob(jobId)
-                    }
                     return@launch
                 }
 
                 val modifiedFilePath = getModifiedFilePath(filesToExtract ?: "")
                 extractArchive(modifiedFilePath, destinationPath, bypassZipLimits, createSubfolder)
-                if (!jobId.isNullOrEmpty()) {
-                    fileOperationsDao.deleteFilesForJob(jobId)
-                }
             } finally {
+                if (!jobId.isNullOrEmpty()) {
+                    try {
+                        fileOperationsDao.deleteFilesForJob(jobId)
+                    } catch (_: Exception) {
+                    }
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        extractionJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     private fun getModifiedFilePath(filePath: String): String {
@@ -650,6 +657,7 @@ class ExtractMultipart7zService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, destination.absolutePath)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            MainActivity.attachInternalNonce(this)
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 

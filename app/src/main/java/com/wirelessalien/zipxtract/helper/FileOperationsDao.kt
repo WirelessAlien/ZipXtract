@@ -28,7 +28,7 @@ import java.util.UUID
 
 class FileOperationsDao(context: Context) {
 
-    private val dbHelper = FileDbHelper(context)
+    private val dbHelper = FileDbHelper.getInstance(context)
 
     fun addFilesForJob(files: List<String>): String {
         val filePairs = files.map { it to null }
@@ -65,7 +65,7 @@ class FileOperationsDao(context: Context) {
     fun getFilePairsForJob(jobId: String): List<Pair<String, String?>> {
         val files = mutableListOf<Pair<String, String?>>()
         val db = dbHelper.readableDatabase
-        val cursor = db.query(
+        db.query(
             TABLE_NAME,
             arrayOf(COLUMN_FILE_PATH, COLUMN_ITEM_NAME),
             "$COLUMN_JOB_ID = ?",
@@ -73,15 +73,15 @@ class FileOperationsDao(context: Context) {
             null,
             null,
             null
-        )
-        with(cursor) {
-            while (moveToNext()) {
-                val filePath = getString(getColumnIndexOrThrow(COLUMN_FILE_PATH))
-                val itemName = getString(getColumnIndexOrThrow(COLUMN_ITEM_NAME))
+        ).use { cursor ->
+            val pathIdx = cursor.getColumnIndexOrThrow(COLUMN_FILE_PATH)
+            val nameIdx = cursor.getColumnIndexOrThrow(COLUMN_ITEM_NAME)
+            while (cursor.moveToNext()) {
+                val filePath = cursor.getString(pathIdx)
+                val itemName = cursor.getString(nameIdx)
                 files.add(filePath to itemName)
             }
         }
-        cursor.close()
         return files
     }
 

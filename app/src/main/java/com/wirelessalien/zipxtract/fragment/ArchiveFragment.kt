@@ -83,6 +83,7 @@ import com.wirelessalien.zipxtract.helper.ChecksumUtils
 import com.wirelessalien.zipxtract.helper.EncryptionCheckHelper
 import com.wirelessalien.zipxtract.helper.ExtractionProgressDialogController
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
+import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
 import com.wirelessalien.zipxtract.helper.PathUtils
 import com.wirelessalien.zipxtract.helper.Searchable
@@ -714,11 +715,22 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         }
 
         binding.btnShare.setOnClickListener {
-            val uri = FileProvider.getUriForFile(
-                requireContext().applicationContext,
-                "${BuildConfig.APPLICATION_ID}.provider",
-                file
-            )
+            if (FileUtils.isInsideDataDir(requireContext(), file)) {
+                Toast.makeText(requireContext(), getString(R.string.cannot_access_internal_path), Toast.LENGTH_SHORT).show()
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
+            val uri = try {
+                FileProvider.getUriForFile(
+                    requireContext().applicationContext,
+                    "${BuildConfig.APPLICATION_ID}.provider",
+                    file
+                )
+            } catch (_: IllegalArgumentException) {
+                Toast.makeText(requireContext(), getString(R.string.general_error_msg), Toast.LENGTH_SHORT).show()
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
             val mime: String = getMimeType(uri.toString())
 
             val intent = Intent(Intent.ACTION_SEND)
@@ -731,11 +743,22 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         }
 
         binding.btnOpenWith.setOnClickListener {
-            val uri = FileProvider.getUriForFile(
-                requireContext().applicationContext,
-                "${BuildConfig.APPLICATION_ID}.provider",
-                file
-            )
+            if (FileUtils.isInsideDataDir(requireContext(), file)) {
+                Toast.makeText(requireContext(), getString(R.string.cannot_access_internal_path), Toast.LENGTH_SHORT).show()
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
+            val uri = try {
+                FileProvider.getUriForFile(
+                    requireContext().applicationContext,
+                    "${BuildConfig.APPLICATION_ID}.provider",
+                    file
+                )
+            } catch (_: IllegalArgumentException) {
+                Toast.makeText(requireContext(), getString(R.string.general_error_msg), Toast.LENGTH_SHORT).show()
+                bottomSheetDialog.dismiss()
+                return@setOnClickListener
+            }
             val mime: String = getMimeType(uri.toString())
 
             // Open file with user selected app
@@ -778,19 +801,24 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
         binding.btnDelete.setOnClickListener {
             DeletionSafetyHelper.showDeleteConfirmationSheet(requireContext(), listOf(file)) {
+                val appContext = requireContext().applicationContext
                 val filesToDelete = arrayListOf(file.absolutePath)
-                val jobId = fileOperationsDao.addFilesForJob(filesToDelete)
-                val intent = Intent(requireContext(), DeleteFilesService::class.java).apply {
-                    putExtra(EXTRA_JOB_ID, jobId)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val jobId = withContext(Dispatchers.IO) {
+                        fileOperationsDao.addFilesForJob(filesToDelete)
+                    }
+                    if (!isAdded) return@launch
+                    val intent = Intent(appContext, DeleteFilesService::class.java).apply {
+                        putExtra(EXTRA_JOB_ID, jobId)
+                    }
+                    if (com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)) {
+                        val fileItem = adapter.files.find { it.file == file }
+                        fileItem?.let {
+                            adapter.removeFileItem(it)
+                        }
+                        HapticHelper.performConfirm(binding.root)
+                    }
                 }
-                ContextCompat.startForegroundService(requireContext(), intent)
-
-                val fileItem = adapter.files.find { it.file == file }
-                fileItem?.let {
-                    adapter.removeFileItem(it)
-                }
-
-                HapticHelper.performConfirm(binding.root)
                 bottomSheetDialog.dismiss()
             }
         }
@@ -867,73 +895,63 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             .show()
     }
 
-    private fun startExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
+    private fun launchExtractionService(
+        serviceClass: Class<*>,
+        file: String,
+        password: String?,
+        destinationPath: String?,
+        createSubfolder: Boolean,
+        includePassword: Boolean
+    ) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
         showExtractionProgressDialog()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
-            putExtra(EXTRA_JOB_ID, jobId)
-            putExtra(EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(EXTRA_TASK_ID, taskId)
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            var started = false
+            try {
+                val jobId = withContext(Dispatchers.IO) {
+                    fileOperationsDao.addFilesForJob(listOf(file))
+                }
+                if (!isAdded) return@launch
+                val intent = Intent(appContext, serviceClass).apply {
+                    putExtra(EXTRA_JOB_ID, jobId)
+                    if (includePassword) {
+                        putExtra(EXTRA_PASSWORD, password)
+                    }
+                    putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                    putExtra(com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
+                    putExtra(EXTRA_TASK_ID, taskId)
+                }
+                started = com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)
+            } finally {
+                if (!started) {
+                    if (::eProgressDialogController.isInitialized) {
+                        eProgressDialogController.dismiss()
+                    }
+                    OngoingTaskManager.clearTask()
+                }
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
+    }
+
+    private fun startExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
+        launchExtractionService(ExtractArchiveService::class.java, file, password, destinationPath, createSubfolder, includePassword = true)
     }
 
     private fun startExtractionCsService(file: String, destinationPath: String?, createSubfolder: Boolean = true) {
-        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        showExtractionProgressDialog()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractCsArchiveService::class.java).apply {
-            putExtra(EXTRA_JOB_ID, jobId)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(EXTRA_TASK_ID, taskId)
-        }
-        ContextCompat.startForegroundService(requireContext(), intent)
+        launchExtractionService(ExtractCsArchiveService::class.java, file, null, destinationPath, createSubfolder, includePassword = false)
     }
 
     private fun startRarExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
-        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        showExtractionProgressDialog()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractRarService::class.java).apply {
-            putExtra(EXTRA_JOB_ID, jobId)
-            putExtra(EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(EXTRA_TASK_ID, taskId)
-        }
-        ContextCompat.startForegroundService(requireContext(), intent)
+        launchExtractionService(ExtractRarService::class.java, file, password, destinationPath, createSubfolder, includePassword = true)
     }
 
     private fun startMulti7zExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
-        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        showExtractionProgressDialog()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractMultipart7zService::class.java).apply {
-            putExtra(EXTRA_JOB_ID, jobId)
-            putExtra(EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(EXTRA_TASK_ID, taskId)
-        }
-        ContextCompat.startForegroundService(requireContext(), intent)
+        launchExtractionService(ExtractMultipart7zService::class.java, file, password, destinationPath, createSubfolder, includePassword = true)
     }
 
     private fun startMultiZipExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
-        val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        showExtractionProgressDialog()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractMultipartZipService::class.java).apply {
-            putExtra(EXTRA_JOB_ID, jobId)
-            putExtra(EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(EXTRA_TASK_ID, taskId)
-        }
-        ContextCompat.startForegroundService(requireContext(), intent)
+        launchExtractionService(ExtractMultipartZipService::class.java, file, password, destinationPath, createSubfolder, includePassword = true)
     }
 
     private fun showFileInfo(file: File) {

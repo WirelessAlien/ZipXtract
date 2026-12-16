@@ -583,17 +583,23 @@ class OpenWithActivity : AppCompatActivity() {
                 if (selectedChipId != View.NO_ID) {
                     val selectedChip = chipGroup.findViewById<Chip>(selectedChipId)
                     val selectedType = selectedChip.text.toString()
-                    val jobId = fileOperationsDao.addFilesForJob(filePaths)
-                    val mainActivityIntent = Intent(this, MainActivity::class.java).apply {
-                        action = MainActivity.ACTION_CREATE_ARCHIVE
-                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                        putExtra(MainActivity.EXTRA_ARCHIVE_TYPE, selectedType)
-                        if (!resolvedSourceDir.isNullOrBlank()) {
-                            putExtra(MainActivity.EXTRA_OUTPUT_DIR_PATH, resolvedSourceDir)
+                    val appContext = applicationContext
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        val jobId = fileOperationsDao.addFilesForJob(filePaths)
+                        val mainActivityIntent = Intent(appContext, MainActivity::class.java).apply {
+                            action = MainActivity.ACTION_CREATE_ARCHIVE
+                            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                            putExtra(MainActivity.EXTRA_ARCHIVE_TYPE, selectedType)
+                            if (!resolvedSourceDir.isNullOrBlank()) {
+                                putExtra(MainActivity.EXTRA_OUTPUT_DIR_PATH, resolvedSourceDir)
+                            }
+                            MainActivity.attachInternalNonce(this)
+                        }
+                        withContext(Dispatchers.Main) {
+                            startActivity(mainActivityIntent)
+                            finish()
                         }
                     }
-                    startActivity(mainActivityIntent)
-                    finish()
                 } else {
                     Toast.makeText(this, getString(R.string.general_error_msg), Toast.LENGTH_SHORT).show()
                 }
@@ -653,12 +659,28 @@ class OpenWithActivity : AppCompatActivity() {
     private fun getRealPathFromURI(uri: Uri, context: Context): String? {
         val displayName = queryDisplayName(uri, context)
         val file = FileUtils.resolveSafeFileInDir(context.filesDir, displayName)
+        val availableBytes = com.wirelessalien.zipxtract.helper.ZipSecurityHelper.getAvailableBytes(context.filesDir)
+        val maxAllowedBytes = if (availableBytes != null) {
+            minOf(4L * 1024 * 1024 * 1024, (availableBytes * 0.9).toLong())
+        } else {
+            4L * 1024 * 1024 * 1024
+        }
         return try {
             val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
             if (inputStream != null) {
+                var totalCopied = 0L
+                val buffer = ByteArray(64 * 1024)
                 inputStream.use { input ->
                     FileOutputStream(file).use { output ->
-                        FileUtils.copyStream(input, output)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n == -1) break
+                            totalCopied += n
+                            if (totalCopied > maxAllowedBytes) {
+                                throw java.io.IOException("Copied URI stream exceeded maximum allowed size ($maxAllowedBytes bytes)")
+                            }
+                            output.write(buffer, 0, n)
+                        }
                     }
                 }
                 file.path
@@ -710,18 +732,21 @@ class OpenWithActivity : AppCompatActivity() {
             File(file).name,
             destinationPath
         )
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(this, ExtractArchiveService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-            putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-            if (!destinationPath.isNullOrBlank()) {
-                putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+        val appContext = applicationContext
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
+            val intent = Intent(appContext, ExtractArchiveService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
+                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                if (!destinationPath.isNullOrBlank()) {
+                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                }
             }
+            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
         }
-        ContextCompat.startForegroundService(this, intent)
     }
 
     private fun startExtractionCsService(
@@ -734,17 +759,20 @@ class OpenWithActivity : AppCompatActivity() {
             File(file).name,
             destinationPath
         )
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(this, ExtractCsArchiveService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-            if (!destinationPath.isNullOrBlank()) {
-                putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+        val appContext = applicationContext
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
+            val intent = Intent(appContext, ExtractCsArchiveService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                if (!destinationPath.isNullOrBlank()) {
+                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                }
             }
+            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
         }
-        ContextCompat.startForegroundService(this, intent)
     }
 
     private fun startRarExtractionService(
@@ -758,18 +786,21 @@ class OpenWithActivity : AppCompatActivity() {
             File(file).name,
             destinationPath
         )
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(this, ExtractRarService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-            putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-            if (!destinationPath.isNullOrBlank()) {
-                putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+        val appContext = applicationContext
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
+            val intent = Intent(appContext, ExtractRarService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
+                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                if (!destinationPath.isNullOrBlank()) {
+                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                }
             }
+            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
         }
-        ContextCompat.startForegroundService(this, intent)
     }
 
     private fun showPasswordInputMultiRarDialog(
@@ -861,18 +892,21 @@ class OpenWithActivity : AppCompatActivity() {
             File(file).name,
             destinationPath
         )
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(this, ExtractMultipartZipService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-            putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-            if (!destinationPath.isNullOrBlank()) {
-                putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+        val appContext = applicationContext
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
+            val intent = Intent(appContext, ExtractMultipartZipService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
+                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                if (!destinationPath.isNullOrBlank()) {
+                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                }
             }
+            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
         }
-        ContextCompat.startForegroundService(this, intent)
     }
 
     private fun startMulti7zExtractionService(
@@ -886,17 +920,20 @@ class OpenWithActivity : AppCompatActivity() {
             File(file).name,
             destinationPath
         )
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(this, ExtractMultipart7zService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
-            putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-            if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-            if (!destinationPath.isNullOrBlank()) {
-                putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+        val appContext = applicationContext
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            val jobId = fileOperationsDao.addFilesForJob(listOf(file))
+            val intent = Intent(appContext, ExtractMultipart7zService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
+                putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
+                if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                if (!destinationPath.isNullOrBlank()) {
+                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
+                }
             }
+            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
         }
-        ContextCompat.startForegroundService(this, intent)
     }
 }

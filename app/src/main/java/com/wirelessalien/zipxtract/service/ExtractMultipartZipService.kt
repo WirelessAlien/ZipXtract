@@ -48,6 +48,7 @@ import com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
 import com.wirelessalien.zipxtract.helper.ExtractionConflictDecision
 import com.wirelessalien.zipxtract.helper.ExtractionConflictState
 import com.wirelessalien.zipxtract.helper.ExtractionGuard
+import com.wirelessalien.zipxtract.helper.GuardedInputStream
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -201,7 +202,6 @@ class ExtractMultipartZipService : Service() {
                 val fileToExtract = if (!jobId.isNullOrEmpty()) {
                     val filesToExtract = fileOperationsDao.getFileForJob(jobId)
                     if (filesToExtract?.isEmpty() == true) {
-                        fileOperationsDao.deleteFilesForJob(jobId)
                         return@launch
                     }
                     filesToExtract ?: ""
@@ -209,15 +209,25 @@ class ExtractMultipartZipService : Service() {
                     directFilePath!!
                 }
                 extractArchive(fileToExtract, password, destinationPath, bypassZipLimits, createSubfolder)
-                if (!jobId.isNullOrEmpty()) {
-                    fileOperationsDao.deleteFilesForJob(jobId)
-                }
             } finally {
+                if (!jobId.isNullOrEmpty()) {
+                    try {
+                        fileOperationsDao.deleteFilesForJob(jobId)
+                    } catch (_: Exception) {
+                    }
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        extractionJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -365,6 +375,7 @@ class ExtractMultipartZipService : Service() {
                     }
                 }
 
+                val totalInputBytes = ZipSecurityHelper.computeInputSize(firstPartFile)
                 zipFile.extractAll(extractDir.absolutePath, unzipParameters)
 
                 var lastProgress = -1
@@ -373,7 +384,8 @@ class ExtractMultipartZipService : Service() {
                         progressMonitor!!.workCompleted,
                         extractDir,
                         initialAvailableBytes = initialAvailableBytes,
-                        bypassLimits = bypassZipLimits
+                        bypassLimits = bypassZipLimits,
+                        totalInputBytes = totalInputBytes
                     )?.let { limitError ->
                         progressMonitor!!.isCancelAllTasks = true
                         val deadline = System.currentTimeMillis() + 5000L
@@ -462,7 +474,7 @@ class ExtractMultipartZipService : Service() {
                     } else {
                         val existedBefore = targetFile.exists()
                         try {
-                            zipFile.getInputStream(header).use { input ->
+                            GuardedInputStream(zipFile.getInputStream(header), guard).use { input ->
                                 BufferedOutputStream(FileOutputStream(targetFile)).use { output ->
                                     if (!existedBefore) {
                                         session.recordCreatedFile(targetFile)
@@ -473,7 +485,6 @@ class ExtractMultipartZipService : Service() {
                                             throw ExtractionCancelledException()
                                         }
                                         output.write(buffer, 0, n)
-                                        guard.onBytesWritten(n)
                                         totalExtractedBytes += n
                                         val progress = if (totalSize > 0L) ((totalExtractedBytes * 100) / totalSize).toInt().coerceIn(0, 100) else 100
                                         if (progress > lastProgress) {
@@ -863,6 +874,7 @@ class ExtractMultipartZipService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, destination.absolutePath)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            MainActivity.attachInternalNonce(this)
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 

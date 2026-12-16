@@ -34,30 +34,51 @@ class ArchiveOpenMultipartRarCallback(private val parentDir: File) : IArchiveOpe
         return if (propID == PropID.NAME) name else null
     }
 
+    private fun resolveSafeVolumeFile(filename: String): File {
+        val normalized = filename.replace('\u0000', '_').replace('\\', '/')
+        val safeName = File(normalized).name
+        if (safeName.isEmpty() || safeName == "." || safeName == "..") {
+            throw SevenZipException("Invalid multipart RAR volume name: $filename")
+        }
+        val parentCanonical = parentDir.canonicalPath
+        val safePrefix = if (parentCanonical.endsWith(File.separator)) {
+            parentCanonical
+        } else {
+            parentCanonical + File.separator
+        }
+        val candidate = File(parentDir, safeName)
+        if (!candidate.canonicalPath.startsWith(safePrefix)) {
+            throw SevenZipException("Path traversal detected in multipart RAR volume: $filename")
+        }
+        return candidate
+    }
+
     @Throws(SevenZipException::class)
     override fun getStream(filename: String): IInStream? {
         try {
-            var randomAccessFile = openedRandomAccessFileList[filename]
+            val file = resolveSafeVolumeFile(filename)
+            val safeKey = file.canonicalPath
+            var randomAccessFile = openedRandomAccessFileList[safeKey]
             if (randomAccessFile != null) {
                 if (!randomAccessFile.channel.isOpen) {
-                    val file = File(parentDir, filename)
                     randomAccessFile = RandomAccessFile(file, "r")
-                    openedRandomAccessFileList[filename] = randomAccessFile
+                    openedRandomAccessFileList[safeKey] = randomAccessFile
                 } else {
                     randomAccessFile.seek(0)
                 }
-                name = filename
+                name = file.name
                 return RandomAccessFileInStream(randomAccessFile)
             }
 
-            val file = File(parentDir, filename)
             if (file.exists()) {
                 randomAccessFile = RandomAccessFile(file, "r")
-                openedRandomAccessFileList[filename] = randomAccessFile
-                name = filename
+                openedRandomAccessFileList[safeKey] = randomAccessFile
+                name = file.name
                 return RandomAccessFileInStream(randomAccessFile)
             }
             return null
+        } catch (e: SevenZipException) {
+            throw e
         } catch (e: FileNotFoundException) {
             return null
         } catch (e: Exception) {

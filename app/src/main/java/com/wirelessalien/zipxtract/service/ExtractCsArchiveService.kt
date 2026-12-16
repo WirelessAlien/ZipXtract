@@ -187,9 +187,6 @@ class ExtractCsArchiveService : Service() {
                     listOf(directFilePath!!)
                 }
                 if (filesToExtract.isEmpty()) {
-                    if (jobId != null) {
-                        fileOperationsDao.deleteFilesForJob(jobId)
-                    }
                     return@launch
                 }
                 if (filesToExtract.size > 1) {
@@ -198,16 +195,26 @@ class ExtractCsArchiveService : Service() {
                 val filePath = filesToExtract[0]
 
                 extractArchive(filePath, useAppNameDir, destinationPath, bypassZipLimits, createSubfolder)
-                if (jobId != null) {
-                    fileOperationsDao.deleteFilesForJob(jobId)
-                }
             } finally {
+                if (jobId != null) {
+                    try {
+                        fileOperationsDao.deleteFilesForJob(jobId)
+                    } catch (_: Exception) {
+                    }
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        extractionJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -367,6 +374,10 @@ class ExtractCsArchiveService : Service() {
                         session.discardOnFailure()
                         return
                     }
+                    if (!entry.isDirectory && !entry.isFile) {
+                        entry = tarInput.nextEntry
+                        continue
+                    }
                     progressReporter.onFileStarted(entry.name)
                     val targetFile = conflictState.resolveTarget(
                         destinationDir = destinationDir,
@@ -468,6 +479,7 @@ class ExtractCsArchiveService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, destination.absolutePath)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            MainActivity.attachInternalNonce(this)
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 

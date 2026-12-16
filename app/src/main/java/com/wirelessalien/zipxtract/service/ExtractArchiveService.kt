@@ -51,6 +51,7 @@ import com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
 import com.wirelessalien.zipxtract.helper.ExtractionConflictDecision
 import com.wirelessalien.zipxtract.helper.ExtractionConflictState
 import com.wirelessalien.zipxtract.helper.ExtractionGuard
+import com.wirelessalien.zipxtract.helper.GuardedInputStream
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -252,7 +253,6 @@ class ExtractArchiveService : Service() {
                 val filePath = if (jobId != null) {
                     val filesToExtract = fileOperationsDao.getFilesForJob(jobId)
                     if (filesToExtract.isEmpty()) {
-                        fileOperationsDao.deleteFilesForJob(jobId)
                         return@launch
                     }
                     if (filesToExtract.size > 1) {
@@ -264,16 +264,26 @@ class ExtractArchiveService : Service() {
                 }
 
                 extractArchive(filePath, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder)
-                if (jobId != null) {
-                    fileOperationsDao.deleteFilesForJob(jobId)
-                }
             } finally {
+                if (jobId != null) {
+                    try {
+                        fileOperationsDao.deleteFilesForJob(jobId)
+                    } catch (_: Exception) {
+                    }
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        extractionJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -711,11 +721,13 @@ class ExtractArchiveService : Service() {
                                     request: Long
                                 ): Long {
                                     try {
-                                        return Os.lseek(clientData, request, OsConstants.SEEK_CUR)
+                                        val before = Os.lseek(clientData, 0L, OsConstants.SEEK_CUR)
+                                        val after = Os.lseek(clientData, request, OsConstants.SEEK_CUR)
+                                        return (after - before).coerceAtLeast(0L)
                                     } catch (e: Exception) {
                                         Log.e("ExtractArchiveService", "Skip error", e)
                                     }
-                                    return 0
+                                    return -1L
                                 }
                             })
 
@@ -733,7 +745,7 @@ class ExtractArchiveService : Service() {
                                     } catch (e: Exception) {
                                         Log.e("ExtractArchiveService", "Seek error", e)
                                     }
-                                    return 0
+                                    return -1L
                                 }
                             })
 
@@ -752,9 +764,17 @@ class ExtractArchiveService : Service() {
                                 entry = Archive.readNextHeader(archive)
                                 continue
                             }
+                            val fileType = ArchiveEntry.filetype(entry)
+                            val isDirEntry = entryPath.endsWith("/") || fileType == ArchiveEntry.AE_IFDIR
+                            val isRegEntry = fileType == ArchiveEntry.AE_IFREG
+                            val hasLinkTarget = ArchiveEntry.symlink(entry)?.isNotEmpty() == true ||
+                                ArchiveEntry.hardlink(entry)?.isNotEmpty() == true
+                            if ((!isDirEntry && !isRegEntry) || hasLinkTarget) {
+                                entry = Archive.readNextHeader(archive)
+                                continue
+                            }
                             extractedAny = true
                             progressReporter.onFileStarted(entryPath)
-                            val isDirEntry = entryPath.endsWith("/") || ArchiveEntry.filetype(entry) == ArchiveEntry.AE_IFDIR
                             val outputFile = runBlocking {
                                 conflictState.resolveTarget(
                                     destinationDir = destinationDir,
@@ -866,7 +886,7 @@ class ExtractArchiveService : Service() {
                         if (extractionJob?.isActive == false) {
                             throw CancellationException("Cancelled")
                         }
-                        if (!shouldExtractEntry(entry.name, itemsSet) || !input.canReadEntryData(entry)) {
+                        if (isSpecialOrLinkEntry(entry) || !shouldExtractEntry(entry.name, itemsSet) || !input.canReadEntryData(entry)) {
                             entry = input.nextEntry
                             continue
                         }
@@ -939,6 +959,16 @@ class ExtractArchiveService : Service() {
         }
     }
 
+    private fun isSpecialOrLinkEntry(entry: org.apache.commons.compress.archivers.ArchiveEntry): Boolean {
+        return when (entry) {
+            is TarArchiveEntry -> entry.isSymbolicLink || entry.isLink || (!entry.isDirectory && !entry.isFile)
+            is org.apache.commons.compress.archivers.zip.ZipArchiveEntry -> entry.isUnixSymlink
+            is org.apache.commons.compress.archivers.cpio.CpioArchiveEntry ->
+                entry.isSymbolicLink || entry.isCharacterDevice || entry.isBlockDevice || entry.isPipe || entry.isSocket
+            else -> false
+        }
+    }
+
     private fun getEntryPath(entry: Long): String {
         val utf8Path = ArchiveEntry.pathnameUtf8(entry)
         val defaultPath = ArchiveEntry.pathname(entry)
@@ -991,6 +1021,10 @@ class ExtractArchiveService : Service() {
                 while (entry != null) {
                     if (extractionJob?.isActive == false) {
                         throw ExtractionCancelledException()
+                    }
+                    if (!entry.isDirectory && !entry.isFile) {
+                        entry = tarInput.nextEntry
+                        continue
                     }
                     progressReporter.onFileStarted(entry.name)
                     val outputFile = conflictState.resolveTarget(
@@ -1273,7 +1307,7 @@ class ExtractArchiveService : Service() {
                     } else {
                         val existedBefore = targetFile.exists()
                         try {
-                            zipFile.getInputStream(header).use { input ->
+                            GuardedInputStream(zipFile.getInputStream(header), guard).use { input ->
                                 BufferedOutputStream(FileOutputStream(targetFile)).use { output ->
                                     if (!existedBefore) {
                                         session.recordCreatedFile(targetFile)
@@ -1284,7 +1318,6 @@ class ExtractArchiveService : Service() {
                                             throw ExtractionCancelledException()
                                         }
                                         output.write(buffer, 0, n)
-                                        guard.onBytesWritten(n)
                                         totalExtractedBytes += n
                                         val progress = if (totalSize > 0L) ((totalExtractedBytes * 100) / totalSize).toInt().coerceIn(0, 100) else 100
                                         if (progress > lastProgress) {
@@ -1341,6 +1374,7 @@ class ExtractArchiveService : Service() {
                 val totalUncompressedSize = headersToExtract.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
                 var cumulativeBytesWritten = 0L
                 var lastProgress = -1
+                val totalInputBytes = ZipSecurityHelper.computeInputSize(file)
                 for ((index, header) in headersToExtract.withIndex()) {
                     zipFile.extractFile(header, finalDestinationDir.absolutePath, unzipParameters)
 
@@ -1350,7 +1384,8 @@ class ExtractArchiveService : Service() {
                             cumulativeBytesWritten + progressMonitor!!.workCompleted,
                             finalDestinationDir,
                             initialAvailableBytes = initialAvailableBytes,
-                            bypassLimits = bypassZipLimits
+                            bypassLimits = bypassZipLimits,
+                            totalInputBytes = totalInputBytes
                         )?.let { limitError ->
                             abortZipExtractionForLimit(progressMonitor!!, session, limitError)
                         }
@@ -1386,6 +1421,7 @@ class ExtractArchiveService : Service() {
                         directories.add(DirectoryInfo(directoryPath, lastModified))
                     }
                 }
+                val totalInputBytes = ZipSecurityHelper.computeInputSize(file)
                 zipFile.extractAll(finalDestinationDir.absolutePath, unzipParameters)
 
                 progressMonitor = zipFile.progressMonitor
@@ -1395,7 +1431,8 @@ class ExtractArchiveService : Service() {
                         progressMonitor!!.workCompleted,
                         finalDestinationDir,
                         initialAvailableBytes = initialAvailableBytes,
-                        bypassLimits = bypassZipLimits
+                        bypassLimits = bypassZipLimits,
+                        totalInputBytes = totalInputBytes
                     )?.let { limitError ->
                         abortZipExtractionForLimit(progressMonitor!!, session, limitError)
                     }
@@ -1785,6 +1822,7 @@ class ExtractArchiveService : Service() {
             action = MainActivity.ACTION_OPEN_DIRECTORY
             putExtra(MainActivity.EXTRA_DIRECTORY_PATH, destination.absolutePath)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            MainActivity.attachInternalNonce(this)
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 

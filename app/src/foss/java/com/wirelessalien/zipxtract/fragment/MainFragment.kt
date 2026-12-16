@@ -1104,13 +1104,19 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                         Toast.makeText(ctx, R.string.operation_cancelled_all_skipped, Toast.LENGTH_SHORT).show()
                         return@resolveConflicts
                     }
-                    val jobId = fileOperationsDao.addFilePairsForJob(resolvedPairs)
-                    val intent = Intent(ctx, CopyMoveService::class.java).apply {
-                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                        putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, path)
-                        putExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, isCopy)
+                    val appContext = ctx.applicationContext
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val jobId = withContext(Dispatchers.IO) {
+                            fileOperationsDao.addFilePairsForJob(resolvedPairs)
+                        }
+                        if (!isAdded) return@launch
+                        val intent = Intent(appContext, CopyMoveService::class.java).apply {
+                            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                            putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, path)
+                            putExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, isCopy)
+                        }
+                        com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(ctx, intent)
                     }
-                    ContextCompat.startForegroundService(ctx, intent)
                 }
             }
         })
@@ -1630,32 +1636,65 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         bottomSheetDialog.show()
     }
 
+    private fun launchServiceWithJob(
+        files: List<String>,
+        taskId: Long? = null,
+        showArchiveDialog: Boolean = false,
+        showExtractDialog: Boolean = false,
+        buildIntent: (Context, String) -> Intent
+    ) {
+        if (showArchiveDialog) aProgressDialog.show()
+        if (showExtractDialog) eProgressDialogController.showNew()
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            var started = false
+            try {
+                val jobId = withContext(Dispatchers.IO) {
+                    fileOperationsDao.addFilesForJob(files)
+                }
+                if (!isAdded) return@launch
+                val intent = buildIntent(appContext, jobId)
+                started = com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)
+            } finally {
+                if (!started) {
+                    if (showArchiveDialog && ::aProgressDialog.isInitialized && aProgressDialog.isShowing) {
+                        aProgressDialog.dismiss()
+                    }
+                    if (showExtractDialog && ::eProgressDialogController.isInitialized) {
+                        eProgressDialogController.dismiss()
+                    }
+                    if (taskId != null) {
+                        OngoingTaskManager.clearTask()
+                    }
+                }
+            }
+        }
+    }
+
     private fun startCompressService(file: String, compressionFormat: String, destinationPath: String?) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, File(file).name + compressionFormat, destinationPath) ?: return
-        aProgressDialog.show()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), CompressCsArchiveService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT, compressionFormat)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(listOf(file), taskId = taskId, showArchiveDialog = true) { ctx, jobId ->
+            Intent(ctx, CompressCsArchiveService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT, compressionFormat)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     fun startArchiveTarService(file: List<String>, archiveName: String, compressionFormat: String, destinationPath: String? = null, compressionLevel: Int = 3) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
-        aProgressDialog.show()
-        val jobId = fileOperationsDao.addFilesForJob(file)
-        val intent = Intent(requireContext(), ArchiveTarService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT, compressionFormat)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(file, taskId = taskId, showArchiveDialog = true) { ctx, jobId ->
+            Intent(ctx, ArchiveTarService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT, compressionFormat)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun showBottomSheetOptions(filePaths: String, file: File) {
@@ -1979,71 +2018,66 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     private fun startExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialogController.showNew()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
+            Intent(ctx, ExtractArchiveService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startExtractionCsService(file: String, destinationPath: String?, createSubfolder: Boolean = true) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialogController.showNew()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractCsArchiveService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
+            Intent(ctx, ExtractCsArchiveService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startRarExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialogController.showNew()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractRarService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
+            Intent(ctx, ExtractRarService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startMulti7zExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialogController.showNew()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractMultipart7zService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
+            Intent(ctx, ExtractMultipart7zService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun startMultiZipExtractionService(file: String, password: String?, destinationPath: String?, createSubfolder: Boolean = true) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(file).name, destinationPath) ?: return
-        eProgressDialogController.showNew()
-        val jobId = fileOperationsDao.addFilesForJob(listOf(file))
-        val intent = Intent(requireContext(), ExtractMultipartZipService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
+            Intent(ctx, ExtractMultipartZipService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private fun showFileInfo(file: File) {
@@ -2165,50 +2199,54 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
         val ctx = context ?: return
         val paths = filesToDelete.map { it.absolutePath }
-        val jobId = fileOperationsDao.addFilesForJob(paths)
-        val intent = Intent(ctx, DeleteFilesService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+        val appContext = ctx.applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val jobId = withContext(Dispatchers.IO) {
+                fileOperationsDao.addFilesForJob(paths)
+            }
+            if (!isAdded) return@launch
+            val intent = Intent(appContext, DeleteFilesService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+            }
+            com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(ctx, intent)
         }
-        ContextCompat.startForegroundService(ctx, intent)
     }
 
     fun startZipService(archiveName: String, password: String?, compressionMethod: CompressionMethod, compressionLevel: CompressionLevel, isEncrypted: Boolean, encryptionMethod: EncryptionMethod?, aesStrength: AesKeyStrength?, filesToArchive: List<String>, destinationPath: String? = null) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
-        aProgressDialog.show()
-        val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
-        val intent = Intent(requireContext(), ArchiveZipService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_METHOD, compressionMethod)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
-            putExtra(ServiceConstants.EXTRA_IS_ENCRYPTED, isEncrypted)
-            putExtra(ServiceConstants.EXTRA_ENCRYPTION_METHOD, encryptionMethod)
-            putExtra(ServiceConstants.EXTRA_AES_STRENGTH, aesStrength)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(filesToArchive, taskId = taskId, showArchiveDialog = true) { ctx, jobId ->
+            Intent(ctx, ArchiveZipService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_METHOD, compressionMethod)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
+                putExtra(ServiceConstants.EXTRA_IS_ENCRYPTED, isEncrypted)
+                putExtra(ServiceConstants.EXTRA_ENCRYPTION_METHOD, encryptionMethod)
+                putExtra(ServiceConstants.EXTRA_AES_STRENGTH, aesStrength)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     fun startSplitZipService(archiveName: String, password: String?, compressionMethod: CompressionMethod, compressionLevel: CompressionLevel, isEncrypted: Boolean, encryptionMethod: EncryptionMethod?, aesStrength: AesKeyStrength?, filesToArchive: List<String>, splitSize: Long?, destinationPath: String? = null) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
-        aProgressDialog.show()
-        val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
-        val intent = Intent(requireContext(), ArchiveSplitZipService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_METHOD, compressionMethod)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
-            putExtra(ServiceConstants.EXTRA_IS_ENCRYPTED, isEncrypted)
-            putExtra(ServiceConstants.EXTRA_ENCRYPTION_METHOD, encryptionMethod)
-            putExtra(ServiceConstants.EXTRA_AES_STRENGTH, aesStrength)
-            putExtra(ServiceConstants.EXTRA_SPLIT_SIZE, splitSize)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(filesToArchive, taskId = taskId, showArchiveDialog = true) { ctx, jobId ->
+            Intent(ctx, ArchiveSplitZipService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_METHOD, compressionMethod)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
+                putExtra(ServiceConstants.EXTRA_IS_ENCRYPTED, isEncrypted)
+                putExtra(ServiceConstants.EXTRA_ENCRYPTION_METHOD, encryptionMethod)
+                putExtra(ServiceConstants.EXTRA_AES_STRENGTH, aesStrength)
+                putExtra(ServiceConstants.EXTRA_SPLIT_SIZE, splitSize)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     fun convertToBytes(size: Long, unit: String): Long {
@@ -2232,21 +2270,20 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     fun startSevenZService(password: String?, archiveName: String, compressionLevel: Int, solid: Boolean, threadCount: Int, filesToArchive: List<String>, destinationPath: String? = null, headerEncryption: Boolean = false, volumeSizeBytes: Long = 0L) {
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.ARCHIVE, archiveName, destinationPath) ?: return
-        aProgressDialog.show()
-        val jobId = fileOperationsDao.addFilesForJob(filesToArchive)
-        val intent = Intent(requireContext(), Archive7zService::class.java).apply {
-            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
-            putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
-            putExtra(ServiceConstants.EXTRA_SOLID, solid)
-            putExtra(ServiceConstants.EXTRA_VOLUME_SIZE_BYTES, volumeSizeBytes)
-            putExtra(ServiceConstants.EXTRA_THREAD_COUNT, threadCount)
-            putExtra(EXTRA_DESTINATION_PATH, destinationPath)
-            putExtra(ServiceConstants.EXTRA_HEADER_ENCRYPTION, headerEncryption)
-            putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+        launchServiceWithJob(filesToArchive, taskId = taskId, showArchiveDialog = true) { ctx, jobId ->
+            Intent(ctx, Archive7zService::class.java).apply {
+                putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
+                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
+                putExtra(ServiceConstants.EXTRA_SOLID, solid)
+                putExtra(ServiceConstants.EXTRA_VOLUME_SIZE_BYTES, volumeSizeBytes)
+                putExtra(ServiceConstants.EXTRA_THREAD_COUNT, threadCount)
+                putExtra(EXTRA_DESTINATION_PATH, destinationPath)
+                putExtra(ServiceConstants.EXTRA_HEADER_ENCRYPTION, headerEncryption)
+                putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+            }
         }
-        ContextCompat.startForegroundService(requireContext(), intent)
     }
 
     private suspend fun getFiles(): ArrayList<FileItem>? = withContext(Dispatchers.IO) {

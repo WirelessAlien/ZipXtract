@@ -31,6 +31,7 @@ import androidx.core.app.NotificationCompat
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.DELETE_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.ServiceConstants
+import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,8 @@ class DeleteFilesService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeJobs = AtomicInteger(0)
+    @Volatile
+    private var latestStartId = -1
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -54,19 +57,26 @@ class DeleteFilesService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        fileOperationsDao = FileOperationsDao(this)
-        val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-        if (jobId == null) {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-
+    private fun startForegroundCompat() {
         createNotificationChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, createNotification(0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0, 0))
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        fileOperationsDao = FileOperationsDao(this)
+        startForegroundCompat()
+        val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+        if (jobId == null) {
+            if (activeJobs.get() <= 0) {
+                stopForegroundService()
+                stopSelf(latestStartId)
+            }
+            return START_NOT_STICKY
         }
 
         activeJobs.incrementAndGet()
@@ -77,42 +87,90 @@ class DeleteFilesService : Service() {
             try {
                 val filesToDelete = fileOperationsDao.getFilesForJob(jobId).map { File(it) }
                 deleteFiles(filesToDelete)
-                fileOperationsDao.deleteFilesForJob(jobId)
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
+                try {
+                    fileOperationsDao.deleteFilesForJob(jobId)
+                } catch (_: Exception) {
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 if (activeJobs.decrementAndGet() <= 0) {
                     stopForegroundService()
+                    if (latestStartId != -1) {
+                        stopSelf(latestStartId)
+                    }
                 }
-                stopSelf(startId)
             }
         }
 
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
+    }
+
     private fun deleteFiles(files: List<File>) {
-        var totalFilesCount = 0
-        files.forEach { file ->
-            file.walkTopDown().forEach {
-                totalFilesCount++
-                updateNotification(0, totalFilesCount)
+        val isProtected = DeletionSafetyHelper.createProtectedPathChecker(this)
+        val safeRoots = files.filter { file ->
+            if (isProtected(file)) {
+                android.util.Log.w("DeleteFilesService", "Refusing to delete protected path: ${file.absolutePath}")
+                false
+            } else {
+                true
             }
         }
+
+        var totalFilesCount = 0
+        fun countSafe(file: File) {
+            if (isProtected(file)) return
+            if (FileUtils.isSymbolicLink(file)) {
+                totalFilesCount++
+                updateNotification(0, totalFilesCount)
+                return
+            }
+            if (file.isDirectory) {
+                file.listFiles()?.forEach { countSafe(it) }
+            }
+            totalFilesCount++
+            updateNotification(0, totalFilesCount)
+        }
+        safeRoots.forEach { countSafe(it) }
         updateNotification(0, totalFilesCount, true)
 
         var deletedFilesCount = 0
         val pathsToScan = mutableSetOf<String>()
 
-        for (file in files) {
-            file.walkBottomUp().forEach { currentFile ->
+        fun deleteSafe(currentFile: File) {
+            if (isProtected(currentFile)) {
+                android.util.Log.w("DeleteFilesService", "Refusing to delete protected path: ${currentFile.absolutePath}")
+                return
+            }
+            if (FileUtils.isSymbolicLink(currentFile)) {
                 pathsToScan.add(currentFile.absolutePath)
                 if (currentFile.delete()) {
                     deletedFilesCount++
                     updateNotification(deletedFilesCount, totalFilesCount)
                 }
+                return
             }
+            if (currentFile.isDirectory) {
+                currentFile.listFiles()?.forEach { child ->
+                    deleteSafe(child)
+                }
+            }
+            pathsToScan.add(currentFile.absolutePath)
+            if (currentFile.delete()) {
+                deletedFilesCount++
+                updateNotification(deletedFilesCount, totalFilesCount)
+            }
+        }
+
+        for (file in safeRoots) {
+            deleteSafe(file)
         }
 
         FileUtils.scanFiles(this, pathsToScan)

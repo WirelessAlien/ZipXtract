@@ -83,15 +83,6 @@ class Update7zService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val archivePath = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_PATH) ?: run {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        val itemsToAddJobId = intent.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
-        val itemsToRemoveJobId = intent.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID)
-        val updateMode = SevenZUpdateMode.fromName(intent.getStringExtra(ServiceConstants.EXTRA_UPDATE_MODE))
-        val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD)?.takeIf { it.isNotEmpty() }
-
         lastProgress = -1
         notificationBuilder = createNotificationBuilder()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -99,6 +90,18 @@ class Update7zService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notificationBuilder.build())
         }
+
+        val archivePath = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_PATH) ?: run {
+            if (updateJob?.isActive != true) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
+        val itemsToAddJobId = intent.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
+        val itemsToRemoveJobId = intent.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID)
+        val updateMode = SevenZUpdateMode.fromName(intent.getStringExtra(ServiceConstants.EXTRA_UPDATE_MODE))
+        val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD)?.takeIf { it.isNotEmpty() }
 
         updateJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -109,14 +112,24 @@ class Update7zService : Service() {
                 val itemsToRemovePaths = itemsToRemoveJobId?.let { fileOperationsDao.getFilesForJob(it) }
 
                 update7zFile(archivePath, itemsToAdd, itemsToRemovePaths, updateMode, password)
-                itemsToAddJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
-                itemsToRemoveJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
             } finally {
+                try {
+                    itemsToAddJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
+                    itemsToRemoveJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
+                } catch (_: Exception) {
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        updateJob?.cancel()
+        serviceScope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
     }
 
     private fun update7zFile(
@@ -215,7 +228,7 @@ class Update7zService : Service() {
                 closeables.remove(inStream)
                 success = true
             } else {
-                tmpFile = File.createTempFile("7z-update", ".tmp")
+                tmpFile = File.createTempFile("7z-update", ".tmp", cacheDir)
                 val outStream = RandomAccessFileOutStream(RandomAccessFile(tmpFile, "rw"))
                 closeables.add(outStream)
 

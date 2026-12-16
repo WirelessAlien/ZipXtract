@@ -19,12 +19,15 @@ package com.wirelessalien.zipxtract.helper
 
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.service.ExtractArchiveService
 import com.wirelessalien.zipxtract.service.ExtractMultipartZipService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -49,25 +52,30 @@ object ZipLimitOverrideHelper {
                     event.destinationPath
                 ) ?: return@setPositiveButton
                 onRetryStarted()
-                val jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
-                val targetService = event.targetServiceClass ?: if (event.isMultipartZip) {
-                    ExtractMultipartZipService::class.java
-                } else {
-                    ExtractArchiveService::class.java
-                }
-                val intent = Intent(context, targetService).apply {
-                    putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                    putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
-                    putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
-                    putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
-                    putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
-                    putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
-                    putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
-                    if (!event.itemsToExtract.isNullOrEmpty() && !event.isMultipartZip) {
-                        putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, event.itemsToExtract)
+                val appContext = context.applicationContext
+                CoroutineScope(Dispatchers.IO).launch {
+                    val jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
+                    val targetService = event.targetServiceClass ?: if (event.isMultipartZip) {
+                        ExtractMultipartZipService::class.java
+                    } else {
+                        ExtractArchiveService::class.java
+                    }
+                    val intent = Intent(appContext, targetService).apply {
+                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                        putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
+                        putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
+                        putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
+                        putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
+                        putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
+                        putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                        if (!event.itemsToExtract.isNullOrEmpty() && !event.isMultipartZip) {
+                            putStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT, event.itemsToExtract)
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        ServiceStartHelper.startForegroundServiceSafely(context, intent)
                     }
                 }
-                ContextCompat.startForegroundService(context, intent)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()

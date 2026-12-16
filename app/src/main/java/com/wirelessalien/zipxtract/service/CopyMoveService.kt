@@ -45,6 +45,8 @@ class CopyMoveService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeJobs = AtomicInteger(0)
+    @Volatile
+    private var latestStartId = -1
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -54,22 +56,30 @@ class CopyMoveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        fileOperationsDao = FileOperationsDao(this)
-        val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-        val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
-        val isCopyAction = intent?.getBooleanExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, true)
-
-        if (jobId == null || destinationPath == null || isCopyAction == null) {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-
+    private fun startForegroundCompat(isCopyAction: Boolean) {
         createNotificationChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction))
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        fileOperationsDao = FileOperationsDao(this)
+        val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+        val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
+        val isCopyAction = intent?.getBooleanExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, true)
+
+        startForegroundCompat(isCopyAction ?: true)
+
+        if (jobId == null || destinationPath == null || isCopyAction == null) {
+            if (activeJobs.get() <= 0) {
+                stopForegroundService()
+                stopSelf(latestStartId)
+            }
+            return START_NOT_STICKY
         }
 
         activeJobs.incrementAndGet()
@@ -80,17 +90,28 @@ class CopyMoveService : Service() {
             try {
                 val filePairs = fileOperationsDao.getFilePairsForJob(jobId)
                 copyMoveFiles(filePairs, destinationPath, isCopyAction)
-                fileOperationsDao.deleteFilesForJob(jobId)
             } finally {
+                try {
+                    fileOperationsDao.deleteFilesForJob(jobId)
+                } catch (_: Exception) {
+                }
                 if (wakeLock.isHeld) wakeLock.release()
                 if (activeJobs.decrementAndGet() <= 0) {
                     stopForegroundService()
+                    if (latestStartId != -1) {
+                        stopSelf(latestStartId)
+                    }
                 }
-                stopSelf(startId)
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        serviceScope.cancel()
+        stopForegroundService()
+        stopSelf(startId)
     }
 
     private fun copyMoveFiles(filePairs: List<Pair<String, String?>>, destinationPath: String, isCopyAction: Boolean) {

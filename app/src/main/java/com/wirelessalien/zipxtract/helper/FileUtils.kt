@@ -19,13 +19,77 @@ package com.wirelessalien.zipxtract.helper
 
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.os.Build
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import com.wirelessalien.zipxtract.model.DirectoryInfo
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
 
 object FileUtils {
+
+    fun isSymbolicLink(file: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0) {
+            return try {
+                Files.isSymbolicLink(file.toPath())
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return try {
+            val stat = Os.lstat(file.absolutePath)
+            OsConstants.S_ISLNK(stat.st_mode)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Deletes [file] recursively without descending into symbolic links.
+     * Symbolic links are unlinked directly via [File.delete].
+     */
+    fun deleteRecursivelySafe(file: File): Boolean {
+        if (isSymbolicLink(file)) {
+            return file.delete()
+        }
+        if (file.isDirectory) {
+            var allDeleted = true
+            file.listFiles()?.forEach { child ->
+                if (!deleteRecursivelySafe(child)) {
+                    allDeleted = false
+                }
+            }
+            return file.delete() && allDeleted
+        }
+        return if (file.exists()) file.delete() else true
+    }
+
+    /**
+     * Returns true if [file]'s canonical path is equal to or inside [context.dataDir]
+     * (falling back to [context.filesDir.parentFile] if needed).
+     */
+    fun isInsideDataDir(context: Context, file: File): Boolean {
+        val dataDirFile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            context.dataDir
+        } else {
+            context.filesDir.parentFile ?: context.filesDir
+        }
+        val canonicalFile = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            return true // fail closed
+        }
+        val canonicalDataDir = try {
+            dataDirFile.canonicalPath
+        } catch (_: Exception) {
+            return true // fail closed
+        }
+        return canonicalFile == canonicalDataDir ||
+            canonicalFile.startsWith(canonicalDataDir + File.separator)
+    }
 
     fun isInternalPath(context: Context, path: String): Boolean {
         val canonicalPath = try {
@@ -97,8 +161,8 @@ object FileUtils {
         progressCallback: (Int) -> Unit,
         scanCallback: ((File, File) -> Unit)? = null
     ): Boolean {
-        if (overwrite && destination.exists()) {
-            destination.deleteRecursively()
+        if (overwrite && (destination.exists() || isSymbolicLink(destination))) {
+            deleteRecursivelySafe(destination)
         }
 
         // Try fast move (rename)
@@ -127,10 +191,13 @@ object FileUtils {
         progressCallback: (Int) -> Unit,
         scanCallback: ((File) -> Unit)? = null
     ): Boolean {
-        if (overwrite && destination.exists()) {
-            destination.deleteRecursively()
+        if (overwrite && (destination.exists() || isSymbolicLink(destination))) {
+            deleteRecursivelySafe(destination)
         }
 
+        if (isSymbolicLink(source)) {
+            return false
+        }
         if (source.isDirectory) {
             if (!destination.exists() && !destination.mkdirs()) {
                 return false
@@ -163,6 +230,9 @@ object FileUtils {
         progressCallback: (Int) -> Unit,
         scanCallback: ((File, File) -> Unit)?
     ) {
+        if (isSymbolicLink(currentFile)) {
+            return
+        }
         if (currentFile.isDirectory) {
             currentFile.listFiles()?.forEach { child ->
                 walkDirectoryAfterMove(originalSource, destRoot, child, progressCallback, scanCallback)
@@ -183,6 +253,9 @@ object FileUtils {
         progressCallback: (Int) -> Unit,
         scanCallback: ((File, File) -> Unit)?
     ): Boolean {
+        if (isSymbolicLink(source)) {
+            return false
+        }
         if (source.isDirectory) {
             if (!destination.exists() && !destination.mkdirs()) {
                 return false
@@ -226,6 +299,7 @@ object FileUtils {
     }
 
     fun countTotalFiles(file: File): Int {
+        if (isSymbolicLink(file)) return 1
         if (file.isDirectory) {
             var count = 0
             file.listFiles()?.forEach { count += countTotalFiles(it) }
@@ -236,16 +310,20 @@ object FileUtils {
 
     fun getAllFiles(files: List<File>): List<File> {
         val allFiles = ArrayList<File>()
-        files.forEach { file ->
-            if (file.isDirectory) {
-                file.walk().forEach {
-                    allFiles.add(it)
-                }
-            } else {
-                if (file.exists()) {
-                    allFiles.add(file)
-                }
+        fun collectSafe(current: File) {
+            if (isSymbolicLink(current)) {
+                allFiles.add(current)
+                return
             }
+            if (current.isDirectory) {
+                allFiles.add(current)
+                current.listFiles()?.forEach { collectSafe(it) }
+            } else if (current.exists()) {
+                allFiles.add(current)
+            }
+        }
+        files.forEach { file ->
+            collectSafe(file)
         }
         return allFiles.distinct()
     }
@@ -310,6 +388,19 @@ object FileUtils {
             }
         }
         return candidate
+    }
+
+    fun sanitizeArchiveName(rawName: String?, fallback: String = "archive"): String {
+        val cleaned = rawName
+            ?.replace('\u0000', '_')
+            ?.replace('\\', '/')
+            ?.let { File(it).name }
+            ?.trim()
+        return if (cleaned.isNullOrEmpty() || cleaned == "." || cleaned == "..") {
+            fallback
+        } else {
+            cleaned
+        }
     }
 
     fun getUniqueDestinationFile(

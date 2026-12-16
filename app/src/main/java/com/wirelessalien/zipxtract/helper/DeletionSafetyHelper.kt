@@ -1,21 +1,142 @@
 package com.wirelessalien.zipxtract.helper
 
 import android.content.Context
+import android.os.Build
+import android.os.Environment
 import android.view.LayoutInflater
+import android.widget.Toast
 import androidx.core.view.WindowCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.BottomSheetConfirmDeleteBinding
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.ArrayDeque
 import java.util.Locale
 
 object DeletionSafetyHelper {
+
+    fun createProtectedPathChecker(context: Context?): (File) -> Boolean {
+        val exactRoots = LinkedHashSet<String>()
+        val subtrees = LinkedHashSet<String>()
+
+        fun addCanonical(target: MutableSet<String>, pathFile: File?) {
+            if (pathFile == null) return
+            try {
+                target.add(pathFile.canonicalPath)
+            } catch (_: Exception) {
+                target.add(pathFile.absolutePath)
+            }
+        }
+
+        exactRoots.add("/")
+        exactRoots.add("/storage")
+        exactRoots.add("/storage/emulated")
+        exactRoots.add("/storage/emulated/0")
+        exactRoots.add("/sdcard")
+        exactRoots.add("/mnt")
+        exactRoots.add("/system")
+        exactRoots.add("/data")
+
+        try {
+            val extDir = Environment.getExternalStorageDirectory()
+            if (extDir != null) {
+                addCanonical(exactRoots, extDir)
+                addCanonical(subtrees, File(extDir, "Android/data"))
+            }
+        } catch (_: Throwable) {
+        }
+
+        if (context != null) {
+            try {
+                val sdCardPath = StorageHelper.getSdCardPath(context)
+                if (!sdCardPath.isNullOrBlank()) {
+                    val sdFile = File(sdCardPath)
+                    addCanonical(exactRoots, sdFile)
+                    addCanonical(subtrees, File(sdFile, "Android/data"))
+                }
+            } catch (_: Throwable) {
+            }
+
+            try {
+                val dataDir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    context.dataDir
+                } else {
+                    context.filesDir.parentFile ?: context.filesDir
+                }
+                addCanonical(subtrees, dataDir)
+            } catch (_: Throwable) {
+            }
+        }
+
+        return { file -> isProtectedPath(file, exactRoots, subtrees) }
+    }
+
+    fun isProtectedPath(context: Context?, file: File): Boolean {
+        return createProtectedPathChecker(context)(file)
+    }
+
+    fun isProtectedPath(
+        file: File,
+        protectedExactRoots: Set<String>,
+        protectedSubtrees: Set<String>
+    ): Boolean {
+        val canonical = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            return true // fail closed
+        }
+        if (protectedExactRoots.contains(canonical)) {
+            return true
+        }
+        for (subtree in protectedSubtrees) {
+            if (canonical == subtree || canonical.startsWith(subtree + File.separator)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun calculateTotalSize(files: List<File>): Long {
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        for (file in files) {
+            stack.addLast(file)
+        }
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            if (FileUtils.isSymbolicLink(current)) {
+                continue
+            }
+            if (current.isFile) {
+                total += current.length()
+            } else if (current.isDirectory) {
+                current.listFiles()?.forEach { child ->
+                    stack.addLast(child)
+                }
+            }
+        }
+        return total
+    }
 
     fun showDeleteConfirmationSheet(
         context: Context,
         files: List<File>,
         onConfirmed: () -> Unit
     ) {
+        if (files.any { isProtectedPath(context, it) }) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.delete_protected_path_error),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
         val binding = BottomSheetConfirmDeleteBinding.inflate(LayoutInflater.from(context))
         val dialog = BottomSheetDialog(context)
         dialog.window?.let { window ->
@@ -26,15 +147,36 @@ object DeletionSafetyHelper {
         dialog.setContentView(binding.root)
 
         val count = files.size
-        val totalBytes = files.sumOf { if (it.isFile) it.length() else 0L }
-        val sizeString = bytesToString(totalBytes)
+        val initialBytes = files.sumOf { if (!FileUtils.isSymbolicLink(it) && it.isFile) it.length() else 0L }
         val countLabel = if (count == 1) context.getString(R.string.item) else context.getString(R.string.items)
 
+        fun updateSummary(bytes: Long) {
+            val sizeString = bytesToString(bytes)
+            binding.textDeleteSummary.text = if (count == 1 && files.isNotEmpty()) {
+                "${files[0].name} \u2022 $sizeString"
+            } else {
+                context.getString(R.string.selection_status_format, count, countLabel, sizeString)
+            }
+        }
+
         binding.textDeleteTitle.text = context.getString(R.string.delete_confirmation_title, count, countLabel)
-        binding.textDeleteSummary.text = if (count == 1 && files.isNotEmpty()) {
-            "${files[0].name} \u2022 $sizeString"
-        } else {
-            context.getString(R.string.selection_status_format, count, countLabel, sizeString)
+        updateSummary(initialBytes)
+
+        val hasDirectories = files.any { !FileUtils.isSymbolicLink(it) && it.isDirectory }
+        var sizeJob: Job? = null
+        if (hasDirectories) {
+            sizeJob = CoroutineScope(Dispatchers.IO).launch {
+                val recursiveBytes = calculateTotalSize(files)
+                withContext(Dispatchers.Main) {
+                    if (dialog.isShowing) {
+                        updateSummary(recursiveBytes)
+                    }
+                }
+            }
+        }
+
+        dialog.setOnDismissListener {
+            sizeJob?.cancel()
         }
 
         binding.btnCancelDelete.setOnClickListener {

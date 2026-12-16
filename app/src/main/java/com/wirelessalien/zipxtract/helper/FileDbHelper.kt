@@ -21,17 +21,28 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class FileDbHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+class FileDbHelper private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
     companion object {
         const val DATABASE_NAME = "FileOperations.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         const val TABLE_NAME = "file_operations"
         const val COLUMN_ID = "_id"
         const val COLUMN_JOB_ID = "job_id"
         const val COLUMN_FILE_PATH = "file_path"
         const val COLUMN_ITEM_NAME = "item_name"
+        const val INDEX_JOB_ID = "idx_file_operations_job_id"
+
+        @Volatile
+        private var instance: FileDbHelper? = null
+
+        fun getInstance(context: Context): FileDbHelper {
+            return instance ?: synchronized(this) {
+                instance ?: FileDbHelper(context.applicationContext).also { instance = it }
+            }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -42,11 +53,15 @@ class FileDbHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, 
                 "$COLUMN_ITEM_NAME TEXT" +
                 ")"
         db.execSQL(createTable)
+        db.execSQL("CREATE INDEX IF NOT EXISTS $INDEX_JOB_ID ON $TABLE_NAME ($COLUMN_JOB_ID)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COLUMN_ITEM_NAME TEXT")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS $INDEX_JOB_ID ON $TABLE_NAME ($COLUMN_JOB_ID)")
         }
     }
 }

@@ -408,4 +408,7 @@
     <string name="show_details">Show details</string>
     <string name="hide_details">Hide details</string>
     <string name="waiting_for_files">Preparing files…</string>
+    <string name="delete_protected_path_error">Cannot delete protected system or storage directory</string>
+    <string name="cannot_access_internal_path">Cannot access internal app directory</string>
+    <string name="fgs_start_not_allowed">Cannot start background task while app is in background</string>
 </resources>

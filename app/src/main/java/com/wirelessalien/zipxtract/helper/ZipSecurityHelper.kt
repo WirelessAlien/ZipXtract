@@ -22,6 +22,8 @@ import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.model.FileHeader
 import net.lingala.zip4j.model.UnzipParameters
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
 
 /**
  * Exception thrown when a ZIP archive exceeds configurable resource limits
@@ -98,12 +100,14 @@ object ZipSecurityHelper {
         }
 
         var totalUncompressedSize = 0L
+        var totalCompressedSize = 0L
 
         for (header in headers) {
             val normalizedName = header.fileName.replace('\\', '/')
             val destFile = File(destinationDir, normalizedName)
             val canonicalTarget = destFile.canonicalPath
-            if (!canonicalTarget.startsWith(safeDstPath) && canonicalTarget != canonicalDstPath) {
+            val isAtRoot = canonicalTarget == canonicalDstPath
+            if ((!isAtRoot && !canonicalTarget.startsWith(safeDstPath)) || (isAtRoot && !header.isDirectory)) {
                 throw ZipException("Zip Slip detected: ${header.fileName}")
             }
 
@@ -112,6 +116,9 @@ object ZipSecurityHelper {
             }
 
             if (!bypassLimits) {
+                if (header.compressedSize > 0) {
+                    totalCompressedSize += header.compressedSize
+                }
                 val entryUncompressedSize = header.uncompressedSize
                 if (entryUncompressedSize > 0) {
                     if (totalUncompressedSize > maxTotalUncompressedSize - entryUncompressedSize) {
@@ -132,6 +139,16 @@ object ZipSecurityHelper {
             }
         }
 
+        if (!bypassLimits && totalUncompressedSize >= RATIO_CHECK_MIN_UNCOMPRESSED_SIZE) {
+            if (totalCompressedSize <= 0L) {
+                throw ZipLimitExceededException("Suspicious archive-wide compression ratio detected (0 compressed bytes)")
+            }
+            val archiveRatio = totalUncompressedSize.toDouble() / totalCompressedSize.toDouble()
+            if (archiveRatio > maxCompressionRatio) {
+                throw ZipLimitExceededException("Suspicious archive-wide compression ratio detected (${archiveRatio.toInt()}:1)")
+            }
+        }
+
         if (!bypassLimits && availableBytes != null) {
             val maxAllowedForStorage = (availableBytes * 0.9).toLong()
             if (totalUncompressedSize > maxAllowedForStorage) {
@@ -149,11 +166,20 @@ object ZipSecurityHelper {
         destinationDir: File,
         maxTotalUncompressedSize: Long = DEFAULT_MAX_TOTAL_UNCOMPRESSED_SIZE,
         initialAvailableBytes: Long? = null,
-        bypassLimits: Boolean = false
+        bypassLimits: Boolean = false,
+        totalInputBytes: Long? = null,
+        maxCompressionRatio: Double = DEFAULT_MAX_COMPRESSION_RATIO
     ): String? {
         if (bypassLimits) return null
         if (bytesWritten > maxTotalUncompressedSize) {
             return "Extraction aborted: output exceeded maximum allowed size ($maxTotalUncompressedSize bytes)"
+        }
+        if (totalInputBytes != null && bytesWritten >= RATIO_CHECK_MIN_UNCOMPRESSED_SIZE) {
+            val effectiveInput = if (totalInputBytes > 0L) totalInputBytes else 1L
+            val ratio = bytesWritten.toDouble() / effectiveInput.toDouble()
+            if (ratio > maxCompressionRatio) {
+                return "Suspicious compression ratio detected (${ratio.toInt()}:1)"
+            }
         }
         val currentAvailable = getAvailableBytes(destinationDir)
         if (currentAvailable != null && currentAvailable < 10L * 1024 * 1024) {
@@ -261,5 +287,30 @@ class ExtractionGuard(
                 "Extraction aborted: device storage critically low"
             )
         }
+    }
+}
+
+/**
+ * Counting [FilterInputStream] that enforces [ExtractionGuard] byte limits as data is read.
+ */
+class GuardedInputStream(
+    delegate: InputStream,
+    private val guard: ExtractionGuard
+) : FilterInputStream(delegate) {
+
+    override fun read(): Int {
+        val b = super.read()
+        if (b != -1) {
+            guard.onBytesWritten(1)
+        }
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val n = super.read(b, off, len)
+        if (n > 0) {
+            guard.onBytesWritten(n)
+        }
+        return n
     }
 }
