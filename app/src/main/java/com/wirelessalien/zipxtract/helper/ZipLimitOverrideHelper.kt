@@ -50,7 +50,7 @@ object ZipLimitOverrideHelper {
                 ) ?: return@setPositiveButton
                 onRetryStarted()
                 val jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
-                val targetService = if (event.isMultipartZip) {
+                val targetService = event.targetServiceClass ?: if (event.isMultipartZip) {
                     ExtractMultipartZipService::class.java
                 } else {
                     ExtractArchiveService::class.java

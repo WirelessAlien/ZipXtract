@@ -49,7 +49,8 @@ sealed class AppEvent {
         val isMultipartZip: Boolean,
         val useAppNameDir: Boolean,
         val createSubfolder: Boolean = true,
-        override val taskId: Long? = null
+        override val taskId: Long? = null,
+        val targetServiceClass: Class<*>? = null
     ) : AppEvent()
     data class ArchiveProgress(val progress: Int, override val taskId: Long? = null) : AppEvent()
     data class ArchiveComplete(val dirPath: String?, override val taskId: Long? = null) : AppEvent()

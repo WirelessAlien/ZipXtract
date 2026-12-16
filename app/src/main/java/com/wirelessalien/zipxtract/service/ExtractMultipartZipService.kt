@@ -47,6 +47,7 @@ import com.wirelessalien.zipxtract.helper.ExtractionConflictAction
 import com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
 import com.wirelessalien.zipxtract.helper.ExtractionConflictDecision
 import com.wirelessalien.zipxtract.helper.ExtractionConflictState
+import com.wirelessalien.zipxtract.helper.ExtractionGuard
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -325,7 +326,8 @@ class ExtractMultipartZipService : Service() {
                     isSubfolderCreated = resolvedDest.isSubfolderCreated,
                     password = password,
                     session = session,
-                    protectedSourcePaths = protectedSourcePaths
+                    protectedSourcePaths = protectedSourcePaths,
+                    bypassZipLimits = bypassZipLimits
                 )
                 return
             }
@@ -572,8 +574,14 @@ class ExtractMultipartZipService : Service() {
         isSubfolderCreated: Boolean,
         password: String?,
         session: TrackedExtractionSession,
-        protectedSourcePaths: Set<String>
+        protectedSourcePaths: Set<String>,
+        bypassZipLimits: Boolean = false
     ): Boolean {
+        val guard = ExtractionGuard(
+            totalInputBytes = ZipSecurityHelper.computeInputSize(firstPartFile),
+            initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(extractDir),
+            bypassLimits = bypassZipLimits
+        )
         val inputDir = firstPartFile.absoluteFile.parentFile ?: File(".")
         val conflictState = ExtractionConflictState(
             createSubfolder = isSubfolderCreated,
@@ -596,18 +604,20 @@ class ExtractMultipartZipService : Service() {
 
         val archiveOpenVolumeCallback = ArchiveOpenMultipart7zCallback(inputDir)
         var inArchive: IInArchive? = null
+        var extractCallback: SevenZipExtractCallback? = null
         try {
             val inStream: IInStream = VolumedArchiveInStream(firstPartFile.name, archiveOpenVolumeCallback)
             inArchive = SevenZip.openInArchive(null, inStream, OpenCallback(password))
 
-            val extractCallback = SevenZipExtractCallback(
+            extractCallback = SevenZipExtractCallback(
                 inArchive = inArchive,
                 dstDir = extractDir,
                 password = password,
                 archiveName = firstPartFile.name,
                 session = session,
                 conflictState = conflictState,
-                protectedSourcePaths = protectedSourcePaths
+                protectedSourcePaths = protectedSourcePaths,
+                guard = guard
             )
             inArchive.extract(null, false, extractCallback)
 
@@ -625,6 +635,10 @@ class ExtractMultipartZipService : Service() {
             EventBus.emit(AppEvent.ExtractionComplete(extractDir.absolutePath, currentTaskId))
             return true
         } catch (e: SevenZipException) {
+            ZipSecurityHelper.findLimitExceeded(e)?.let {
+                session.discardOnFailure()
+                throw it
+            }
             session.discardOnFailure()
             if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -642,6 +656,7 @@ class ExtractMultipartZipService : Service() {
             }
             return false
         } finally {
+            extractCallback?.closeStream()
             try {
                 inArchive?.close()
             } catch (_: Exception) {
@@ -663,7 +678,8 @@ class ExtractMultipartZipService : Service() {
         private val archiveName: String,
         private val session: TrackedExtractionSession,
         private val conflictState: ExtractionConflictState,
-        private val protectedSourcePaths: Set<String>
+        private val protectedSourcePaths: Set<String>,
+        private val guard: ExtractionGuard? = null
     ) : IArchiveExtractCallback, ICryptoGetTextPassword {
         private var uos: BufferedOutputStream? = null
         private var totalSize: Long = 0L
@@ -725,6 +741,16 @@ class ExtractMultipartZipService : Service() {
             }
         }
 
+        fun closeStream() {
+            try {
+                uos?.flush()
+                uos?.close()
+            } catch (_: IOException) {
+            } finally {
+                uos = null
+            }
+        }
+
         private fun cleanupCurrentFile() {
             try {
                 val file = currentUnpackedFile
@@ -772,6 +798,7 @@ class ExtractMultipartZipService : Service() {
                 currentUnpackedFile = null
                 return ISequentialOutStream { data -> data.size }
             }
+            guard?.onEntryStarted()
             currentUnpackedFile = targetFile
 
             if (isDir) {
@@ -798,6 +825,7 @@ class ExtractMultipartZipService : Service() {
                     val out = uos ?: throw SevenZipException("OutputStream was not initialized for file: ${targetFile.path}")
                     try {
                         out.write(data)
+                        guard?.onBytesWritten(data.size)
                     } catch (e: IOException) {
                         currentItemFailed = true
                         hasError = true

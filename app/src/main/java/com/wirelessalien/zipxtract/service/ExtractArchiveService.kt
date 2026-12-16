@@ -50,6 +50,7 @@ import com.wirelessalien.zipxtract.helper.ExtractionConflictAction
 import com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
 import com.wirelessalien.zipxtract.helper.ExtractionConflictDecision
 import com.wirelessalien.zipxtract.helper.ExtractionConflictState
+import com.wirelessalien.zipxtract.helper.ExtractionGuard
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -378,14 +379,14 @@ class ExtractArchiveService : Service() {
         val file = File(filePath)
         when {
             file.extension.equals("zip", ignoreCase = true) -> {
-                if (tryExtractZipWithSevenZip(file, password, useAppNameDir, destinationPath, itemsToExtract, createSubfolder)) {
+                if (tryExtractZipWithSevenZip(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder)) {
                     return
                 }
                 extractZipArchive(file, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder)
                 return
             }
             file.extension.equals("tar", ignoreCase = true) -> {
-                extractTarArchive(file, useAppNameDir, destinationPath, createSubfolder)
+                extractTarArchive(file, password, useAppNameDir, destinationPath, bypassZipLimits, createSubfolder)
                 return
             }
         }
@@ -410,9 +411,10 @@ class ExtractArchiveService : Service() {
                 protectedSourcePaths = protectedSourcePaths
             )
             val conflictState = createConflictState(resolvedDest.isSubfolderCreated, protectedSourcePaths)
+            val guard = createExtractionGuard(file, destinationDir, bypassZipLimits)
             sevenZipFailure = null
 
-            var success = trySevenZip(file, destinationDir, password, itemsToExtract, session, conflictState, protectedSourcePaths)
+            var success = trySevenZip(file, destinationDir, password, itemsToExtract, session, conflictState, protectedSourcePaths, guard)
             if (success) {
                 if (useAppNameDir) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
@@ -421,7 +423,7 @@ class ExtractArchiveService : Service() {
             }
 
             session.discardOnFailure()
-            success = tryLibArchiveAndroid(file, destinationDir, itemsToExtract, session, conflictState)
+            success = tryLibArchiveAndroid(file, destinationDir, itemsToExtract, session, conflictState, guard)
             if (success) {
                 if (useAppNameDir) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
@@ -430,7 +432,7 @@ class ExtractArchiveService : Service() {
             }
 
             session.discardOnFailure()
-            success = tryApacheCommonsCompress(file, destinationDir, itemsToExtract, session, conflictState)
+            success = tryApacheCommonsCompress(file, destinationDir, itemsToExtract, session, conflictState, guard)
             if (success) {
                 if (useAppNameDir) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
@@ -450,6 +452,17 @@ class ExtractArchiveService : Service() {
                 FileUtils.deleteInternalFileIfNeeded(this, file)
             }
 
+        } catch (e: ZipLimitExceededException) {
+            session?.discardOnFailure()
+            emitLimitExceeded(
+                errorMessage = e.message ?: getString(R.string.general_error_msg),
+                file = file,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder
+            )
         } catch (e: kotlinx.coroutines.CancellationException) {
             session?.discardOnFailure()
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -467,6 +480,43 @@ class ExtractArchiveService : Service() {
         }
     }
 
+    private fun createExtractionGuard(
+        file: File,
+        destinationDir: File,
+        bypassZipLimits: Boolean
+    ): ExtractionGuard {
+        return ExtractionGuard(
+            totalInputBytes = ZipSecurityHelper.computeInputSize(file),
+            initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(destinationDir),
+            bypassLimits = bypassZipLimits
+        )
+    }
+
+    private fun emitLimitExceeded(
+        errorMessage: String,
+        file: File,
+        password: String?,
+        destinationPath: String?,
+        itemsToExtract: ArrayList<String>?,
+        useAppNameDir: Boolean,
+        createSubfolder: Boolean
+    ) {
+        val event = AppEvent.ExtractionLimitExceeded(
+            errorMessage = errorMessage,
+            filePath = file.absolutePath,
+            password = password,
+            destinationPath = destinationPath,
+            itemsToExtract = itemsToExtract,
+            isMultipartZip = false,
+            useAppNameDir = useAppNameDir,
+            createSubfolder = createSubfolder,
+            taskId = currentTaskId,
+            targetServiceClass = ExtractArchiveService::class.java
+        )
+        showLimitExceededNotification(event)
+        EventBus.emit(event)
+    }
+
     private fun trySevenZip(
         file: File,
         destinationDir: File,
@@ -474,24 +524,26 @@ class ExtractArchiveService : Service() {
         itemsToExtract: ArrayList<String>?,
         session: TrackedExtractionSession,
         conflictState: ExtractionConflictState,
-        protectedSourcePaths: Set<String>
+        protectedSourcePaths: Set<String>,
+        guard: ExtractionGuard? = null
     ): Boolean {
         var inStream: RandomAccessFileInStream? = null
         try {
             inStream = RandomAccessFileInStream(RandomAccessFile(file, "r"))
             val inArchive = SevenZip.openInArchive(archiveFormat, inStream, OpenCallback(password))
 
+            val extractCallback = ExtractCallback(
+                inArchive,
+                destinationDir,
+                password,
+                file.name,
+                session,
+                conflictState,
+                protectedSourcePaths,
+                guard
+            )
+
             try {
-                val extractCallback = ExtractCallback(
-                    inArchive,
-                    destinationDir,
-                    password,
-                    file.name,
-                    session,
-                    conflictState,
-                    protectedSourcePaths
-                )
-                
                 if (!itemsToExtract.isNullOrEmpty()) {
                     val itemsSet = itemsToExtract.map { it.removeSuffix("/") }.toSet()
                     val indices = mutableListOf<Int>()
@@ -522,6 +574,8 @@ class ExtractArchiveService : Service() {
                     return true
                 }
             } catch (e: SevenZipException) {
+                extractCallback.closeStream()
+                ZipSecurityHelper.findLimitExceeded(e)?.let { throw it }
                 if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                     throw CancellationException("Cancelled")
                 }
@@ -533,8 +587,11 @@ class ExtractArchiveService : Service() {
                 e.printStackTrace()
                 return false
             } finally {
+                extractCallback.closeStream()
                 inArchive.close()
             }
+        } catch (e: ZipLimitExceededException) {
+            throw e
         } catch (e: FatalExtractionException) {
             throw e
         } catch (e: CancellationException) {
@@ -568,7 +625,8 @@ class ExtractArchiveService : Service() {
         destinationDir: File,
         itemsToExtract: ArrayList<String>? = null,
         session: TrackedExtractionSession,
-        conflictState: ExtractionConflictState
+        conflictState: ExtractionConflictState,
+        guard: ExtractionGuard? = null
     ): Boolean {
         try {
             val totalBytes = file.length()
@@ -690,6 +748,7 @@ class ExtractArchiveService : Service() {
                                 entry = Archive.readNextHeader(archive)
                                 continue
                             }
+                            guard?.onEntryStarted()
 
                             val lastModifiedTime = if (ArchiveEntry.mtimeIsSet(entry)) {
                                 ArchiveEntry.mtime(entry) * 1000
@@ -715,6 +774,7 @@ class ExtractArchiveService : Service() {
                                         readBuffer.flip()
                                         readBuffer.get(writeBuffer, 0, bytesRead)
                                         outputStream.write(writeBuffer, 0, bytesRead)
+                                        guard?.onBytesWritten(bytesRead)
                                     }
                                 }
                                 outputFile.setLastModified(lastModifiedTime)
@@ -731,7 +791,9 @@ class ExtractArchiveService : Service() {
                         
                         return true
                     } catch (e: Exception) {
-                        if (e is CancellationException) {
+                        if (e is ZipLimitExceededException) {
+                            throw e
+                        } else if (e is CancellationException) {
                             throw e
                         } else if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                             throw CancellationException("Cancelled")
@@ -747,6 +809,8 @@ class ExtractArchiveService : Service() {
                     }
                 }
             }
+        } catch (e: ZipLimitExceededException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -760,7 +824,8 @@ class ExtractArchiveService : Service() {
         destinationDir: File,
         itemsToExtract: ArrayList<String>? = null,
         session: TrackedExtractionSession,
-        conflictState: ExtractionConflictState
+        conflictState: ExtractionConflictState,
+        guard: ExtractionGuard? = null
     ): Boolean {
         try {
             BufferedInputStream(FileInputStream(file)).use { bis ->
@@ -793,6 +858,7 @@ class ExtractArchiveService : Service() {
                             entry = input.nextEntry
                             continue
                         }
+                        guard?.onEntryStarted()
 
                         if (entry.isDirectory) {
                             val lastModified = if (entry.lastModifiedDate.time > 0) entry.lastModifiedDate.time else System.currentTimeMillis()
@@ -809,6 +875,7 @@ class ExtractArchiveService : Service() {
                                         throw CancellationException("Cancelled")
                                     }
                                     output.write(buffer, 0, n)
+                                    guard?.onBytesWritten(n)
                                 }
                             }
                             if (entry.lastModifiedDate.time > 0) {
@@ -827,6 +894,8 @@ class ExtractArchiveService : Service() {
                     return true
                 }
             }
+        } catch (e: ZipLimitExceededException) {
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -848,8 +917,10 @@ class ExtractArchiveService : Service() {
 
     private suspend fun extractTarArchive(
         file: File,
+        password: String?,
         useAppNameDir: Boolean,
         destinationPath: String?,
+        bypassZipLimits: Boolean = false,
         createSubfolder: Boolean = true
     ) {
         val parentDir = resolveParentDir(file, useAppNameDir, destinationPath)
@@ -870,6 +941,7 @@ class ExtractArchiveService : Service() {
             protectedSourcePaths = protectedSourcePaths
         )
         val conflictState = createConflictState(resolvedDest.isSubfolderCreated, protectedSourcePaths)
+        val guard = createExtractionGuard(file, destinationDir, bypassZipLimits)
 
         try {
             val totalBytes = file.length()
@@ -894,6 +966,7 @@ class ExtractArchiveService : Service() {
                         entry = tarInput.nextEntry
                         continue
                     }
+                    guard.onEntryStarted()
 
                     if (entry.isDirectory) {
                         val lastModified = if (entry.modTime.time > 0) entry.modTime.time else System.currentTimeMillis()
@@ -910,6 +983,7 @@ class ExtractArchiveService : Service() {
                                     throw ExtractionCancelledException()
                                 }
                                 output.write(buffer, 0, n)
+                                guard.onBytesWritten(n)
                                 bytesRead += n
                                 val progress = if (totalBytes > 0) (bytesRead * 100 / totalBytes).toInt() else 0
                                 if (progress > lastProgress) {
@@ -929,6 +1003,17 @@ class ExtractArchiveService : Service() {
             scanForNewFiles(destinationDir)
             showCompletionNotification(destinationDir)
             EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
+        } catch (e: ZipLimitExceededException) {
+            session.discardOnFailure()
+            emitLimitExceeded(
+                errorMessage = e.message ?: getString(R.string.general_error_msg),
+                file = file,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = null,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder
+            )
         } catch (e: ExtractionCancelledException) {
             session.discardOnFailure()
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -943,9 +1028,21 @@ class ExtractArchiveService : Service() {
             e.printStackTrace()
             try {
                 session.discardOnFailure()
-                if (tryLibArchiveAndroid(file, destinationDir, null, session, conflictState)) return
+                if (tryLibArchiveAndroid(file, destinationDir, null, session, conflictState, guard)) return
                 session.discardOnFailure()
-                if (tryApacheCommonsCompress(file, destinationDir, null, session, conflictState)) return
+                if (tryApacheCommonsCompress(file, destinationDir, null, session, conflictState, guard)) return
+            } catch (e: ZipLimitExceededException) {
+                session.discardOnFailure()
+                emitLimitExceeded(
+                    errorMessage = e.message ?: getString(R.string.general_error_msg),
+                    file = file,
+                    password = password,
+                    destinationPath = destinationPath,
+                    itemsToExtract = null,
+                    useAppNameDir = useAppNameDir,
+                    createSubfolder = createSubfolder
+                )
+                return
             } catch (c: CancellationException) {
                 session.discardOnFailure()
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -965,6 +1062,7 @@ class ExtractArchiveService : Service() {
         useAppNameDir: Boolean,
         destinationPath: String?,
         itemsToExtract: ArrayList<String>?,
+        bypassZipLimits: Boolean = false,
         createSubfolder: Boolean = true
     ): Boolean {
         var session: TrackedExtractionSession? = null
@@ -987,9 +1085,10 @@ class ExtractArchiveService : Service() {
                 protectedSourcePaths = protectedSourcePaths
             )
             val conflictState = createConflictState(resolvedDest.isSubfolderCreated, protectedSourcePaths)
+            val guard = createExtractionGuard(file, destinationDir, bypassZipLimits)
             sevenZipFailure = null
 
-            val success = trySevenZip(file, destinationDir, password, itemsToExtract, session, conflictState, protectedSourcePaths)
+            val success = trySevenZip(file, destinationDir, password, itemsToExtract, session, conflictState, protectedSourcePaths, guard)
             if (success) {
                 if (useAppNameDir) {
                     FileUtils.deleteInternalFileIfNeeded(this, file)
@@ -998,6 +1097,18 @@ class ExtractArchiveService : Service() {
             }
             session.discardOnFailure()
             return false
+        } catch (e: ZipLimitExceededException) {
+            session?.discardOnFailure()
+            emitLimitExceeded(
+                errorMessage = e.message ?: getString(R.string.general_error_msg),
+                file = file,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder
+            )
+            return true
         } catch (e: kotlinx.coroutines.CancellationException) {
             session?.discardOnFailure()
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -1284,6 +1395,17 @@ class ExtractArchiveService : Service() {
             session?.discardOnFailure()
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
+        } catch (e: ZipLimitExceededException) {
+            session?.discardOnFailure()
+            emitLimitExceeded(
+                errorMessage = e.message ?: getString(R.string.general_error_msg),
+                file = file,
+                password = password,
+                destinationPath = destinationPath,
+                itemsToExtract = itemsToExtract,
+                useAppNameDir = useAppNameDir,
+                createSubfolder = createSubfolder
+            )
         } catch (e: kotlinx.coroutines.CancellationException) {
             session?.discardOnFailure()
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -1384,7 +1506,8 @@ class ExtractArchiveService : Service() {
         private val archiveName: String,
         private val session: TrackedExtractionSession,
         private val conflictState: ExtractionConflictState,
-        private val protectedSourcePaths: Set<String>
+        private val protectedSourcePaths: Set<String>,
+        private val guard: ExtractionGuard? = null
     ) : IArchiveExtractCallback, ICryptoGetTextPassword {
         private var uos: BufferedOutputStream? = null
         private var totalSize: Long = 0
@@ -1470,6 +1593,16 @@ class ExtractArchiveService : Service() {
             }
         }
 
+        fun closeStream() {
+            try {
+                uos?.flush()
+                uos?.close()
+            } catch (_: IOException) {
+            } finally {
+                uos = null
+            }
+        }
+
         private fun cleanupCurrentFile() {
             try {
                 val file = currentUnpackedFile
@@ -1518,6 +1651,7 @@ class ExtractArchiveService : Service() {
                 this.currentUnpackedFile = null
                 return ISequentialOutStream { data -> data.size }
             }
+            guard?.onEntryStarted()
             this.currentUnpackedFile = targetFile
 
             if (isDir) {
@@ -1544,6 +1678,7 @@ class ExtractArchiveService : Service() {
                     val out = uos ?: throw SevenZipException("OutputStream was not initialized for file: ${targetFile.path}")
                     try {
                         out.write(data)
+                        guard?.onBytesWritten(data.size)
                     } catch (e: IOException) {
                         currentItemFailed = true
                         hasError = true

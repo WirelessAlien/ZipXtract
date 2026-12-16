@@ -47,11 +47,14 @@ import com.wirelessalien.zipxtract.helper.ExtractionConflictAction
 import com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
 import com.wirelessalien.zipxtract.helper.ExtractionConflictDecision
 import com.wirelessalien.zipxtract.helper.ExtractionConflictState
+import com.wirelessalien.zipxtract.helper.ExtractionGuard
 import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
+import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
+import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,15 +130,17 @@ class ExtractMultipart7zService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+        val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
         val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
+        val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
         val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
         progressReporter.reset()
         this.password = password?.toCharArray()
 
-        if (jobId.isNullOrEmpty()) {
+        if (jobId.isNullOrEmpty() && directFilePath.isNullOrEmpty()) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -150,15 +155,23 @@ class ExtractMultipart7zService : Service() {
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:ExtractMultipart7zWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
-                val filesToExtract = fileOperationsDao.getFileForJob(jobId)
+                val filesToExtract = if (!jobId.isNullOrEmpty()) {
+                    fileOperationsDao.getFileForJob(jobId)
+                } else {
+                    directFilePath
+                }
                 if (filesToExtract?.isEmpty() == true) {
-                    fileOperationsDao.deleteFilesForJob(jobId)
+                    if (!jobId.isNullOrEmpty()) {
+                        fileOperationsDao.deleteFilesForJob(jobId)
+                    }
                     return@launch
                 }
 
                 val modifiedFilePath = getModifiedFilePath(filesToExtract ?: "")
-                extractArchive(modifiedFilePath, destinationPath, createSubfolder)
-                fileOperationsDao.deleteFilesForJob(jobId)
+                extractArchive(modifiedFilePath, destinationPath, bypassZipLimits, createSubfolder)
+                if (!jobId.isNullOrEmpty()) {
+                    fileOperationsDao.deleteFilesForJob(jobId)
+                }
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
                 stopSelf(startId)
@@ -210,7 +223,7 @@ class ExtractMultipart7zService : Service() {
         return builder.build()
     }
 
-    private fun extractArchive(filePath: String, destinationPath: String?, createSubfolder: Boolean = true) {
+    private fun extractArchive(filePath: String, destinationPath: String?, bypassZipLimits: Boolean = false, createSubfolder: Boolean = true) {
 
         if (filePath.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
@@ -281,20 +294,26 @@ class ExtractMultipart7zService : Service() {
             }
         }
         try {
+            val guard = ExtractionGuard(
+                totalInputBytes = ZipSecurityHelper.computeInputSize(file),
+                initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(destinationDir),
+                bypassLimits = bypassZipLimits
+            )
             val archiveOpenVolumeCallback = ArchiveOpenMultipart7zCallback(inputDir)
             val inStream: IInStream = VolumedArchiveInStream(file.name, archiveOpenVolumeCallback)
             // The open callback supplies the password, needed when file names (headers) are encrypted.
             val inArchive: IInArchive = SevenZip.openInArchive(archiveFormat, inStream, OpenCallback())
 
+            val extractCallback = ExtractCallback(
+                inArchive,
+                destinationDir,
+                file.name,
+                session,
+                conflictState,
+                protectedSourcePaths,
+                guard
+            )
             try {
-                val extractCallback = ExtractCallback(
-                    inArchive,
-                    destinationDir,
-                    file.name,
-                    session,
-                    conflictState,
-                    protectedSourcePaths
-                )
                 inArchive.extract(null, false, extractCallback)
 
                 if (extractCallback.hasError) {
@@ -307,8 +326,26 @@ class ExtractMultipart7zService : Service() {
                     EventBus.emit(AppEvent.ExtractionComplete(destinationDir.path, currentTaskId))
                 }
             } catch (e: SevenZipException) {
+                extractCallback.closeStream()
                 session.discardOnFailure()
-                if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
+                val limitError = ZipSecurityHelper.findLimitExceeded(e)
+                if (limitError != null) {
+                    val errorMessage = limitError.message ?: getString(R.string.general_error_msg)
+                    val event = AppEvent.ExtractionLimitExceeded(
+                        errorMessage = errorMessage,
+                        filePath = filePath,
+                        password = password?.let { String(it) },
+                        destinationPath = destinationPath,
+                        itemsToExtract = null,
+                        isMultipartZip = false,
+                        useAppNameDir = false,
+                        createSubfolder = createSubfolder,
+                        taskId = currentTaskId,
+                        targetServiceClass = ExtractMultipart7zService::class.java
+                    )
+                    showLimitExceededNotification(event)
+                    EventBus.emit(event)
+                } else if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                     EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 } else if (ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD) {
                     showErrorNotification(getString(R.string.wrong_password))
@@ -322,6 +359,7 @@ class ExtractMultipart7zService : Service() {
                     EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
                 }
             } finally {
+                extractCallback.closeStream()
                 inArchive.close()
                 archiveOpenVolumeCallback.close()
             }
@@ -358,7 +396,8 @@ class ExtractMultipart7zService : Service() {
         private val archiveName: String,
         private val session: TrackedExtractionSession,
         private val conflictState: ExtractionConflictState,
-        private val protectedSourcePaths: Set<String>
+        private val protectedSourcePaths: Set<String>,
+        private val guard: ExtractionGuard? = null
     ) : IArchiveExtractCallback, ICryptoGetTextPassword {
         private var uos: BufferedOutputStream? = null
         private var totalSize: Long = 0
@@ -447,6 +486,16 @@ class ExtractMultipart7zService : Service() {
             }
         }
 
+        fun closeStream() {
+            try {
+                uos?.flush()
+                uos?.close()
+            } catch (_: IOException) {
+            } finally {
+                uos = null
+            }
+        }
+
         private fun cleanupCurrentFile() {
             try {
                 val file = currentUnpackedFile
@@ -495,6 +544,7 @@ class ExtractMultipart7zService : Service() {
                 this.currentUnpackedFile = null
                 return ISequentialOutStream { data -> data.size }
             }
+            guard?.onEntryStarted()
             this.currentUnpackedFile = targetFile
 
             if (isDir) {
@@ -521,6 +571,7 @@ class ExtractMultipart7zService : Service() {
                     val out = uos ?: throw SevenZipException("OutputStream was not initialized for file: ${targetFile.path}")
                     try {
                         out.write(data)
+                        guard?.onBytesWritten(data.size)
                     } catch (e: IOException) {
                         currentItemFailed = true
                         hasError = true
@@ -579,6 +630,35 @@ class ExtractMultipart7zService : Service() {
 
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.notify(NOTIFICATION_ID + 1, notification)
+    }
+
+    private fun showLimitExceededNotification(event: AppEvent.ExtractionLimitExceeded) {
+        stopForegroundService()
+        val retryIntent = Intent(this, ExtractMultipart7zService::class.java).apply {
+            putExtra(ServiceConstants.EXTRA_FILE_PATH, event.filePath)
+            putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
+            putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
+            putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
+            putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val retryPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, 105, retryIntent, flags)
+        } else {
+            PendingIntent.getService(this, 105, retryIntent, flags)
+        }
+
+        val notification = NotificationCompat.Builder(this, EXTRACTION_NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(getString(R.string.zip_limit_exceeded_title))
+            .setContentText(event.errorMessage)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(event.errorMessage))
+            .setSmallIcon(R.drawable.ic_notification_icon)
+            .setAutoCancel(true)
+            .addAction(0, getString(R.string.extract_anyway), retryPendingIntent)
+            .build()
+
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.notify(NOTIFICATION_ID + 2, notification)
     }
 
     private fun showErrorNotification(error: String) {

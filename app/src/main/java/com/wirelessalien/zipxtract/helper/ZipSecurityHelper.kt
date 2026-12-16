@@ -37,7 +37,7 @@ class ZipLimitExceededException(message: String) : ZipException(message)
 object ZipSecurityHelper {
 
     const val DEFAULT_MAX_ENTRY_COUNT = 50_000
-    const val DEFAULT_MAX_TOTAL_UNCOMPRESSED_SIZE = 10L * 1024 * 1024 * 1024 // 10 GB
+    const val DEFAULT_MAX_TOTAL_UNCOMPRESSED_SIZE = 50L * 1024 * 1024 * 1024 // 50 GB
     const val DEFAULT_MAX_COMPRESSION_RATIO = 100.0
     const val RATIO_CHECK_MIN_UNCOMPRESSED_SIZE = 10L * 1024 * 1024 // 10 MB
 
@@ -181,5 +181,87 @@ object ZipSecurityHelper {
             return "Extraction aborted: output exceeded available storage"
         }
         return null
+    }
+
+    /**
+     * Computes total compressed input size on disk for single or multipart archives.
+     */
+    fun computeInputSize(file: File): Long {
+        val volumes = MultipartArchiveHelper.resolveAllVolumeFiles(file)
+        return if (volumes.isEmpty()) file.length() else volumes.sumOf { it.length() }
+    }
+
+    /**
+     * Unwraps a [Throwable] cause chain to find a [ZipLimitExceededException], if any.
+     */
+    fun findLimitExceeded(t: Throwable?): ZipLimitExceededException? {
+        var cur = t
+        val seen = HashSet<Throwable>()
+        while (cur != null && seen.add(cur)) {
+            if (cur is ZipLimitExceededException) return cur
+            cur = cur.cause
+        }
+        return null
+    }
+}
+
+/**
+ * Lightweight universal runtime extraction guard that enforces entry count,
+ * uncompressed size, dynamic compression ratio (vs. input archive size),
+ * and available storage bounds across all archive extraction engines.
+ */
+class ExtractionGuard(
+    private val totalInputBytes: Long,
+    private val initialAvailableBytes: Long?,
+    private val bypassLimits: Boolean = false,
+    private val maxEntryCount: Int = ZipSecurityHelper.DEFAULT_MAX_ENTRY_COUNT,
+    private val maxTotalUncompressedSize: Long = ZipSecurityHelper.DEFAULT_MAX_TOTAL_UNCOMPRESSED_SIZE,
+    private val maxCompressionRatio: Double = ZipSecurityHelper.DEFAULT_MAX_COMPRESSION_RATIO,
+    private val ratioCheckMinBytes: Long = ZipSecurityHelper.RATIO_CHECK_MIN_UNCOMPRESSED_SIZE,
+    private val checkIntervalBytes: Long = 4L * 1024 * 1024
+) {
+    var entryCount: Int = 0
+        private set
+    var bytesWritten: Long = 0L
+        private set
+    private var nextCheckBytes: Long = checkIntervalBytes
+
+    fun onEntryStarted() {
+        if (bypassLimits) return
+        entryCount++
+        if (entryCount > maxEntryCount) {
+            throw ZipLimitExceededException(
+                "Archive exceeds maximum allowed entry count ($entryCount > $maxEntryCount)"
+            )
+        }
+    }
+
+    fun onBytesWritten(count: Int) {
+        if (bypassLimits || count <= 0) return
+        bytesWritten += count
+        if (bytesWritten < nextCheckBytes) return
+        nextCheckBytes = bytesWritten + checkIntervalBytes
+        checkLimits()
+    }
+
+    private fun checkLimits() {
+        if (bytesWritten > maxTotalUncompressedSize) {
+            throw ZipLimitExceededException(
+                "Extraction aborted: output exceeded maximum allowed size ($maxTotalUncompressedSize bytes)"
+            )
+        }
+        if (initialAvailableBytes != null && bytesWritten > (initialAvailableBytes * 0.9).toLong()) {
+            throw ZipLimitExceededException(
+                "Insufficient storage space: extracted $bytesWritten bytes, available $initialAvailableBytes bytes"
+            )
+        }
+        if (bytesWritten >= ratioCheckMinBytes && totalInputBytes > 0L) {
+            val ratio = bytesWritten.toDouble() / totalInputBytes.toDouble()
+            if (ratio > maxCompressionRatio) {
+                throw ZipLimitExceededException(
+                    "Suspicious compression ratio detected (${ratio.toInt()}:1)"
+                )
+            }
+        }
     }
 }
