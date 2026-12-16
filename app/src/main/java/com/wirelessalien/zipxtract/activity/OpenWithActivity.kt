@@ -395,7 +395,6 @@ class OpenWithActivity : AppCompatActivity() {
 
         if (supportedExtensions.any { fileExtension.endsWith(it) }) {
             startExtractionCsService(filePath, destinationPath, useAppNameDir)
-            finish()
         } else if (file.extension.equals("tar", ignoreCase = true)) {
             startExtractionService(filePath, null, destinationPath, useAppNameDir)
         } else {
@@ -722,7 +721,12 @@ class OpenWithActivity : AppCompatActivity() {
             com.wirelessalien.zipxtract.helper.TaskType.EXTRACTION,
             File(file).name,
             destinationPath
-        )
+        ) ?: run {
+            if (!isFinishing && !isDestroyed) {
+                finish()
+            }
+            return
+        }
         val appContext = applicationContext
         lifecycleScope.launch {
             var jobId: String? = null
@@ -738,7 +742,7 @@ class OpenWithActivity : AppCompatActivity() {
                     }
                     putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
                     putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
-                    if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
+                    putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
                     if (!destinationPath.isNullOrBlank()) {
                         putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
                     }
@@ -758,9 +762,7 @@ class OpenWithActivity : AppCompatActivity() {
                             }
                         }
                     }
-                    if (taskId != null) {
-                        com.wirelessalien.zipxtract.helper.OngoingTaskManager.clearTask()
-                    }
+                    com.wirelessalien.zipxtract.helper.OngoingTaskManager.clearTask(taskId)
                 }
                 if (!isFinishing && !isDestroyed) {
                     finish()

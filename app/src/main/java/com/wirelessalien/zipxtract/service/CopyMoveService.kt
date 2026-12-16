@@ -39,6 +39,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -123,14 +126,18 @@ class CopyMoveService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         serviceScope.coroutineContext.cancelChildren()
-        stopForegroundService()
-        stopSelf(startId)
+        synchronized(stopLock) {
+            stopForegroundService()
+            stopSelf(startId)
+        }
     }
 
-    private fun copyMoveFiles(filePairs: List<Pair<String, String?>>, destinationPath: String, isCopyAction: Boolean) {
+    private suspend fun copyMoveFiles(filePairs: List<Pair<String, String?>>, destinationPath: String, isCopyAction: Boolean) {
+        val coroutineCtx = currentCoroutineContext()
         val files = filePairs.map { (path, destName) -> File(path) to destName }
         var totalFilesCount = 0
         for ((file, _) in files) {
+            coroutineCtx.ensureActive()
             totalFilesCount += FileUtils.countTotalFiles(file)
         }
 
@@ -143,6 +150,7 @@ class CopyMoveService : Service() {
         }
 
         for ((file, customName) in files) {
+            coroutineCtx.ensureActive()
             val targetName = customName ?: file.name
             val destinationFile = File(destinationPath, targetName)
             if (FileUtils.isSelfOrSubdirectory(file, destinationFile)) {
@@ -157,7 +165,8 @@ class CopyMoveService : Service() {
                     progressCallback = progressCallback,
                     scanCallback = { dest ->
                         pathsToScan.add(dest.absolutePath)
-                    }
+                    },
+                    isCancelled = { !coroutineCtx.isActive }
                 )
             } else {
                 FileUtils.smartMove(
@@ -168,7 +177,8 @@ class CopyMoveService : Service() {
                     scanCallback = { src, dest ->
                         pathsToScan.add(src.absolutePath)
                         pathsToScan.add(dest.absolutePath)
-                    }
+                    },
+                    isCancelled = { !coroutineCtx.isActive }
                 )
             }
         }

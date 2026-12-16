@@ -17,8 +17,13 @@
 
 package com.wirelessalien.zipxtract.helper
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.ServiceConstants
@@ -26,6 +31,7 @@ import com.wirelessalien.zipxtract.service.ExtractArchiveService
 import com.wirelessalien.zipxtract.service.ExtractMultipartZipService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -52,11 +58,16 @@ object ZipLimitOverrideHelper {
                     event.destinationPath
                 ) ?: return@setPositiveButton
                 val appContext = context.applicationContext
-                CoroutineScope(Dispatchers.IO).launch {
+                val lifecycleOwner = context.findLifecycleOwner()
+                val hostActivity = context.findActivity()
+                val launchScope = lifecycleOwner?.lifecycleScope ?: CoroutineScope(Dispatchers.IO)
+                launchScope.launch {
                     var jobId: String? = null
                     var started = false
                     try {
-                        jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
+                        jobId = withContext(Dispatchers.IO) {
+                            fileOperationsDao.addFilesForJob(listOf(event.filePath))
+                        }
                         val targetService = event.targetServiceClass ?: if (event.isMultipartZip) {
                             ExtractMultipartZipService::class.java
                         } else {
@@ -76,7 +87,9 @@ object ZipLimitOverrideHelper {
                         }
                         withContext(Dispatchers.Main) {
                             started = ServiceStartHelper.startForegroundServiceSafely(appContext, intent)
-                            if (started) {
+                            val hostAlive = (lifecycleOwner == null || lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) &&
+                                (hostActivity == null || (!hostActivity.isFinishing && !hostActivity.isDestroyed))
+                            if (started && hostAlive) {
                                 onRetryStarted()
                             }
                         }
@@ -84,17 +97,31 @@ object ZipLimitOverrideHelper {
                         if (!started) {
                             val failedJobId = jobId
                             if (failedJobId != null) {
-                                try {
-                                    fileOperationsDao.deleteFilesForJob(failedJobId)
-                                } catch (_: Exception) {
+                                withContext(Dispatchers.IO + NonCancellable) {
+                                    try {
+                                        fileOperationsDao.deleteFilesForJob(failedJobId)
+                                    } catch (_: Exception) {
+                                    }
                                 }
                             }
-                            OngoingTaskManager.clearTask()
+                            OngoingTaskManager.clearTask(taskId)
                         }
                     }
                 }
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    private tailrec fun Context.findLifecycleOwner(): LifecycleOwner? = when (this) {
+        is LifecycleOwner -> this
+        is ContextWrapper -> baseContext.findLifecycleOwner()
+        else -> null
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 }

@@ -69,6 +69,8 @@ class Update7zService : Service() {
     }
 
     private var updateJob: Job? = null
+    @Volatile
+    private var latestStartId = -1
     private lateinit var notificationManager: NotificationManager
     private lateinit var notificationBuilder: NotificationCompat.Builder
     private var totalSize: Long = 0
@@ -84,21 +86,32 @@ class Update7zService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (updateJob?.isActive != true) {
-            lastProgress = -1
-            notificationBuilder = createNotificationBuilder()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(NOTIFICATION_ID, notificationBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(NOTIFICATION_ID, notificationBuilder.build())
+        latestStartId = startId
+        if (updateJob?.isActive == true) {
+            val rejectedAddJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
+            val rejectedRemoveJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID)
+            if (rejectedAddJobId != null || rejectedRemoveJobId != null) {
+                serviceScope.launch {
+                    try {
+                        rejectedAddJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
+                        rejectedRemoveJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
+                    } catch (_: Exception) {
+                    }
+                }
             }
+            return START_NOT_STICKY
+        }
+        lastProgress = -1
+        notificationBuilder = createNotificationBuilder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, notificationBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notificationBuilder.build())
         }
 
         val archivePath = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_PATH) ?: run {
-            if (updateJob?.isActive != true) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
-            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(latestStartId)
             return START_NOT_STICKY
         }
         val itemsToAddJobId = intent.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
@@ -122,7 +135,7 @@ class Update7zService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopSelf(startId)
+                stopSelf(latestStartId)
             }
         }
         return START_NOT_STICKY

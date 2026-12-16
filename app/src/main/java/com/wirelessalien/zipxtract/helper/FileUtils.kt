@@ -161,8 +161,10 @@ object FileUtils {
         destination: File,
         overwrite: Boolean = false,
         progressCallback: (Int) -> Unit,
-        scanCallback: ((File, File) -> Unit)? = null
+        scanCallback: ((File, File) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false }
     ): Boolean {
+        if (isCancelled()) return false
         if (overwrite && (destination.exists() || isSymbolicLink(destination))) {
             deleteRecursivelySafe(destination)
         }
@@ -180,7 +182,7 @@ object FileUtils {
         }
 
         // Fallback to copy + delete
-        return moveRecursively(source, destination, progressCallback, scanCallback)
+        return moveRecursively(source, destination, progressCallback, scanCallback, isCancelled)
     }
 
     /**
@@ -191,8 +193,10 @@ object FileUtils {
         destination: File,
         overwrite: Boolean = false,
         progressCallback: (Int) -> Unit,
-        scanCallback: ((File) -> Unit)? = null
+        scanCallback: ((File) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false }
     ): Boolean {
+        if (isCancelled()) return false
         if (overwrite && (destination.exists() || isSymbolicLink(destination))) {
             deleteRecursivelySafe(destination)
         }
@@ -206,8 +210,9 @@ object FileUtils {
             }
             var success = true
             source.listFiles()?.forEach { child ->
+                if (isCancelled()) return false
                 val destChild = File(destination, child.name)
-                if (!copyRecursively(child, destChild, false, progressCallback, scanCallback)) {
+                if (!copyRecursively(child, destChild, false, progressCallback, scanCallback, isCancelled)) {
                     success = false
                 }
             }
@@ -253,8 +258,10 @@ object FileUtils {
         source: File,
         destination: File,
         progressCallback: (Int) -> Unit,
-        scanCallback: ((File, File) -> Unit)?
+        scanCallback: ((File, File) -> Unit)?,
+        isCancelled: () -> Boolean = { false }
     ): Boolean {
+        if (isCancelled()) return false
         if (isSymbolicLink(source)) {
             return false
         }
@@ -264,8 +271,9 @@ object FileUtils {
             }
             var success = true
             source.listFiles()?.forEach { child ->
+                if (isCancelled()) return false
                 val destChild = File(destination, child.name)
-                if (!moveRecursively(child, destChild, progressCallback, scanCallback)) {
+                if (!moveRecursively(child, destChild, progressCallback, scanCallback, isCancelled)) {
                     success = false
                 }
             }

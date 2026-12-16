@@ -78,6 +78,8 @@ class CompressCsArchiveService : Service() {
 
     private var compressionJob: Job? = null
     private var currentTaskId: Long? = null
+    @Volatile
+    private var latestStartId = -1
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -107,22 +109,31 @@ class CompressCsArchiveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (compressionJob?.isActive != true) {
-            startForegroundCompat()
+        latestStartId = startId
+        if (compressionJob?.isActive == true) {
+            val rejectedJobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+            if (rejectedJobId != null) {
+                serviceScope.launch {
+                    try {
+                        fileOperationsDao.deleteFilesForJob(rejectedJobId)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return START_NOT_STICKY
         }
+        startForegroundCompat()
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val compressionFormat = intent?.getStringExtra(ServiceConstants.EXTRA_COMPRESSION_FORMAT)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
-        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null || compressionFormat == null) {
-            if (compressionJob?.isActive != true) {
-                stopForegroundService()
-                stopSelf(startId)
-            }
+            stopForegroundService()
+            stopSelf(latestStartId)
             return START_NOT_STICKY
         }
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         compressionJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -149,7 +160,7 @@ class CompressCsArchiveService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopSelf(startId)
+                stopSelf(latestStartId)
             }
         }
 

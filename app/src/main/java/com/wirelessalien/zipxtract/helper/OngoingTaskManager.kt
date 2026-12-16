@@ -162,6 +162,13 @@ object OngoingTaskManager {
         _currentTask.value = null
     }
 
+    @Synchronized
+    fun clearTask(taskId: Long?) {
+        if (taskId != null && _currentTask.value?.id == taskId) {
+            _currentTask.value = null
+        }
+    }
+
     val isTaskRunning: Boolean
         get() = _currentTask.value?.status == TaskStatus.RUNNING
 

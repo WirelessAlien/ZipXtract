@@ -75,6 +75,8 @@ class ArchiveZipService : Service() {
     private var archiveJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
     private var currentTaskId: Long? = null
+    @Volatile
+    private var latestStartId = -1
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -105,14 +107,23 @@ class ArchiveZipService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (archiveJob?.isActive != true) {
-            startForegroundCompat()
-        }
-        val rawArchiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
-            if (archiveJob?.isActive != true) {
-                stopForegroundService()
-                stopSelf(startId)
+        latestStartId = startId
+        if (archiveJob?.isActive == true) {
+            val rejectedJobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+            if (rejectedJobId != null) {
+                serviceScope.launch {
+                    try {
+                        fileOperationsDao.deleteFilesForJob(rejectedJobId)
+                    } catch (_: Exception) {
+                    }
+                }
             }
+            return START_NOT_STICKY
+        }
+        startForegroundCompat()
+        val rawArchiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
+            stopForegroundService()
+            stopSelf(latestStartId)
             return START_NOT_STICKY
         }
         val archiveName = FileUtils.sanitizeArchiveName(rawArchiveName)
@@ -150,16 +161,14 @@ class ArchiveZipService : Service() {
         val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val taskIdExtra = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L)
-        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null) {
-            sendErrorBroadcast(getString(R.string.general_error_msg))
-            if (archiveJob?.isActive != true) {
-                stopForegroundService()
-                stopSelf(startId)
-            }
+            EventBus.emit(AppEvent.ArchiveError(getString(R.string.general_error_msg), taskIdExtra.takeIf { it > 0L }))
+            stopForegroundService()
+            stopSelf(latestStartId)
             return START_NOT_STICKY
         }
+        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
 
         archiveJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -174,7 +183,7 @@ class ArchiveZipService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopSelf(startId)
+                stopSelf(latestStartId)
             }
         }
         return START_NOT_STICKY

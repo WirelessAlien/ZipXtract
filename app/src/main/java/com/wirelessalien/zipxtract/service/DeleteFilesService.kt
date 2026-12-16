@@ -38,8 +38,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicInteger
@@ -97,6 +100,7 @@ class DeleteFilesService : Service() {
                 val filesToDelete = fileOperationsDao.getFilesForJob(safeJobId).map { File(it) }
                 deleteFiles(filesToDelete)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 e.printStackTrace()
             } finally {
                 try {
@@ -120,11 +124,14 @@ class DeleteFilesService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         serviceScope.coroutineContext.cancelChildren()
-        stopForegroundService()
-        stopSelf(startId)
+        synchronized(stopLock) {
+            stopForegroundService()
+            stopSelf(startId)
+        }
     }
 
-    private fun deleteFiles(files: List<File>) {
+    private suspend fun deleteFiles(files: List<File>) {
+        val coroutineCtx = currentCoroutineContext()
         val isProtected = DeletionSafetyHelper.createProtectedPathChecker(this)
         val safeRoots = files.filter { file ->
             if (isProtected(file)) {
@@ -139,6 +146,7 @@ class DeleteFilesService : Service() {
         val countStack = ArrayDeque<File>()
         safeRoots.forEach { countStack.addLast(it) }
         while (countStack.isNotEmpty()) {
+            coroutineCtx.ensureActive()
             val current = countStack.removeLast()
             if (isProtected(current)) continue
             totalFilesCount++
@@ -160,6 +168,7 @@ class DeleteFilesService : Service() {
             traverseStack.addLast(safeRoots[i] to false)
         }
         while (traverseStack.isNotEmpty()) {
+            coroutineCtx.ensureActive()
             val (currentFile, visited) = traverseStack.removeLast()
             if (isProtected(currentFile)) {
                 android.util.Log.w("DeleteFilesService", "Refusing to delete protected path: ${currentFile.absolutePath}")

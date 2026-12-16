@@ -86,8 +86,28 @@ object DeletionSafetyHelper {
         protectedExactRoots: Set<String>,
         protectedSubtrees: Set<String>
     ): Boolean {
-        // Symlinks are unlinked directly without descending, so do not resolve their targets.
+        // Symlinks are unlinked directly without descending, so check their own lexical path rather than their target.
         if (FileUtils.isSymbolicLink(file)) {
+            val normalizedAbs = file.absoluteFile.normalize().path
+            if (matchesProtectedPath(normalizedAbs, protectedExactRoots, protectedSubtrees)) {
+                return true
+            }
+            val parent = file.parentFile
+            if (parent != null) {
+                val parentCanonical = try {
+                    parent.canonicalPath
+                } catch (_: Exception) {
+                    return true // fail closed
+                }
+                val lexicalPath = if (parentCanonical == File.separator) {
+                    File.separator + file.name
+                } else {
+                    parentCanonical + File.separator + file.name
+                }
+                if (matchesProtectedPath(lexicalPath, protectedExactRoots, protectedSubtrees)) {
+                    return true
+                }
+            }
             return false
         }
         val canonical = try {
@@ -95,11 +115,19 @@ object DeletionSafetyHelper {
         } catch (_: Exception) {
             return true // fail closed
         }
-        if (protectedExactRoots.contains(canonical)) {
+        return matchesProtectedPath(canonical, protectedExactRoots, protectedSubtrees)
+    }
+
+    private fun matchesProtectedPath(
+        path: String,
+        protectedExactRoots: Set<String>,
+        protectedSubtrees: Set<String>
+    ): Boolean {
+        if (protectedExactRoots.contains(path)) {
             return true
         }
         for (subtree in protectedSubtrees) {
-            if (canonical == subtree || canonical.startsWith(subtree + File.separator)) {
+            if (path == subtree || path.startsWith(subtree + File.separator)) {
                 return true
             }
         }
