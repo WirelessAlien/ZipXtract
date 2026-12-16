@@ -713,7 +713,7 @@ class OpenWithActivity : AppCompatActivity() {
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
             putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
             if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
@@ -761,7 +761,7 @@ class OpenWithActivity : AppCompatActivity() {
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractRarService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
             putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
             if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
@@ -864,7 +864,7 @@ class OpenWithActivity : AppCompatActivity() {
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractMultipartZipService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
             putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
             if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
@@ -889,7 +889,7 @@ class OpenWithActivity : AppCompatActivity() {
         val jobId = fileOperationsDao.addFilesForJob(listOf(file))
         val intent = Intent(this, ExtractMultipart7zService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+            putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
             putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)
             if (taskId != null) putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)

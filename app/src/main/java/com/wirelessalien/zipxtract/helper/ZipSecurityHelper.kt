@@ -117,12 +117,10 @@ object ZipSecurityHelper {
 
         for (header in headers) {
             val normalizedName = header.fileName.replace('\\', '/')
-            if (!isLexicallySafeRelativePath(normalizedName)) {
-                val destFile = File(destinationDir, normalizedName)
-                val canonicalTarget = destFile.canonicalPath
-                if (!canonicalTarget.startsWith(safeDstPath) && canonicalTarget != canonicalDstPath) {
-                    throw ZipException("Zip Slip detected: ${header.fileName}")
-                }
+            val destFile = File(destinationDir, normalizedName)
+            val canonicalTarget = destFile.canonicalPath
+            if (!canonicalTarget.startsWith(safeDstPath) && canonicalTarget != canonicalDstPath) {
+                throw ZipException("Zip Slip detected: ${header.fileName}")
             }
 
             if (isSymbolicLink(header)) {
@@ -218,13 +216,16 @@ class ExtractionGuard(
     private val maxTotalUncompressedSize: Long = ZipSecurityHelper.DEFAULT_MAX_TOTAL_UNCOMPRESSED_SIZE,
     private val maxCompressionRatio: Double = ZipSecurityHelper.DEFAULT_MAX_COMPRESSION_RATIO,
     private val ratioCheckMinBytes: Long = ZipSecurityHelper.RATIO_CHECK_MIN_UNCOMPRESSED_SIZE,
-    private val checkIntervalBytes: Long = 4L * 1024 * 1024
+    private val checkIntervalBytes: Long = 4L * 1024 * 1024,
+    private val destinationDir: File? = null
 ) {
     var entryCount: Int = 0
         private set
     var bytesWritten: Long = 0L
         private set
-    private var nextCheckBytes: Long = checkIntervalBytes
+    private val effectiveCheckInterval: Long =
+        minOf(checkIntervalBytes, maxTotalUncompressedSize.coerceAtLeast(1L)).coerceAtLeast(1L)
+    private var nextCheckBytes: Long = effectiveCheckInterval
 
     fun onEntryStarted() {
         if (bypassLimits) return
@@ -239,12 +240,14 @@ class ExtractionGuard(
     fun onBytesWritten(count: Int) {
         if (bypassLimits || count <= 0) return
         bytesWritten += count
-        if (bytesWritten < nextCheckBytes) return
-        nextCheckBytes = bytesWritten + checkIntervalBytes
-        checkLimits()
+        checkImmediateLimits()
+        if (bytesWritten >= nextCheckBytes) {
+            nextCheckBytes = bytesWritten + effectiveCheckInterval
+            checkLiveStorage()
+        }
     }
 
-    private fun checkLimits() {
+    private fun checkImmediateLimits() {
         if (bytesWritten > maxTotalUncompressedSize) {
             throw ZipLimitExceededException(
                 "Extraction aborted: output exceeded maximum allowed size ($maxTotalUncompressedSize bytes)"
@@ -255,13 +258,24 @@ class ExtractionGuard(
                 "Insufficient storage space: extracted $bytesWritten bytes, available $initialAvailableBytes bytes"
             )
         }
-        if (bytesWritten >= ratioCheckMinBytes && totalInputBytes > 0L) {
-            val ratio = bytesWritten.toDouble() / totalInputBytes.toDouble()
+        if (bytesWritten >= ratioCheckMinBytes) {
+            val effectiveInputBytes = if (totalInputBytes > 0L) totalInputBytes else 1L
+            val ratio = bytesWritten.toDouble() / effectiveInputBytes.toDouble()
             if (ratio > maxCompressionRatio) {
                 throw ZipLimitExceededException(
                     "Suspicious compression ratio detected (${ratio.toInt()}:1)"
                 )
             }
+        }
+    }
+
+    private fun checkLiveStorage() {
+        val dir = destinationDir ?: return
+        val currentAvailable = ZipSecurityHelper.getAvailableBytes(dir)
+        if (currentAvailable != null && currentAvailable < 10L * 1024 * 1024) {
+            throw ZipLimitExceededException(
+                "Extraction aborted: device storage critically low"
+            )
         }
     }
 }

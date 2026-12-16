@@ -20,7 +20,7 @@
 
     <Preference
         android:key="key_get_premium"
-        android:title="@string/get_premium"
+        android:title="@string/support_development"
         android:icon="@drawable/ic_loyalty"
         android:summary="@string/get_premium_summary"/>
 

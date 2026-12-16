@@ -1091,6 +1091,13 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         }
     }
 
+    override fun onDestroyView() {
+        super.onDestroyView()
+        if (::eProgressDialogController.isInitialized) {
+            eProgressDialogController.dismiss()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         coroutineScope.cancel()

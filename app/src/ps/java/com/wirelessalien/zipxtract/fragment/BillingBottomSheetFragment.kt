@@ -96,9 +96,8 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
             binding.btnContinueFree.isEnabled = false
             val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
             preferences.edit { putBoolean(PREF_USER_IS_FREE_USER, true) }
-            onPurchaseSuccess?.invoke()
             parentFragmentManager.setFragmentResult(REQUEST_KEY, Bundle().apply {
-                putBoolean(RESULT_KEY, true)
+                putBoolean(RESULT_KEY, false)
             })
             dismissAllowingStateLoss()
         }
@@ -114,31 +113,31 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
     }
 
     private fun setupBillingHelper() {
-        billingHelper = BillingHelper(requireContext(), lifecycleScope) { status, errorMessage ->
-            if (_binding != null) {
-                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
-                    when (status) {
-                        is PurchaseStatus.Purchased -> handleValidPurchase()
-                        is PurchaseStatus.Pending -> {
-                            binding.description.text = getString(R.string.payment_pending)
-                            binding.btnPay.isEnabled = false
-                        }
-                        is PurchaseStatus.Error -> handleError(errorMessage)
-                        is PurchaseStatus.NotPurchased -> {
-                            if (errorMessage != null) {
-                                if (errorMessage == getString(R.string.purchase_canceled)) {
-                                    Toast.makeText(
-                                        requireContext(),
-                                        R.string.purchase_canceled,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                } else {
-                                    Toast.makeText(
-                                        requireContext(),
-                                        getString(R.string.error2, errorMessage),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+        billingHelper = BillingHelper(requireContext().applicationContext, viewLifecycleOwner.lifecycleScope) { status, errorMessage ->
+            lifecycleScope.launch(Dispatchers.Main) {
+                val safeBinding = _binding ?: return@launch
+                if (!isAdded) return@launch
+                when (status) {
+                    is PurchaseStatus.Purchased -> handleValidPurchase()
+                    is PurchaseStatus.Pending -> {
+                        safeBinding.description.text = getString(R.string.payment_pending)
+                        safeBinding.btnPay.isEnabled = false
+                    }
+                    is PurchaseStatus.Error -> handleError(errorMessage)
+                    is PurchaseStatus.NotPurchased -> {
+                        if (errorMessage != null) {
+                            if (errorMessage == getString(R.string.purchase_canceled)) {
+                                Toast.makeText(
+                                    requireContext(),
+                                    R.string.purchase_canceled,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    requireContext(),
+                                    getString(R.string.error2, errorMessage),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
                     }
@@ -159,24 +158,30 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
     }
 
     private fun handleCheckPurchaseResult(status: PurchaseStatus) {
-        if (_binding != null) {
-            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
-                binding.billingProgressBar.visibility = View.GONE
-                when (status) {
-                    is PurchaseStatus.Purchased -> handleValidPurchase()
-                    is PurchaseStatus.Pending -> {
-                        binding.description.text = getString(R.string.payment_pending)
-                        binding.btnPay.isEnabled = false
+        lifecycleScope.launch(Dispatchers.Main) {
+            val safeBinding = _binding ?: return@launch
+            if (!isAdded) return@launch
+            safeBinding.billingProgressBar.visibility = View.GONE
+            when (status) {
+                is PurchaseStatus.Purchased -> handleValidPurchase()
+                is PurchaseStatus.Pending -> {
+                    safeBinding.description.text = getString(R.string.payment_pending)
+                    safeBinding.btnPay.isEnabled = false
+                    billingHelper.queryProducts { products ->
+                        lifecycleScope.launch(Dispatchers.Main) {
+                            if (_binding == null || !isAdded) return@launch
+                            productDetailsList = products
+                            updateUIForProducts(products, isPending = true)
+                        }
                     }
-                    is PurchaseStatus.Error -> handleError(null)
-                    is PurchaseStatus.NotPurchased -> {
-                        billingHelper.queryProducts { products ->
-                            if (_binding != null) {
-                                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
-                                    productDetailsList = products
-                                    updateUIForProducts(products)
-                                }
-                            }
+                }
+                is PurchaseStatus.Error -> handleError(null)
+                is PurchaseStatus.NotPurchased -> {
+                    billingHelper.queryProducts { products ->
+                        lifecycleScope.launch(Dispatchers.Main) {
+                            if (_binding == null || !isAdded) return@launch
+                            productDetailsList = products
+                            updateUIForProducts(products)
                         }
                     }
                 }
@@ -184,7 +189,7 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
         }
     }
 
-    private fun updateUIForProducts(products: List<ProductDetails>) {
+    private fun updateUIForProducts(products: List<ProductDetails>, isPending: Boolean = false) {
         val chips = listOf(binding.chipTier1, binding.chipTier2, binding.chipTier3)
         chips.forEachIndexed { index, chip ->
             val product = products.getOrNull(index)
@@ -204,6 +209,9 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
             chips[defaultIndex].isChecked = true
             selectedProduct = products[defaultIndex]
             updatePayButton()
+            if (isPending) {
+                binding.btnPay.isEnabled = false
+            }
         } else {
             selectedProduct = null
             binding.btnPay.isEnabled = false
@@ -223,27 +231,26 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
     }
 
     private fun handleValidPurchase() {
-        if (_binding != null) {
-            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
-                val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-                preferences.edit { putBoolean(PREF_USER_HAS_ACTIVE_PURCHASE, true) }
+        lifecycleScope.launch(Dispatchers.Main) {
+            if (_binding == null || !isAdded) return@launch
+            val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+            preferences.edit { putBoolean(PREF_USER_HAS_ACTIVE_PURCHASE, true) }
 
-                Toast.makeText(
-                    requireContext(),
-                    R.string.thank_you_for_your_support,
-                    Toast.LENGTH_LONG
-                ).show()
-                onPurchaseSuccess?.invoke()
-                parentFragmentManager.setFragmentResult(REQUEST_KEY, Bundle().apply {
-                    putBoolean(RESULT_KEY, true)
-                })
-                dismissAllowingStateLoss()
-            }
+            Toast.makeText(
+                requireContext(),
+                R.string.thank_you_for_your_support,
+                Toast.LENGTH_LONG
+            ).show()
+            onPurchaseSuccess?.invoke()
+            parentFragmentManager.setFragmentResult(REQUEST_KEY, Bundle().apply {
+                putBoolean(RESULT_KEY, true)
+            })
+            dismissAllowingStateLoss()
         }
     }
 
     private fun handleError(errorMessage: String?) {
-        val message = errorMessage ?: getString(R.string.error_loading_data)
+        val message = errorMessage?.takeIf { it.isNotBlank() } ?: getString(R.string.error_loading_data)
         Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
         binding.btnRefresh.visibility = View.VISIBLE
     }

@@ -285,6 +285,11 @@ class MainActivity : AppCompatActivity() {
         handleIntent()
     }
 
+    override fun onResume() {
+        super.onResume()
+        com.wirelessalien.zipxtract.helper.ExtractionConflictBridge.showPendingConflictDialogs(this)
+    }
+
     private fun setupSearchView() {
         binding.searchView.setupWithSearchBar(null)
 

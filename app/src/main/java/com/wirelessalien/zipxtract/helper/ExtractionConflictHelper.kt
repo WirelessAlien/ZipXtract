@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.helper
 
+import android.app.Activity
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -24,6 +25,8 @@ import android.content.Intent
 import android.view.LayoutInflater
 import android.view.View
 import androidx.core.app.NotificationCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.activity.MainActivity
@@ -60,6 +63,10 @@ class ExtractionConflictRequest(
     private val presented = AtomicBoolean(false)
 
     fun tryMarkPresented(): Boolean = presented.compareAndSet(false, true)
+
+    fun markDismissed() {
+        presented.set(false)
+    }
 }
 
 object ExtractionConflictBridge {
@@ -151,7 +158,18 @@ object ExtractionConflictBridge {
         notificationManager.cancel((taskId and 0x7FFFFFFF).toInt() + CONFLICT_NOTIFICATION_OFFSET)
     }
 
+    fun showPendingConflictDialogs(context: Context) {
+        for (request in pendingRequests.values) {
+            if (!request.deferred.isCompleted) {
+                showConflictDialog(context, request)
+                break
+            }
+        }
+    }
+
     fun showConflictDialog(context: Context, request: ExtractionConflictRequest) {
+        if (request.deferred.isCompleted) return
+        if (context is Activity && (context.isFinishing || context.isDestroyed)) return
         if (!request.tryMarkPresented()) return
         val binding = DialogFileConflictBinding.inflate(LayoutInflater.from(context))
         val targetName = File(request.targetPath).name.ifEmpty { request.entryName }
@@ -179,6 +197,19 @@ object ExtractionConflictBridge {
             .create()
 
         var resolved = false
+        val lifecycleOwner = context as? LifecycleOwner
+        val lifecycleObserver = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                resolved = true
+                if (dialog.isShowing) {
+                    dialog.dismiss()
+                }
+                request.markDismissed()
+                owner.lifecycle.removeObserver(this)
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(lifecycleObserver)
+
         fun finishWith(action: ExtractionConflictAction) {
             if (resolved) return
             resolved = true
@@ -200,6 +231,10 @@ object ExtractionConflictBridge {
                 resolved = true
                 request.deferred.complete(ExtractionConflictDecision(ExtractionConflictAction.CANCEL))
             }
+        }
+        dialog.setOnDismissListener {
+            lifecycleOwner?.lifecycle?.removeObserver(lifecycleObserver)
+            request.markDismissed()
         }
 
         dialog.show()
@@ -387,7 +422,12 @@ class ExtractionConflictState(
         }
 
         val isProtected = MultipartArchiveHelper.isProtectedSourceFile(initialTarget, protectedSourcePaths)
-        val decision = decideAction(entryName, initialTarget, isDirectory = false, isProtectedSource = isProtected)
+        val decision = decideAction(
+            entryName,
+            initialTarget,
+            isDirectory = initialTarget.isDirectory,
+            isProtectedSource = isProtected
+        )
 
         return when (decision) {
             ExtractionConflictAction.CANCEL -> throw ExtractionCancelledException()
@@ -398,11 +438,8 @@ class ExtractionConflictState(
                     return null
                 }
                 if (initialTarget.exists()) {
-                    if (initialTarget.isDirectory) {
-                        if (!deleteDirectoryIfSafe(initialTarget)) return null
-                    } else {
-                        if (!initialTarget.delete()) return null
-                    }
+                    // File.delete() removes files or empty directories without recursively wiping user data
+                    if (!initialTarget.delete()) return null
                 }
                 if (!session.ensureParentDirs(initialTarget.parentFile)) return null
                 initialTarget
@@ -461,20 +498,34 @@ class ExtractionConflictState(
     }
 
     private fun applyFolderMappings(normalizedRel: String): String? {
-        val segments = normalizedRel.split('/')
-        var prefix = ""
-        for (i in 0 until segments.size - 1) {
-            prefix = if (prefix.isEmpty()) segments[i] else "$prefix/${segments[i]}"
-            if (folderActionCache[prefix] == ExtractionConflictAction.SKIP) {
-                return null
+        var current = normalizedRel
+        val seen = HashSet<String>()
+        while (seen.add(current)) {
+            val segments = current.split('/')
+            var prefix = ""
+            var remappedPath: String? = null
+            for (i in segments.indices) {
+                prefix = if (prefix.isEmpty()) segments[i] else "$prefix/${segments[i]}"
+                if (i < segments.size - 1 && folderActionCache[prefix] == ExtractionConflictAction.SKIP) {
+                    return null
+                }
+                val remapped = folderRemap[prefix]
+                if (remapped != null) {
+                    remappedPath = if (i == segments.size - 1) {
+                        remapped
+                    } else {
+                        val rest = segments.subList(i + 1, segments.size).joinToString("/")
+                        "$remapped/$rest"
+                    }
+                    break
+                }
             }
-            val remapped = folderRemap[prefix]
-            if (remapped != null) {
-                val rest = segments.subList(i + 1, segments.size).joinToString("/")
-                return "$remapped/$rest"
+            if (remappedPath == null) {
+                return current
             }
+            current = remappedPath
         }
-        return normalizedRel
+        return current
     }
 
     private fun resolveSafeChild(
@@ -483,20 +534,18 @@ class ExtractionConflictState(
         relativePath: String
     ): File? {
         val candidate = File(destinationDir, relativePath)
-        val isSimpleRelative = !relativePath.startsWith("/") &&
-            !relativePath.contains("..") &&
-            relativePath.indexOf('\u0000') < 0 &&
-            !(relativePath.length >= 2 && relativePath[1] == ':')
-        if (isSimpleRelative) {
-            return candidate
-        }
         val candidateCanonical = try {
             candidate.canonicalPath
         } catch (_: Exception) {
             return null
         }
+        val safePrefix = if (destinationCanonical.endsWith(File.separator)) {
+            destinationCanonical
+        } else {
+            destinationCanonical + File.separator
+        }
         if (candidateCanonical != destinationCanonical &&
-            !candidateCanonical.startsWith(destinationCanonical + File.separator)
+            !candidateCanonical.startsWith(safePrefix)
         ) {
             throw SecurityException("Zip Slip vulnerability detected: $relativePath")
         }

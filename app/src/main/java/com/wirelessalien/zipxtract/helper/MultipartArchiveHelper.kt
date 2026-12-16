@@ -80,13 +80,14 @@ object MultipartArchiveHelper {
      * matching existing siblings case-insensitively to preserve on-disk filename casing.
      */
     fun resolveFirstZipVolume(file: File): File {
+        val parentDir = file.absoluteFile.parentFile
         val fileName = file.name
         val zipNumMatch = Regex("^(.*?)(\\.zip\\.)\\d{3}$", RegexOption.IGNORE_CASE).find(fileName)
         if (zipNumMatch != null) {
             val baseName = zipNumMatch.groupValues[1]
             val extPart = zipNumMatch.groupValues[2]
-            return findExistingSiblingCaseInsensitive(file.parentFile, "$baseName.zip.001")
-                ?: File(file.parentFile, "$baseName${extPart}001")
+            return findExistingSiblingCaseInsensitive(parentDir, "$baseName.zip.001")
+                ?: File(parentDir, "$baseName${extPart}001")
         }
 
         val zPartMatch = Regex("^(.*)\\.(z)\\d{2}$", RegexOption.IGNORE_CASE).find(fileName)
@@ -94,8 +95,8 @@ object MultipartArchiveHelper {
             val baseName = zPartMatch.groupValues[1]
             val zChar = zPartMatch.groupValues[2]
             val fallbackExt = if (zChar == "Z") ".ZIP" else ".zip"
-            return findExistingSiblingCaseInsensitive(file.parentFile, "$baseName.zip")
-                ?: File(file.parentFile, "$baseName$fallbackExt")
+            return findExistingSiblingCaseInsensitive(parentDir, "$baseName.zip")
+                ?: File(parentDir, "$baseName$fallbackExt")
         }
 
         return file
@@ -106,13 +107,14 @@ object MultipartArchiveHelper {
      * matching existing siblings case-insensitively to preserve on-disk filename casing.
      */
     fun resolveFirst7zVolume(file: File): File {
+        val parentDir = file.absoluteFile.parentFile
         val fileName = file.name
         val match = Regex("^(.*?)(\\.7z\\.)\\d{3}$", RegexOption.IGNORE_CASE).find(fileName)
         if (match != null) {
             val baseName = match.groupValues[1]
             val extPart = match.groupValues[2]
-            return findExistingSiblingCaseInsensitive(file.parentFile, "$baseName.7z.001")
-                ?: File(file.parentFile, "$baseName${extPart}001")
+            return findExistingSiblingCaseInsensitive(parentDir, "$baseName.7z.001")
+                ?: File(parentDir, "$baseName${extPart}001")
         }
         return file
     }
@@ -122,33 +124,34 @@ object MultipartArchiveHelper {
      * `.rar`/`.r00`, or `.001`), matching existing siblings case-insensitively to preserve on-disk casing.
      */
     fun resolveFirstRarVolume(file: File): File {
+        val parentDir = file.absoluteFile.parentFile
         val fileName = file.name
         val rarPartMatch = Regex("^(.*)\\.part\\d+\\.rar$", RegexOption.IGNORE_CASE).find(fileName)
         if (rarPartMatch != null) {
             val baseName = rarPartMatch.groupValues[1]
             return findExistingSiblingCaseInsensitive(
-                file.parentFile,
+                parentDir,
                 "$baseName.part001.rar",
                 "$baseName.part01.rar",
                 "$baseName.part1.rar"
-            ) ?: File(file.parentFile, "$baseName.part1.rar")
+            ) ?: File(parentDir, "$baseName.part1.rar")
         }
 
         val rPartMatch = Regex("^(.*)\\.r\\d{2}$", RegexOption.IGNORE_CASE).find(fileName)
         if (rPartMatch != null) {
             val baseName = rPartMatch.groupValues[1]
             return findExistingSiblingCaseInsensitive(
-                file.parentFile,
+                parentDir,
                 "$baseName.rar",
                 "$baseName.r00"
-            ) ?: File(file.parentFile, "$baseName.r00")
+            ) ?: File(parentDir, "$baseName.r00")
         }
 
         val numPartMatch = Regex("^(.*)\\.\\d{3}$", RegexOption.IGNORE_CASE).find(fileName)
         if (numPartMatch != null) {
             val baseName = numPartMatch.groupValues[1]
-            return findExistingSiblingCaseInsensitive(file.parentFile, "$baseName.001")
-                ?: File(file.parentFile, "$baseName.001")
+            return findExistingSiblingCaseInsensitive(parentDir, "$baseName.001")
+                ?: File(parentDir, "$baseName.001")
         }
 
         return file
@@ -161,7 +164,7 @@ object MultipartArchiveHelper {
     fun resolveAllVolumeFiles(file: File): Set<File> {
         val result = LinkedHashSet<File>()
         result.add(canonicalOrAbsoluteFile(file))
-        val parentDir = file.parentFile ?: return result
+        val parentDir = file.absoluteFile.parentFile ?: return result
         if (!parentDir.isDirectory) return result
         val siblings = parentDir.listFiles() ?: return result
 

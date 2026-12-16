@@ -20,6 +20,7 @@ package com.wirelessalien.zipxtract.helper
 import android.app.Activity
 import android.content.Context
 import androidx.core.content.edit
+import androidx.preference.PreferenceManager
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -44,7 +45,9 @@ class BillingHelper(
     private val onPurchaseFinished: (PurchaseStatus, String?) -> Unit
 ) : PurchasesUpdatedListener {
 
+    private val appContext = context.applicationContext
     private lateinit var billingClient: BillingClient
+    @Volatile
     private var isConnected = false
 
     companion object {
@@ -62,6 +65,7 @@ class BillingHelper(
         private const val KEY_HAS_PURCHASE = "has_purchase"
         private const val KEY_LAST_CHECK_TIME = "last_check_time"
         private const val CACHE_VALIDITY_MILLIS = 12 * 60 * 60 * 1000L // 12 hours
+        private const val PREF_USER_HAS_ACTIVE_PURCHASE = "user_has_active_purchase"
     }
 
     init {
@@ -69,7 +73,7 @@ class BillingHelper(
     }
 
     private fun setupBillingClient() {
-        billingClient = BillingClient.newBuilder(context)
+        billingClient = BillingClient.newBuilder(appContext)
             .setListener(this)
             .enablePendingPurchases(
                 PendingPurchasesParams.newBuilder().enableOneTimeProducts().build()
@@ -103,15 +107,18 @@ class BillingHelper(
     }
 
     private fun savePurchaseStatus(hasPurchase: Boolean) {
-        val prefs = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        val prefs = appContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
         prefs.edit {
             putBoolean(KEY_HAS_PURCHASE, hasPurchase)
             putLong(KEY_LAST_CHECK_TIME, System.currentTimeMillis())
         }
+        PreferenceManager.getDefaultSharedPreferences(appContext).edit {
+            putBoolean(PREF_USER_HAS_ACTIVE_PURCHASE, hasPurchase)
+        }
     }
 
     private fun checkLocalPurchaseStatus(): PurchaseStatus {
-        val prefs = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        val prefs = appContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
         val hasPurchase = prefs.getBoolean(KEY_HAS_PURCHASE, false)
         val lastCheckTime = prefs.getLong(KEY_LAST_CHECK_TIME, 0)
 
@@ -126,7 +133,7 @@ class BillingHelper(
     }
 
     fun queryProducts(onProductsLoaded: (List<ProductDetails>) -> Unit) {
-        if (!isConnected) {
+        if (!isConnected && !billingClient.isReady) {
             onProductsLoaded(emptyList())
             return
         }
@@ -155,7 +162,7 @@ class BillingHelper(
     }
 
     fun checkPurchases(onResult: (PurchaseStatus) -> Unit) {
-        if (!isConnected) {
+        if (!isConnected && !billingClient.isReady) {
             startConnection { success ->
                 if (success) {
                     checkPurchases(onResult)
@@ -201,9 +208,13 @@ class BillingHelper(
             }
 
             if (purchasedProductId != null) {
-                handlePurchaseAcknowledging(purchaseToAcknowledge) {
-                    savePurchaseStatus(true)
-                    onResult(PurchaseStatus.Purchased(purchasedProductId))
+                handlePurchaseAcknowledging(purchaseToAcknowledge) { acknowledged ->
+                    if (acknowledged) {
+                        savePurchaseStatus(true)
+                        onResult(PurchaseStatus.Purchased(purchasedProductId))
+                    } else {
+                        onResult(PurchaseStatus.Error)
+                    }
                 }
             } else if (isPending) {
                 onResult(PurchaseStatus.Pending)
@@ -225,37 +236,57 @@ class BillingHelper(
             .setProductDetailsParamsList(productDetailsParamsList)
             .build()
 
-        billingClient.launchBillingFlow(activity, billingFlowParams)
+        val result = billingClient.launchBillingFlow(activity, billingFlowParams)
+        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+            onPurchaseFinished(PurchaseStatus.Error, result.debugMessage.ifBlank { null })
+        }
     }
 
     override fun onPurchasesUpdated(
         billingResult: BillingResult,
         purchases: MutableList<Purchase>?
     ) {
-        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && purchases != null) {
-            var anyPending = false
-            for (purchase in purchases) {
-                if (purchase.purchaseState == Purchase.PurchaseState.PENDING) {
-                    anyPending = true
+        when (billingResult.responseCode) {
+            BillingClient.BillingResponseCode.OK -> {
+                if (purchases == null) return
+                val matchingPurchases = purchases.filter { purchase ->
+                    purchase.products.any { it in SUPPORT_PRODUCT_IDS }
                 }
-                handlePurchase(purchase)
+                val purchasedItem = matchingPurchases.firstOrNull {
+                    it.purchaseState == Purchase.PurchaseState.PURCHASED
+                }
+                if (purchasedItem != null) {
+                    handlePurchase(purchasedItem)
+                } else if (matchingPurchases.any { it.purchaseState == Purchase.PurchaseState.PENDING }) {
+                    onPurchaseFinished(PurchaseStatus.Pending, null)
+                }
             }
-            if (anyPending) {
-                onPurchaseFinished(PurchaseStatus.Pending, null)
+            BillingClient.BillingResponseCode.USER_CANCELED -> {
+                onPurchaseFinished(
+                    PurchaseStatus.NotPurchased,
+                    appContext.getString(R.string.purchase_canceled)
+                )
             }
-        } else if (billingResult.responseCode == BillingClient.BillingResponseCode.USER_CANCELED) {
-            onPurchaseFinished(
-                PurchaseStatus.NotPurchased,
-                context.getString(R.string.purchase_canceled)
-            )
-        } else {
-            onPurchaseFinished(PurchaseStatus.Error, billingResult.debugMessage)
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> {
+                checkPurchases { status ->
+                    onPurchaseFinished(status, null)
+                }
+            }
+            else -> {
+                onPurchaseFinished(PurchaseStatus.Error, billingResult.debugMessage.ifBlank { null })
+            }
         }
     }
 
     private fun handlePurchase(purchase: Purchase) {
         if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
-            handlePurchaseAcknowledging(if (!purchase.isAcknowledged) purchase else null) {
+            handlePurchaseAcknowledging(if (!purchase.isAcknowledged) purchase else null) { acknowledged ->
+                if (!acknowledged) {
+                    coroutineScope.launch(Dispatchers.Main) {
+                        onPurchaseFinished(PurchaseStatus.Error, null)
+                    }
+                    return@handlePurchaseAcknowledging
+                }
                 coroutineScope.launch(Dispatchers.Main) {
                     checkPurchases { status ->
                         onPurchaseFinished(status, null)
@@ -267,17 +298,17 @@ class BillingHelper(
 
     private fun handlePurchaseAcknowledging(
         purchase: Purchase?,
-        onComplete: () -> Unit
+        onComplete: (Boolean) -> Unit
     ) {
         if (purchase != null) {
             val acknowledgePurchaseParams = AcknowledgePurchaseParams.newBuilder()
                 .setPurchaseToken(purchase.purchaseToken)
                 .build()
-            billingClient.acknowledgePurchase(acknowledgePurchaseParams) {
-                onComplete()
+            billingClient.acknowledgePurchase(acknowledgePurchaseParams) { billingResult ->
+                onComplete(billingResult.responseCode == BillingClient.BillingResponseCode.OK)
             }
         } else {
-            onComplete()
+            onComplete(true)
         }
     }
 }

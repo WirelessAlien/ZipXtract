@@ -242,6 +242,14 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                             event = event
                         )
                     }
+                    is AppEvent.ExtractionConflict -> {
+                        com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
+                            .getPendingRequest(event.taskId)
+                            ?.let { request ->
+                                com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
+                                    .showConflictDialog(requireContext(), request)
+                            }
+                    }
                     else -> {}
                 }
             }

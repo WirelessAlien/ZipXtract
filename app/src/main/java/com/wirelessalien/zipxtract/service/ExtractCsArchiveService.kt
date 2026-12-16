@@ -51,6 +51,8 @@ import com.wirelessalien.zipxtract.helper.ExtractionProgressReporter
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
+import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
 import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
@@ -125,13 +127,44 @@ class ExtractCsArchiveService : Service() {
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
         val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
-        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
-        progressReporter.reset()
+        var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null && directFilePath.isNullOrEmpty()) {
-            stopSelf(startId)
+            if (extractionJob?.isActive != true) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIFICATION_ID, createNotification(0))
+                }
+                stopForegroundService()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
+
+        if (resolvedTaskId == null && bypassZipLimits && !directFilePath.isNullOrEmpty()) {
+            val retryTaskId = OngoingTaskManager.startTaskWithId(
+                TaskType.EXTRACTION,
+                File(directFilePath).name,
+                destinationPath
+            )
+            if (retryTaskId == null) {
+                if (extractionJob?.isActive != true) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(NOTIFICATION_ID, createNotification(0))
+                    }
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+            resolvedTaskId = retryTaskId
+        }
+
+        currentTaskId = resolvedTaskId
+        progressReporter.reset()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -298,7 +331,8 @@ class ExtractCsArchiveService : Service() {
             val guard = ExtractionGuard(
                 totalInputBytes = ZipSecurityHelper.computeInputSize(file),
                 initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(destinationDir),
-                bypassLimits = bypassZipLimits
+                bypassLimits = bypassZipLimits,
+                destinationDir = destinationDir
             )
             val totalBytes = file.length()
             var bytesRead = 0L

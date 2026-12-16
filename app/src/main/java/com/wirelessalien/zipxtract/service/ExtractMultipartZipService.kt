@@ -508,6 +508,7 @@ class ExtractMultipartZipService : Service() {
         } catch (e: ExtractionCancelledException) {
             session?.discardOnFailure()
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+            stopForegroundService()
         } catch (e: ZipLimitExceededException) {
             val errorMessage = e.message ?: getString(R.string.general_error_msg)
             val event = AppEvent.ExtractionLimitExceeded(
@@ -519,7 +520,8 @@ class ExtractMultipartZipService : Service() {
                 isMultipartZip = true,
                 useAppNameDir = false,
                 createSubfolder = createSubfolder,
-                taskId = currentTaskId
+                taskId = currentTaskId,
+                targetServiceClass = ExtractMultipartZipService::class.java
             )
             showLimitExceededNotification(event)
             EventBus.emit(event)
@@ -783,8 +785,9 @@ class ExtractMultipartZipService : Service() {
             val isDir: Boolean = java.lang.Boolean.TRUE == inArchive.getProperty(index, PropID.IS_FOLDER)
             progressReporter.onFileStarted(rawPath)
 
-            val sanitized = FileUtils.sanitizeRelativePath(rawPath ?: "")
-                ?: FileUtils.fallbackArchiveEntryName(archiveName)
+            val sanitized = FileUtils.sanitizeRelativePath(rawPath ?: "").let {
+                if (it.isEmpty() && !isDir) FileUtils.fallbackArchiveEntryName(archiveName) else it
+            }
             val targetFile = runBlocking {
                 conflictState.resolveTarget(
                     destinationDir = dstDir,

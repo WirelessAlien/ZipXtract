@@ -53,6 +53,8 @@ import com.wirelessalien.zipxtract.helper.SevenZipExtractHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.MultipartArchiveHelper
+import com.wirelessalien.zipxtract.helper.OngoingTaskManager
+import com.wirelessalien.zipxtract.helper.TaskType
 import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
 import com.wirelessalien.zipxtract.helper.ZipSecurityHelper
 import com.wirelessalien.zipxtract.model.DirectoryInfo
@@ -135,14 +137,45 @@ class ExtractRarService : Service() {
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
         val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
-        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
-        progressReporter.reset()
+        var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
         this.password = password?.toCharArray()
 
         if (jobId.isNullOrEmpty() && directFilePath.isNullOrEmpty()) {
-            stopSelf(startId)
+            if (extractionJob?.isActive != true) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIFICATION_ID, createNotification(0))
+                }
+                stopForegroundService()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
+
+        if (resolvedTaskId == null && bypassZipLimits && !directFilePath.isNullOrEmpty()) {
+            val retryTaskId = OngoingTaskManager.startTaskWithId(
+                TaskType.EXTRACTION,
+                File(directFilePath).name,
+                destinationPath
+            )
+            if (retryTaskId == null) {
+                if (extractionJob?.isActive != true) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(NOTIFICATION_ID, createNotification(0))
+                    }
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+            resolvedTaskId = retryTaskId
+        }
+
+        currentTaskId = resolvedTaskId
+        progressReporter.reset()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -313,7 +346,8 @@ class ExtractRarService : Service() {
             val guard = ExtractionGuard(
                 totalInputBytes = ZipSecurityHelper.computeInputSize(file),
                 initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(destinationDir),
-                bypassLimits = bypassZipLimits
+                bypassLimits = bypassZipLimits,
+                destinationDir = destinationDir
             )
             val archiveOpenVolumeCallback = ArchiveOpenMultipartRarCallback(inputDir)
             val inStream: IInStream? = archiveOpenVolumeCallback.getStream(file.name)
@@ -364,6 +398,7 @@ class ExtractRarService : Service() {
                         EventBus.emit(event)
                     } else if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                         EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                        stopForegroundService()
                     } else if (ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD) {
                         showErrorNotification(getString(R.string.wrong_password))
                         EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))
@@ -535,8 +570,9 @@ class ExtractRarService : Service() {
             val isDir: Boolean = java.lang.Boolean.TRUE == inArchive.getProperty(p0, PropID.IS_FOLDER)
             progressReporter.onFileStarted(rawPath)
 
-            val sanitized = FileUtils.sanitizeRelativePath(rawPath ?: "")
-                ?: FileUtils.fallbackArchiveEntryName(archiveName)
+            val sanitized = FileUtils.sanitizeRelativePath(rawPath ?: "").let {
+                if (it.isEmpty() && !isDir) FileUtils.fallbackArchiveEntryName(archiveName) else it
+            }
             val targetFile = runBlocking {
                 conflictState.resolveTarget(
                     destinationDir = dstDir,

@@ -99,6 +99,7 @@ class ExtractionProgressDialogController(
     ) {
         if (indeterminateOnComplete && progress == 100) {
             binding.progressBar.isIndeterminate = true
+            binding.progressText.text = context.getString(R.string.extraction_ongoing)
         } else {
             binding.progressBar.isIndeterminate = false
             binding.progressBar.progress = progress

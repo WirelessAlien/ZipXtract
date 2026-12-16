@@ -2695,6 +2695,13 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
     }
 
+    override fun onDestroyView() {
+        super.onDestroyView()
+        if (::eProgressDialogController.isInitialized) {
+            eProgressDialogController.dismiss()
+        }
+    }
+
     companion object {
         const val ARG_JOB_ID = "com.wirelessalien.zipxtract.ARG_JOB_ID"
         const val ARG_ARCHIVE_TYPE = "com.wirelessalien.zipxtract.ARG_ARCHIVE_TYPE"
