@@ -64,22 +64,6 @@ object ZipSecurityHelper {
         }
     }
 
-    private fun isLexicallySafeRelativePath(normalizedName: String): Boolean {
-        if (normalizedName.isEmpty()) return true
-        if (normalizedName.startsWith("/") || normalizedName.indexOf('\u0000') >= 0) return false
-        if (normalizedName.length >= 2 && normalizedName[1] == ':') return false
-        var start = 0
-        val len = normalizedName.length
-        while (start < len) {
-            val slash = normalizedName.indexOf('/', start).let { if (it < 0) len else it }
-            if (slash - start == 2 && normalizedName[start] == '.' && normalizedName[start + 1] == '.') {
-                return false
-            }
-            start = slash + 1
-        }
-        return true
-    }
-
     /**
      * Checks whether a ZIP [FileHeader] represents a Unix symbolic link (POSIX S_IFLNK = 0xA000).
      */

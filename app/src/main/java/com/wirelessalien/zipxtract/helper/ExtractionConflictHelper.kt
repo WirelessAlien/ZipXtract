@@ -39,6 +39,7 @@ import kotlinx.coroutines.CompletableDeferred
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 enum class ExtractionConflictAction {
     SKIP,
@@ -75,6 +76,10 @@ object ExtractionConflictBridge {
     private const val CONFLICT_NOTIFICATION_OFFSET = 1000
 
     private val pendingRequests = ConcurrentHashMap<Long, ExtractionConflictRequest>()
+    private val fallbackTaskIdCounter = AtomicLong(-1L)
+
+    fun resolveConflictTaskId(taskId: Long?): Long =
+        if (taskId != null && taskId != 0L) taskId else fallbackTaskIdCounter.getAndDecrement()
 
     fun getPendingRequest(taskId: Long): ExtractionConflictRequest? = pendingRequests[taskId]
 
@@ -131,7 +136,7 @@ object ExtractionConflictBridge {
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            (taskId and 0x7FFFFFFF).toInt() + CONFLICT_NOTIFICATION_OFFSET,
+            conflictNotificationId(taskId),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -147,7 +152,7 @@ object ExtractionConflictBridge {
             .setContentIntent(pendingIntent)
             .build()
         notificationManager.notify(
-            (taskId and 0x7FFFFFFF).toInt() + CONFLICT_NOTIFICATION_OFFSET,
+            conflictNotificationId(taskId),
             notification
         )
     }
@@ -155,8 +160,11 @@ object ExtractionConflictBridge {
     private fun cancelConflictNotification(context: Context, taskId: Long) {
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        notificationManager.cancel((taskId and 0x7FFFFFFF).toInt() + CONFLICT_NOTIFICATION_OFFSET)
+        notificationManager.cancel(conflictNotificationId(taskId))
     }
+
+    private fun conflictNotificationId(taskId: Long): Int =
+        (taskId and 0x3FFFFFFFL).toInt() + CONFLICT_NOTIFICATION_OFFSET
 
     fun showPendingConflictDialogs(context: Context) {
         for (request in pendingRequests.values) {
@@ -303,13 +311,13 @@ class ExtractionConflictState(
         val target = resolveSafeChild(destinationDir, destinationCanonical, normalizedRel)
             ?: return null
         if (isDirectory) {
-            session.ensureParentDirs(target)
+            if (!session.ensureParentDirs(target)) return null
             if (!target.exists() && target.mkdirs()) {
                 session.recordCreatedDir(target)
             }
             return target
         }
-        session.ensureParentDirs(target.parentFile)
+        if (!session.ensureParentDirs(target.parentFile)) return null
         return target
     }
 
@@ -563,18 +571,5 @@ class ExtractionConflictState(
         } else {
             null
         }
-    }
-
-    private fun deleteDirectoryIfSafe(dir: File): Boolean {
-        val dirCanonical = try {
-            dir.canonicalPath
-        } catch (_: Exception) {
-            return false
-        }
-        val containsProtected = protectedSourcePaths.any { path ->
-            path == dirCanonical || path.startsWith(dirCanonical + File.separator)
-        }
-        if (containsProtected) return false
-        return dir.deleteRecursively()
     }
 }

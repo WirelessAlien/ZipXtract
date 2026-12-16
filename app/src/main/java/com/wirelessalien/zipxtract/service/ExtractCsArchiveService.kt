@@ -88,6 +88,7 @@ class ExtractCsArchiveService : Service() {
 
     private var extractionJob: Job? = null
     private var currentTaskId: Long? = null
+    private var conflictTaskId: Long = 0L
     private val progressReporter = ExtractionProgressReporter(
         onNotify = { progress ->
             val notification = createNotification(progress)
@@ -102,7 +103,9 @@ class ExtractCsArchiveService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
-                currentTaskId?.let { ExtractionConflictBridge.cancelPendingForTask(it) }
+                if (conflictTaskId != 0L) {
+                    ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
+                }
                 extractionJob?.cancel()
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
                 stopForegroundService()
@@ -164,6 +167,7 @@ class ExtractCsArchiveService : Service() {
         }
 
         currentTaskId = resolvedTaskId
+        conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -311,19 +315,14 @@ class ExtractCsArchiveService : Service() {
             createSubfolder = resolvedDest.isSubfolderCreated,
             protectedSourcePaths = protectedSourcePaths
         ) { entryName, targetFile, isDirectory, isProtected ->
-            val taskId = currentTaskId ?: 0L
-            if (taskId > 0L) {
-                ExtractionConflictBridge.awaitResolution(
-                    context = this@ExtractCsArchiveService,
-                    taskId = taskId,
-                    entryName = entryName,
-                    targetFile = targetFile,
-                    isDirectory = isDirectory,
-                    isProtectedSource = isProtected
-                )
-            } else {
-                ExtractionConflictDecision(com.wirelessalien.zipxtract.helper.ExtractionConflictAction.SKIP)
-            }
+            ExtractionConflictBridge.awaitResolution(
+                context = this@ExtractCsArchiveService,
+                taskId = conflictTaskId,
+                entryName = entryName,
+                targetFile = targetFile,
+                isDirectory = isDirectory,
+                isProtectedSource = isProtected
+            )
         }
 
         var limitExceeded = false

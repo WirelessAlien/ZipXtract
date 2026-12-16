@@ -149,6 +149,7 @@ class ExtractArchiveService : Service() {
     private var extractionJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
     private var currentTaskId: Long? = null
+    private var conflictTaskId: Long = 0L
     private var sevenZipFailure: ExtractFailure? = null
     private val progressReporter = ExtractionProgressReporter(
         onNotify = { progress ->
@@ -164,7 +165,9 @@ class ExtractArchiveService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
-                currentTaskId?.let { ExtractionConflictBridge.cancelPendingForTask(it) }
+                if (conflictTaskId != 0L) {
+                    ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
+                }
                 progressMonitor?.isCancelAllTasks = true
                 extractionJob?.cancel()
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -229,6 +232,7 @@ class ExtractArchiveService : Service() {
         }
 
         currentTaskId = resolvedTaskId
+        conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
 
         val notificationManager = getSystemService(NotificationManager::class.java)
@@ -350,19 +354,14 @@ class ExtractArchiveService : Service() {
         createSubfolder = createSubfolder,
         protectedSourcePaths = protectedSourcePaths
     ) { entryName, targetFile, isDirectory, isProtected ->
-        val taskId = currentTaskId ?: 0L
-        if (taskId > 0L) {
-            ExtractionConflictBridge.awaitResolution(
-                context = this@ExtractArchiveService,
-                taskId = taskId,
-                entryName = entryName,
-                targetFile = targetFile,
-                isDirectory = isDirectory,
-                isProtectedSource = isProtected
-            )
-        } else {
-            ExtractionConflictDecision(ExtractionConflictAction.SKIP)
-        }
+        ExtractionConflictBridge.awaitResolution(
+            context = this@ExtractArchiveService,
+            taskId = conflictTaskId,
+            entryName = entryName,
+            targetFile = targetFile,
+            isDirectory = isDirectory,
+            isProtectedSource = isProtected
+        )
     }
 
     private suspend fun extractArchive(
@@ -566,7 +565,7 @@ class ExtractArchiveService : Service() {
 
             try {
                 if (!itemsToExtract.isNullOrEmpty()) {
-                    val itemsSet = itemsToExtract.map { it.removeSuffix("/") }.toSet()
+                    val itemsSet = itemsToExtract.map { it.replace("\\", "/").removeSuffix("/") }.toSet()
                     val indices = mutableListOf<Int>()
                     val count = inArchive.numberOfItems
                     for (i in 0 until count) {
@@ -1245,10 +1244,10 @@ class ExtractArchiveService : Service() {
                 }
 
                 validateZipEntries(headersToExtract, finalDestinationDir, bypassLimits = bypassZipLimits)
+                val guard = createExtractionGuard(file, finalDestinationDir, bypassZipLimits)
                 val canonicalDstPath = finalDestinationDir.canonicalPath
                 val totalSize = headersToExtract.sumOf { if (!it.isDirectory) it.uncompressedSize.coerceAtLeast(0L) else 0L }
                 var totalExtractedBytes = 0L
-                var nextLimitCheckBytes = 0L
                 var lastProgress = -1
                 val buffer = ByteArray(65536)
 
@@ -1266,6 +1265,7 @@ class ExtractArchiveService : Service() {
                         isDirectory = header.isDirectory,
                         session = session
                     ) ?: continue
+                    guard.onEntryStarted()
 
                     if (header.isDirectory) {
                         val lastModified = if (header.lastModifiedTime > 0) header.lastModifiedTimeEpoch else System.currentTimeMillis()
@@ -1284,18 +1284,8 @@ class ExtractArchiveService : Service() {
                                             throw ExtractionCancelledException()
                                         }
                                         output.write(buffer, 0, n)
+                                        guard.onBytesWritten(n)
                                         totalExtractedBytes += n
-                                        if (totalExtractedBytes >= nextLimitCheckBytes) {
-                                            nextLimitCheckBytes = totalExtractedBytes + (4L * 1024L * 1024L)
-                                            ZipSecurityHelper.checkRuntimeLimits(
-                                                totalExtractedBytes,
-                                                finalDestinationDir,
-                                                initialAvailableBytes = initialAvailableBytes,
-                                                bypassLimits = bypassZipLimits
-                                            )?.let { limitError ->
-                                                throw ZipLimitExceededException(limitError)
-                                            }
-                                        }
                                         val progress = if (totalSize > 0L) ((totalExtractedBytes * 100) / totalSize).toInt().coerceIn(0, 100) else 100
                                         if (progress > lastProgress) {
                                             lastProgress = progress

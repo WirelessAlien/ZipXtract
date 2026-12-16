@@ -524,8 +524,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             com.wirelessalien.zipxtract.helper.ExtractionConflictBridge.ACTION_RESOLVE_EXTRACTION_CONFLICT -> {
-                val taskId = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L)
-                if (taskId > 0L) {
+                val taskId = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, 0L)
+                if (taskId != 0L) {
                     com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
                         .getPendingRequest(taskId)
                         ?.let { request ->

@@ -101,6 +101,7 @@ class ExtractMultipartZipService : Service() {
     private var extractionJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
     private var currentTaskId: Long? = null
+    private var conflictTaskId: Long = 0L
     private val progressReporter = ExtractionProgressReporter(
         onNotify = { progress ->
             val notification = createNotification(progress)
@@ -115,7 +116,9 @@ class ExtractMultipartZipService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
-                currentTaskId?.let { ExtractionConflictBridge.cancelPendingForTask(it) }
+                if (conflictTaskId != 0L) {
+                    ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
+                }
                 progressMonitor?.isCancelAllTasks = true
                 extractionJob?.cancel()
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
@@ -178,6 +181,7 @@ class ExtractMultipartZipService : Service() {
         }
 
         currentTaskId = resolvedTaskId
+        conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
 
         val notificationManager = getSystemService(NotificationManager::class.java)
@@ -416,23 +420,23 @@ class ExtractMultipartZipService : Service() {
                     createSubfolder = false,
                     protectedSourcePaths = protectedSourcePaths
                 ) { entryName, targetFile, isDirectory, isProtected ->
-                    val taskId = currentTaskId ?: 0L
-                    if (taskId > 0L) {
-                        ExtractionConflictBridge.awaitResolution(
-                            context = this@ExtractMultipartZipService,
-                            taskId = taskId,
-                            entryName = entryName,
-                            targetFile = targetFile,
-                            isDirectory = isDirectory,
-                            isProtectedSource = isProtected
-                        )
-                    } else {
-                        ExtractionConflictDecision(ExtractionConflictAction.SKIP)
-                    }
+                    ExtractionConflictBridge.awaitResolution(
+                        context = this@ExtractMultipartZipService,
+                        taskId = conflictTaskId,
+                        entryName = entryName,
+                        targetFile = targetFile,
+                        isDirectory = isDirectory,
+                        isProtectedSource = isProtected
+                    )
                 }
+                val guard = ExtractionGuard(
+                    totalInputBytes = ZipSecurityHelper.computeInputSize(firstPartFile),
+                    initialAvailableBytes = initialAvailableBytes,
+                    bypassLimits = bypassZipLimits,
+                    destinationDir = extractDir
+                )
                 val totalSize = fileHeaders.sumOf { if (!it.isDirectory) it.uncompressedSize.coerceAtLeast(0L) else 0L }
                 var totalExtractedBytes = 0L
-                var nextLimitCheckBytes = 0L
                 var lastProgress = -1
                 val buffer = ByteArray(65536)
 
@@ -450,6 +454,7 @@ class ExtractMultipartZipService : Service() {
                         isDirectory = header.isDirectory,
                         session = session
                     ) ?: continue
+                    guard.onEntryStarted()
 
                     if (header.isDirectory) {
                         val lastModified = if (header.lastModifiedTime > 0) header.lastModifiedTimeEpoch else System.currentTimeMillis()
@@ -468,18 +473,8 @@ class ExtractMultipartZipService : Service() {
                                             throw ExtractionCancelledException()
                                         }
                                         output.write(buffer, 0, n)
+                                        guard.onBytesWritten(n)
                                         totalExtractedBytes += n
-                                        if (totalExtractedBytes >= nextLimitCheckBytes) {
-                                            nextLimitCheckBytes = totalExtractedBytes + (4L * 1024L * 1024L)
-                                            ZipSecurityHelper.checkRuntimeLimits(
-                                                totalExtractedBytes,
-                                                extractDir,
-                                                initialAvailableBytes = initialAvailableBytes,
-                                                bypassLimits = bypassZipLimits
-                                            )?.let { limitError ->
-                                                throw ZipLimitExceededException(limitError)
-                                            }
-                                        }
                                         val progress = if (totalSize > 0L) ((totalExtractedBytes * 100) / totalSize).toInt().coerceIn(0, 100) else 100
                                         if (progress > lastProgress) {
                                             lastProgress = progress
@@ -582,26 +577,22 @@ class ExtractMultipartZipService : Service() {
         val guard = ExtractionGuard(
             totalInputBytes = ZipSecurityHelper.computeInputSize(firstPartFile),
             initialAvailableBytes = ZipSecurityHelper.getAvailableBytes(extractDir),
-            bypassLimits = bypassZipLimits
+            bypassLimits = bypassZipLimits,
+            destinationDir = extractDir
         )
         val inputDir = firstPartFile.absoluteFile.parentFile ?: File(".")
         val conflictState = ExtractionConflictState(
             createSubfolder = isSubfolderCreated,
             protectedSourcePaths = protectedSourcePaths
         ) { entryName, targetFile, isDirectory, isProtected ->
-            val taskId = currentTaskId ?: 0L
-            if (taskId > 0L) {
-                ExtractionConflictBridge.awaitResolution(
-                    context = this@ExtractMultipartZipService,
-                    taskId = taskId,
-                    entryName = entryName,
-                    targetFile = targetFile,
-                    isDirectory = isDirectory,
-                    isProtectedSource = isProtected
-                )
-            } else {
-                ExtractionConflictDecision(ExtractionConflictAction.SKIP)
-            }
+            ExtractionConflictBridge.awaitResolution(
+                context = this@ExtractMultipartZipService,
+                taskId = conflictTaskId,
+                entryName = entryName,
+                targetFile = targetFile,
+                isDirectory = isDirectory,
+                isProtectedSource = isProtected
+            )
         }
 
         val archiveOpenVolumeCallback = ArchiveOpenMultipart7zCallback(inputDir)
@@ -644,6 +635,7 @@ class ExtractMultipartZipService : Service() {
             session.discardOnFailure()
             if (ExtractionSupport.isCancelled(e) || extractionJob?.isActive == false) {
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+                stopForegroundService()
             } else if (ExtractionSupport.failureOf(e) == ExtractFailure.WRONG_PASSWORD) {
                 showErrorNotification(getString(R.string.wrong_password))
                 EventBus.emit(AppEvent.ExtractionError(getString(R.string.wrong_password), currentTaskId))

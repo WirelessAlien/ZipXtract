@@ -92,7 +92,6 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
         }
 
         binding.btnContinueFree.setOnClickListener {
-            binding.btnContinueFree.text = getString(R.string.please_wait)
             binding.btnContinueFree.isEnabled = false
             val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
             preferences.edit { putBoolean(PREF_USER_IS_FREE_USER, true) }
