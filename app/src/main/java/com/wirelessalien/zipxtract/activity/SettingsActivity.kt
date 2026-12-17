@@ -19,7 +19,6 @@ package com.wirelessalien.zipxtract.activity
 
 import android.os.Bundle
 import android.view.MenuItem
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.wirelessalien.zipxtract.R
@@ -42,33 +41,24 @@ class SettingsActivity : AppCompatActivity() {
         setSupportActionBar(binding.toolbar)
 
         // Display the fragment as the main content.
-        supportFragmentManager.beginTransaction()
-            .replace(binding.fragmentContainer.id, SettingsFragment())
-            .commit()
+        if (savedInstanceState == null) {
+            supportFragmentManager.beginTransaction()
+                .replace(binding.fragmentContainer.id, SettingsFragment())
+                .commit()
+        }
 
         // Add back button to the activity
         supportActionBar?.apply {
             setDisplayHomeAsUpEnabled(true)
             setHomeButtonEnabled(true)
         }
-
-        // Handle back button press
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                finishActivity()
-            }
-        })
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == android.R.id.home) {
-            finishActivity()
+            onBackPressedDispatcher.onBackPressed()
             return true
         }
         return super.onOptionsItemSelected(item)
-    }
-
-    private fun finishActivity() {
-        finish()
     }
 }

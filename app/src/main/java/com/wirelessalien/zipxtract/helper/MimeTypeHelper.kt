@@ -92,32 +92,32 @@ object MimeTypeHelper {
     )
 
     fun isNonArchive(file: File): Boolean {
-        val extension = file.extension.lowercase(Locale.getDefault())
+        val extension = file.extension.lowercase(Locale.ROOT)
         return nonArchiveExtensions.contains(extension)
     }
 
     fun isArchive(file: File): Boolean {
-        val name = file.name.lowercase(Locale.getDefault())
+        val name = file.name.lowercase(Locale.ROOT)
         if (name.endsWith(".7z.001") || name.endsWith(".tar.gz") || name.endsWith(".tar.bz2") ||
             name.endsWith(".tar.xz") || name.endsWith(".tar.lz4") || name.endsWith(".tar.sz") ||
             name.endsWith(".tar.zst") || name.endsWith(".tar.zstd") || name.endsWith(".tar.lzma")
         ) return true
-        val extension = file.extension.lowercase(Locale.getDefault())
+        val extension = file.extension.lowercase(Locale.ROOT)
         return archiveExtensions.contains(extension)
     }
 
     fun isAudio(file: File): Boolean {
-        val extension = file.extension.lowercase(Locale.getDefault())
+        val extension = file.extension.lowercase(Locale.ROOT)
         return audioExtensions.contains(extension)
     }
 
     fun isVideo(file: File): Boolean {
-        val extension = file.extension.lowercase(Locale.getDefault())
+        val extension = file.extension.lowercase(Locale.ROOT)
         return videoExtensions.contains(extension)
     }
 
     fun isDocument(file: File): Boolean {
-        val extension = file.extension.lowercase(Locale.getDefault())
+        val extension = file.extension.lowercase(Locale.ROOT)
         return documentExtensions.contains(extension)
     }
 }

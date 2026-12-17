@@ -41,6 +41,7 @@ import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ARCHIVE_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_ARCHIVE_DIR_PATH
+import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
@@ -72,7 +73,7 @@ class CompressCsArchiveService : Service() {
     private lateinit var fileOperationsDao: FileOperationsDao
 
     companion object {
-        const val NOTIFICATION_ID = 17
+        const val NOTIFICATION_ID = NotificationIds.COMPRESS_CS_BASE
         const val ZSTD_FORMAT = "zstd"
     }
 
@@ -80,13 +81,14 @@ class CompressCsArchiveService : Service() {
     private var currentTaskId: Long? = null
     @Volatile
     private var latestStartId = -1
+    @Volatile
+    private var isForeground = false
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 compressionJob?.cancel()
                 EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
-                stopForegroundService()
             }
         }
     }
@@ -106,11 +108,15 @@ class CompressCsArchiveService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0))
         }
+        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         if (compressionJob?.isActive == true) {
+            if (!isForeground) {
+                startForegroundCompat()
+            }
             val rejectedJobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
             if (rejectedJobId != null) {
                 serviceScope.launch {
@@ -142,6 +148,9 @@ class CompressCsArchiveService : Service() {
             try {
                 val filesToCompress = fileOperationsDao.getFilesForJob(jobId)
                 if (filesToCompress.isEmpty()) {
+                    val errorMessage = getString(R.string.no_files_to_archive)
+                    showErrorNotification(errorMessage)
+                    EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
                     return@launch
                 }
                 if (filesToCompress.size > 1) {
@@ -160,6 +169,7 @@ class CompressCsArchiveService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
+                stopForegroundService()
                 stopSelf(latestStartId)
             }
         }
@@ -170,15 +180,22 @@ class CompressCsArchiveService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         compressionJob?.cancel()
         serviceScope.coroutineContext.cancelChildren()
+        EventBus.emit(AppEvent.ArchiveError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
         stopSelf(startId)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (compressionJob?.isActive == true) {
+            EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
+        }
         serviceScope.cancel()
         compressionJob?.cancel()
-        unregisterReceiver(cancelReceiver)
+        try {
+            unregisterReceiver(cancelReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     private fun createNotificationChannel() {
@@ -194,10 +211,10 @@ class CompressCsArchiveService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
-            0,
+            NOTIFICATION_ID,
             cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

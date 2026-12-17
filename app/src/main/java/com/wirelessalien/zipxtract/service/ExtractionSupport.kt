@@ -95,7 +95,9 @@ object ExtractionSupport {
      * created itself (the services pick a destination name that does not exist yet).
      */
     fun discard(dir: File?) {
-        if (dir != null && dir.exists()) dir.deleteRecursively()
+        if (dir != null && dir.exists()) {
+            com.wirelessalien.zipxtract.helper.FileUtils.deleteRecursivelySafe(dir)
+        }
     }
 
     /**

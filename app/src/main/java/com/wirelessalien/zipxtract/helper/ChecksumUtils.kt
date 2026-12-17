@@ -107,9 +107,6 @@ object ChecksumUtils {
         val sha1Digest = MessageDigest.getInstance("SHA-1")
         val sha256Digest = MessageDigest.getInstance("SHA-256")
 
-        val fileInputStream = FileInputStream(file)
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var bytesRead: Int
         val fileSize = file.length()
         var totalBytesRead = 0L
 
@@ -122,16 +119,18 @@ object ChecksumUtils {
             sha256Progress.isIndeterminate = false
         }
 
-        while (fileInputStream.read(buffer).also { bytesRead = it } != -1) {
-            md5Digest.update(buffer, 0, bytesRead)
-            sha1Digest.update(buffer, 0, bytesRead)
-            sha256Digest.update(buffer, 0, bytesRead)
-            totalBytesRead += bytesRead
-            val progress = ((totalBytesRead * 100) / fileSize).toInt()
-            emit(ChecksumResult.Progress(progress))
+        FileInputStream(file).use { fileInputStream ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var bytesRead: Int
+            while (fileInputStream.read(buffer).also { bytesRead = it } != -1) {
+                md5Digest.update(buffer, 0, bytesRead)
+                sha1Digest.update(buffer, 0, bytesRead)
+                sha256Digest.update(buffer, 0, bytesRead)
+                totalBytesRead += bytesRead
+                val progress = if (fileSize > 0) ((totalBytesRead * 100) / fileSize).toInt() else 100
+                emit(ChecksumResult.Progress(progress))
+            }
         }
-
-        fileInputStream.close()
 
         val md5 = md5Digest.digest().toHexString()
         val sha1 = sha1Digest.digest().toHexString()

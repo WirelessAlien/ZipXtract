@@ -61,9 +61,21 @@ class FilePickerAdapter(
         fun onItemClick(file: File, filePath: String = file.absolutePath)
     }
 
+    data class PickerFileMeta(
+        val isDirectory: Boolean,
+        val size: Long,
+        val lastModified: Long
+    )
+
     private var onItemClickListener: OnItemClickListener? = null
+    private var actionModeProvider: ActionModeProvider? = null
 
     private val selectedPaths = linkedSetOf<String>()
+    private val fileMetaCache = HashMap<String, PickerFileMeta>()
+
+    fun setActionModeProvider(provider: ActionModeProvider) {
+        this.actionModeProvider = provider
+    }
 
     fun toggleSelection(position: Int) {
         if (position !in filteredFiles.indices) return
@@ -86,11 +98,12 @@ class FilePickerAdapter(
             if (position == RecyclerView.NO_POSITION) return
 
             val file = filteredFiles[position]
-            if (file.isDirectory) {
+            val isDir = fileMetaCache[file.absolutePath]?.isDirectory ?: file.isDirectory
+            if (isDir) {
                 onItemClickListener?.onItemClick(file)
             } else {
                 toggleSelection(position)
-                (context as? ActionModeProvider)?.toggleSelection(position)
+                (actionModeProvider ?: (context as? ActionModeProvider))?.toggleSelection(position)
             }
         }
     }
@@ -106,15 +119,20 @@ class FilePickerAdapter(
 
         binding.fileName.text = file.name
 
+        val meta = fileMetaCache[file.absolutePath]
+        val isDir = meta?.isDirectory ?: false
+        val size = meta?.size ?: 0L
+        val lastModified = meta?.lastModified ?: 0L
+
         val dateFormat =
             DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault())
-        val dateString = dateFormat.format(Date(getFileTimeOfCreation(file)))
+        val dateString = dateFormat.format(Date(lastModified))
 
-        if (file.isDirectory) {
+        if (isDir) {
             val folderString = context.getString(R.string.folder)
             binding.fileSize.text = String.format("%s \u2022 %s", folderString, dateString)
         } else {
-            val sizeString = bytesToString(file.length())
+            val sizeString = bytesToString(size)
             binding.fileSize.text = String.format("%s \u2022 %s", sizeString, dateString)
         }
 
@@ -123,7 +141,7 @@ class FilePickerAdapter(
             fileIcon = binding.fileIcon,
             fileExtension = binding.fileExtension,
             name = file.name,
-            isDirectory = file.isDirectory,
+            isDirectory = isDir,
             file = file
         )
 
@@ -157,12 +175,48 @@ class FilePickerAdapter(
     }
 
     @SuppressLint("NotifyDataSetChanged")
-    fun updateFilesAndFilter(newFiles: ArrayList<File>, query: String? = null) {
+    fun updateFilesAndFilter(
+        newFiles: ArrayList<File>,
+        query: String? = null,
+        metaMap: Map<String, PickerFileMeta> = emptyMap()
+    ) {
         files.clear()
         files.addAll(newFiles)
+        fileMetaCache.clear()
+        fileMetaCache.putAll(metaMap)
         val validPaths = newFiles.mapTo(HashSet()) { it.absolutePath }
         selectedPaths.retainAll(validPaths)
         filter(query)
+    }
+
+    companion object {
+        fun buildMetaMap(files: List<File>): Map<String, PickerFileMeta> {
+            val map = HashMap<String, PickerFileMeta>(files.size)
+            for (file in files) {
+                val isDir = file.isDirectory
+                val size = if (isDir) 0L else file.length()
+                val lastModified = getFileTimeOfCreationStatic(file)
+                map[file.absolutePath] = PickerFileMeta(isDir, size, lastModified)
+            }
+            return map
+        }
+
+        private fun getFileTimeOfCreationStatic(file: File): Long {
+            return try {
+                if (file.exists()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val attr = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+                        attr.lastModifiedTime().toMillis()
+                    } else {
+                        file.lastModified()
+                    }
+                } else {
+                    System.currentTimeMillis()
+                }
+            } catch (_: Exception) {
+                0L
+            }
+        }
     }
 
     @SuppressLint("NotifyDataSetChanged")

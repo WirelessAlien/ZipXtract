@@ -30,6 +30,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.COPY_MOVE_NOTIFICATION_CHANNEL_ID
+import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
@@ -54,12 +55,19 @@ class CopyMoveService : Service() {
     private var latestStartId = -1
 
     private lateinit var fileOperationsDao: FileOperationsDao
+    @Volatile
+    private var isForeground = false
 
     companion object {
-        const val NOTIFICATION_ID = 2
+        const val NOTIFICATION_ID = NotificationIds.COPY_MOVE_BASE
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        fileOperationsDao = FileOperationsDao(this)
+    }
 
     private fun startForegroundCompat(isCopyAction: Boolean) {
         createNotificationChannel()
@@ -68,10 +76,10 @@ class CopyMoveService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction))
         }
+        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        fileOperationsDao = FileOperationsDao(this)
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val isCopyAction = intent?.getBooleanExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, true)
@@ -81,7 +89,7 @@ class CopyMoveService : Service() {
         val safeIsCopyAction: Boolean
         synchronized(stopLock) {
             latestStartId = startId
-            if (activeJobs.get() <= 0) {
+            if (!isForeground || activeJobs.get() <= 0) {
                 startForegroundCompat(isCopyAction ?: true)
             }
             if (jobId == null || destinationPath == null || isCopyAction == null) {
@@ -219,6 +227,7 @@ class CopyMoveService : Service() {
             .build()
     }
 
+    @Volatile
     private var lastNotifyTime = 0L
 
     private fun updateNotification(progress: Int, total: Int, isCopyAction: Boolean) {
@@ -232,6 +241,7 @@ class CopyMoveService : Service() {
     }
 
     private fun stopForegroundService() {
+        isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID)

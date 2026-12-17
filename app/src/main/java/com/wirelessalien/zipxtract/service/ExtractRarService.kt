@@ -39,7 +39,9 @@ import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
+import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
+import com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.ArchiveOpenMultipartRarCallback
 import com.wirelessalien.zipxtract.helper.EventBus
@@ -91,7 +93,7 @@ class ExtractRarService : Service() {
     private lateinit var fileOperationsDao: FileOperationsDao
 
     companion object {
-        const val NOTIFICATION_ID = 22
+        const val NOTIFICATION_ID = NotificationIds.EXTRACT_RAR_BASE
     }
 
     private var password: CharArray? = null
@@ -99,6 +101,10 @@ class ExtractRarService : Service() {
     private var archiveFormat: ArchiveFormat? = null
     private var currentTaskId: Long? = null
     private var conflictTaskId: Long = 0L
+    @Volatile
+    private var latestStartId = -1
+    @Volatile
+    private var isForeground = false
     private val progressReporter = ExtractionProgressReporter(
         onNotify = { progress ->
             val notification = createNotification(progress)
@@ -118,7 +124,6 @@ class ExtractRarService : Service() {
                 }
                 extractionJob?.cancel()
                 EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
-                stopForegroundService()
             }
         }
     }
@@ -132,28 +137,54 @@ class ExtractRarService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    private fun zeroPassword() {
+        password?.fill('\u0000')
+        password = null
+    }
+
+    private fun startForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, createNotification(0))
+        }
+        isForeground = true
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+        if (extractionJob?.isActive == true) {
+            if (!isForeground) {
+                startForegroundCompat()
+            }
+            if (!jobId.isNullOrEmpty()) {
+                serviceScope.launch {
+                    try {
+                        fileOperationsDao.deleteFilesForJob(jobId)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return START_NOT_STICKY
+        }
         val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
-        val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
+        val rawPassword = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
+            ?: PendingRetryPasswordStore.consume(intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN))
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
         val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
-        this.password = password?.toCharArray()
+        zeroPassword()
+        this.password = rawPassword?.toCharArray()
 
         if (jobId.isNullOrEmpty() && directFilePath.isNullOrEmpty()) {
-            if (extractionJob?.isActive != true) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                } else {
-                    startForeground(NOTIFICATION_ID, createNotification(0))
-                }
-                stopForegroundService()
-                stopSelf(startId)
-            }
+            startForegroundCompat()
+            zeroPassword()
+            stopForegroundService()
+            stopSelf(latestStartId)
             return START_NOT_STICKY
         }
 
@@ -164,15 +195,10 @@ class ExtractRarService : Service() {
                 destinationPath
             )
             if (retryTaskId == null) {
-                if (extractionJob?.isActive != true) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                    } else {
-                        startForeground(NOTIFICATION_ID, createNotification(0))
-                    }
-                    stopForegroundService()
-                    stopSelf(startId)
-                }
+                startForegroundCompat()
+                zeroPassword()
+                stopForegroundService()
+                stopSelf(latestStartId)
                 return START_NOT_STICKY
             }
             resolvedTaskId = retryTaskId
@@ -181,11 +207,7 @@ class ExtractRarService : Service() {
         currentTaskId = resolvedTaskId
         conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0))
-        }
+        startForegroundCompat()
 
         extractionJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -197,13 +219,15 @@ class ExtractRarService : Service() {
                 } else {
                     directFilePath
                 }
-                if (filesToExtract?.isEmpty() == true) {
+                if (filesToExtract.isNullOrEmpty()) {
+                    EventBus.emit(AppEvent.ExtractionError(getString(R.string.no_file_selected), currentTaskId))
                     return@launch
                 }
 
-                val modifiedFilePath = getModifiedFilePath(filesToExtract ?: "")
+                val modifiedFilePath = getModifiedFilePath(filesToExtract)
                 extractArchive(modifiedFilePath, useAppNameDir, destinationPath, bypassZipLimits, createSubfolder)
             } finally {
+                zeroPassword()
                 if (!jobId.isNullOrEmpty()) {
                     try {
                         fileOperationsDao.deleteFilesForJob(jobId)
@@ -211,7 +235,8 @@ class ExtractRarService : Service() {
                     }
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopSelf(startId)
+                stopForegroundService()
+                stopSelf(latestStartId)
             }
         }
 
@@ -219,8 +244,13 @@ class ExtractRarService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        if (conflictTaskId != 0L) {
+            ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
+        }
         extractionJob?.cancel()
         serviceScope.coroutineContext.cancelChildren()
+        zeroPassword()
+        EventBus.emit(AppEvent.ExtractionError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
         stopSelf(startId)
     }
@@ -231,9 +261,19 @@ class ExtractRarService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (conflictTaskId != 0L) {
+            ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
+        }
+        if (extractionJob?.isActive == true) {
+            EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
+        }
         serviceScope.cancel()
         extractionJob?.cancel()
-        unregisterReceiver(cancelReceiver)
+        zeroPassword()
+        try {
+            unregisterReceiver(cancelReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     private fun createNotificationChannel() {
@@ -249,10 +289,10 @@ class ExtractRarService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
-            0,
+            NOTIFICATION_ID,
             cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -357,9 +397,17 @@ class ExtractRarService : Service() {
                 destinationDir = destinationDir
             )
             val archiveOpenVolumeCallback = ArchiveOpenMultipartRarCallback(inputDir)
-            val inStream: IInStream? = archiveOpenVolumeCallback.getStream(file.name)
-            if (inStream != null) {
-                val inArchive: IInArchive = SevenZip.openInArchive(archiveFormat, inStream, archiveOpenVolumeCallback)
+            var inArchive: IInArchive? = null
+            try {
+                val inStream: IInStream? = archiveOpenVolumeCallback.getStream(file.name)
+                if (inStream == null) {
+                    session.discardOnFailure()
+                    val errorMessage = getString(R.string.general_error_msg)
+                    showErrorNotification(errorMessage)
+                    EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
+                    return
+                }
+                inArchive = SevenZip.openInArchive(archiveFormat, inStream, archiveOpenVolumeCallback)
 
                 val extractCallback = ExtractCallback(
                     inArchive,
@@ -419,11 +467,12 @@ class ExtractRarService : Service() {
                     }
                 } finally {
                     extractCallback.closeStream()
-                    inArchive.close()
-                    archiveOpenVolumeCallback.close()
-                    if (useAppNameDir && !limitExceeded) {
-                        FileUtils.deleteInternalFileIfNeeded(this, file)
-                    }
+                }
+            } finally {
+                try { inArchive?.close() } catch (_: Exception) {}
+                try { archiveOpenVolumeCallback.close() } catch (_: Exception) {}
+                if (useAppNameDir && !limitExceeded) {
+                    FileUtils.deleteInternalFileIfNeeded(this, file)
                 }
             }
         } catch (e: SevenZipException) {
@@ -686,9 +735,12 @@ class ExtractRarService : Service() {
 
     private fun showLimitExceededNotification(event: AppEvent.ExtractionLimitExceeded) {
         stopForegroundService()
+        val passwordToken = event.password?.takeIf { it.isNotEmpty() }?.let { PendingRetryPasswordStore.store(it) }
         val retryIntent = Intent(this, ExtractRarService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_FILE_PATH, event.filePath)
-            putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
+            if (passwordToken != null) {
+                putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, passwordToken)
+            }
             putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
             putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)

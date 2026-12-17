@@ -46,17 +46,12 @@ data class OngoingTask(
 )
 
 object OngoingTaskManager {
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val nextTaskId = AtomicLong(0L)
     private val _currentTask = MutableStateFlow<OngoingTask?>(null)
     val currentTask: StateFlow<OngoingTask?> = _currentTask.asStateFlow()
 
-    init {
-        scope.launch {
-            EventBus.events.collect { event ->
-                handleEvent(event)
-            }
-        }
+    fun init() {
+        // Eager initialization hook; EventBus.emit updates handleEvent synchronously.
     }
 
     internal fun handleEvent(event: AppEvent) {

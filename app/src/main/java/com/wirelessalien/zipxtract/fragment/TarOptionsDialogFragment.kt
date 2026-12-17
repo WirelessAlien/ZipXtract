@@ -53,11 +53,11 @@ import java.io.File
 
 class TarOptionsDialogFragment : DialogFragment() {
 
-    private lateinit var binding: TarOptionDialogBinding
-    private var adapter: FileAdapter? = null
+    private var _binding: TarOptionDialogBinding? = null
+    private val binding get() = _binding!!
     private lateinit var selectedFilePaths: MutableList<String>
+    private var directoryPaths: Set<String> = emptySet()
     private lateinit var filePathAdapter: FilePathAdapter
-    private var launchedWithFilePaths = false
     private var selectedCompressionFormat: String =
         org.apache.commons.compress.compressors.CompressorStreamFactory.ZSTANDARD
     private var jobId: String? = null
@@ -70,10 +70,6 @@ class TarOptionsDialogFragment : DialogFragment() {
         arguments?.let {
             jobId = it.getString(ARG_JOB_ID)
             defaultOutputDirPath = it.getString(ARG_OUTPUT_DIR_PATH)
-            if (jobId != null) {
-                selectedFilePaths = fileOperationsDao.getFilesForJob(jobId!!).toMutableList()
-                launchedWithFilePaths = true
-            }
         }
     }
 
@@ -81,8 +77,14 @@ class TarOptionsDialogFragment : DialogFragment() {
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = TarOptionDialogBinding.inflate(inflater, container, false)
+        _binding = TarOptionDialogBinding.inflate(inflater, container, false)
         return binding.root
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding?.filePathsRv?.adapter = null
+        _binding = null
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -98,9 +100,10 @@ class TarOptionsDialogFragment : DialogFragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             if (!::selectedFilePaths.isInitialized) {
-                if (adapter != null) {
+                val id = jobId
+                if (id != null) {
                     selectedFilePaths = withContext(Dispatchers.IO) {
-                        adapter!!.getSelectedFilesPaths().toMutableList()
+                        fileOperationsDao.getFilesForJob(id).toMutableList()
                     }
                 } else {
                     binding.progressIndicator.visibility = View.GONE
@@ -112,6 +115,9 @@ class TarOptionsDialogFragment : DialogFragment() {
                     dismiss()
                     return@launch
                 }
+            }
+            directoryPaths = withContext(Dispatchers.IO) {
+                selectedFilePaths.filter { File(it).isDirectory }.toSet()
             }
             binding.progressIndicator.visibility = View.GONE
             initializeUI()
@@ -126,7 +132,7 @@ class TarOptionsDialogFragment : DialogFragment() {
         defaultColor: android.content.res.ColorStateList? = null,
         defaultTextColor: android.content.res.ColorStateList? = null
     ) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val stat = StatFs(path)
                 val availableSize = stat.availableBytes
@@ -177,7 +183,7 @@ class TarOptionsDialogFragment : DialogFragment() {
             return
         }
 
-        filePathAdapter = FilePathAdapter(selectedFilePaths) { filePath ->
+        filePathAdapter = FilePathAdapter(selectedFilePaths, directoryPaths) { filePath ->
             val position = selectedFilePaths.indexOf(filePath)
             if (position != -1) {
                 selectedFilePaths.removeAt(position)
@@ -230,7 +236,7 @@ class TarOptionsDialogFragment : DialogFragment() {
         val defaultTextColor = binding.okButton.textColors
         var totalSize = 0L
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             totalSize = withContext(Dispatchers.IO) {
                 selectedFilePaths.sumOf { File(it).length() }
             }
@@ -245,7 +251,7 @@ class TarOptionsDialogFragment : DialogFragment() {
                 val path = s.toString()
                 binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
                 storageCheckJob?.cancel()
-                storageCheckJob = lifecycleScope.launch {
+                storageCheckJob = viewLifecycleOwner.lifecycleScope.launch {
                     delay(1000)
                     checkStorageForArchive(
                         binding.lowStorageWarning,
@@ -412,13 +418,6 @@ class TarOptionsDialogFragment : DialogFragment() {
     companion object {
         private const val ARG_JOB_ID = "arg_job_id"
         private const val ARG_OUTPUT_DIR_PATH = "arg_output_dir_path"
-
-        fun newInstance(adapter: FileAdapter): TarOptionsDialogFragment {
-            val fragment = TarOptionsDialogFragment()
-            fragment.adapter = adapter
-            fragment.launchedWithFilePaths = false
-            return fragment
-        }
 
         fun newInstance(jobId: String, defaultOutputDirPath: String? = null): TarOptionsDialogFragment {
             val fragment = TarOptionsDialogFragment()

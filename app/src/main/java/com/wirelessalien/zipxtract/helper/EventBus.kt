@@ -66,6 +66,7 @@ object EventBus {
     val events: Flow<AppEvent> = _events.asSharedFlow()
 
     fun emit(event: AppEvent) {
+        OngoingTaskManager.handleEvent(event)
         _events.tryEmit(event)
     }
 }

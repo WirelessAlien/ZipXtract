@@ -47,6 +47,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import com.wirelessalien.zipxtract.activity.MainActivity
 import androidx.preference.PreferenceManager
@@ -114,7 +115,8 @@ import java.util.Locale
 
 class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable {
 
-    private lateinit var binding: FragmentArchiveBinding
+    private var _binding: FragmentArchiveBinding? = null
+    private val binding get() = _binding!!
     private lateinit var adapter: FileAdapter
     private val archiveExtensions = listOf(
         "rar",
@@ -132,7 +134,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         "sz"
     )
     private lateinit var eProgressDialogController: ExtractionProgressDialogController
-    private val coroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val extractionProgressViewModel: com.wirelessalien.zipxtract.viewmodel.ExtractionProgressViewModel by activityViewModels()
     private var searchJob: Job? = null
 
     enum class SortBy {
@@ -181,7 +183,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = FragmentArchiveBinding.inflate(inflater, container, false)
+        _binding = FragmentArchiveBinding.inflate(inflater, container, false)
         return binding.root
     }
 
@@ -325,7 +327,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
         searchJob?.cancel()
 
-        searchJob = coroutineScope.launch {
+        searchJob = viewLifecycleOwner.lifecycleScope.launch {
             searchAllFiles(query, filterType)
                 .flowOn(Dispatchers.IO)
                 .catch { e ->
@@ -340,7 +342,13 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                         adapter.updateFilesAndFilter(ArrayList(files))
                         binding.shimmerViewContainer.stopShimmer()
                         binding.shimmerViewContainer.visibility = View.GONE
-                        binding.recyclerView.visibility = View.VISIBLE
+                        if (files.isEmpty()) {
+                            binding.recyclerView.visibility = View.GONE
+                            binding.emptySearchText.visibility = View.VISIBLE
+                        } else {
+                            binding.recyclerView.visibility = View.VISIBLE
+                            binding.emptySearchText.visibility = View.GONE
+                        }
                     }
                 }
         }
@@ -492,8 +500,12 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             onCancel = {
                 cancelAllServices()
                 eProgressDialogController.dismiss()
-            }
+            },
+            state = extractionProgressViewModel
         )
+        if (OngoingTaskManager.isTaskRunning) {
+            eProgressDialogController.restoreIfVisible()
+        }
     }
 
     private fun showExtractionProgressDialog() {
@@ -558,7 +570,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                 binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
 
                 storageCheckJob?.cancel()
-                storageCheckJob = lifecycleScope.launch {
+                storageCheckJob = viewLifecycleOwner.lifecycleScope.launch {
                     delay(1000)
                     checkStorageForExtraction(
                         binding.lowStorageWarning,
@@ -649,7 +661,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                         .create()
                     loadingDialog.show()
 
-                    lifecycleScope.launch(Dispatchers.IO) {
+                    viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
                         try {
                             val isMultipartZip = MultipartArchiveHelper.isMultipartZip(file)
                             val isMultipart7z = MultipartArchiveHelper.isMultipart7z(file)
@@ -1072,7 +1084,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         defaultColor: android.content.res.ColorStateList? = null,
         defaultTextColor: android.content.res.ColorStateList? = null
     ) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val stat = StatFs(path)
                 val availableSize = stat.availableBytes
@@ -1111,13 +1123,16 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
     override fun onDestroyView() {
         super.onDestroyView()
+        searchJob?.cancel()
         if (::eProgressDialogController.isInitialized) {
-            eProgressDialogController.dismiss()
+            eProgressDialogController.dismissForLifecycle()
         }
+        _binding?.recyclerView?.adapter = null
+        _binding = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        coroutineScope.cancel()
+        searchJob?.cancel()
     }
 }

@@ -117,19 +117,21 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
         }
     }
 
-    suspend fun getSelectedFilesPaths(): List<String> = withContext(Dispatchers.IO) {
-        val selectedPaths = mutableListOf<String>()
-
-        for (i in 0 until selectedItems.size) {
-            val fileItem = filteredFiles[selectedItems.keyAt(i)]
-            selectedPaths.add(fileItem.file.absolutePath)
-
-            if (fileItem.isDirectory) {
-                val directoryPaths = getFilesPathsInsideDirectory(fileItem.file)
-                selectedPaths.addAll(directoryPaths)
-            }
+    suspend fun getSelectedFilesPaths(): List<String> {
+        val selectedItemsSnapshot = (0 until selectedItems.size).mapNotNull { i ->
+            val key = selectedItems.keyAt(i)
+            filteredFiles.getOrNull(key)
         }
-        selectedPaths
+        return withContext(Dispatchers.IO) {
+            val selectedPaths = mutableListOf<String>()
+            for (fileItem in selectedItemsSnapshot) {
+                selectedPaths.add(fileItem.file.absolutePath)
+                if (fileItem.isDirectory) {
+                    selectedPaths.addAll(getFilesPathsInsideDirectory(fileItem.file))
+                }
+            }
+            selectedPaths
+        }
     }
 
     private suspend fun getFilesPathsInsideDirectory(directory: File): List<String> = withContext(
@@ -158,11 +160,11 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
         override fun onClick(v: View?) {
             val position = bindingAdapterPosition
             if (position == RecyclerView.NO_POSITION) return
-            if (v?.id == R.id.card_view || v?.id == R.id.file_icon || v?.id == R.id.file_extension) {
-                if (mainFragment != null && mainFragment.actionMode == null) {
+            if ((v?.id == R.id.card_view || v?.id == R.id.file_icon || v?.id == R.id.file_extension) && mainFragment != null) {
+                if (mainFragment.actionMode == null) {
                     HapticHelper.performLongPress(v)
                     mainFragment.startActionMode(position)
-                } else if (mainFragment != null) {
+                } else {
                     HapticHelper.performContextClick(v)
                     mainFragment.toggleSelection(position)
                     if (mainFragment.getSelectedItemCount() == 0) {

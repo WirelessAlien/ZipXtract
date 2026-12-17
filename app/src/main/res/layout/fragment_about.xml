@@ -21,7 +21,8 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:clickable="true"
-    android:background="@color/md_theme_surface"
+    android:fitsSystemWindows="true"
+    android:background="?attr/colorSurface"
     android:padding="16dp"
     android:gravity="center">
 

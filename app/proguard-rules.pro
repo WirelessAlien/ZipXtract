@@ -48,3 +48,8 @@
 -keepclasseswithmembers,includedescriptorclasses class * {
     native <methods>;
 }
+
+# Keep AppCompatDelegateImpl.mStatusGuard for MainActivity action-mode status bar tinting
+-keepclassmembers class androidx.appcompat.app.AppCompatDelegateImpl {
+    android.view.View mStatusGuard;
+}

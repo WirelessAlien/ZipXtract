@@ -89,7 +89,7 @@ object FileIconHelper {
     fun getFileCategory(name: String, isDirectory: Boolean): FileCategory {
         if (isDirectory) return FileCategory.DIRECTORY
 
-        val lower = name.lowercase(Locale.getDefault())
+        val lower = name.lowercase(Locale.ROOT)
 
         // Compound archive extensions check first
         if (lower.endsWith(".tar.gz") || lower.endsWith(".tar.bz2") || lower.endsWith(".tar.xz") ||
@@ -115,14 +115,14 @@ object FileIconHelper {
     }
 
     fun getDisplayExtension(name: String): String {
-        val lower = name.lowercase(Locale.getDefault())
+        val lower = name.lowercase(Locale.ROOT)
         return when {
             lower.endsWith(".tar.gz") -> "TAR.GZ"
             lower.endsWith(".tar.bz2") -> "TAR.BZ2"
             lower.endsWith(".tar.xz") -> "TAR.XZ"
             lower.endsWith(".tar.zst") -> "TAR.ZST"
             lower.endsWith(".7z.001") -> "7Z.001"
-            else -> name.substringAfterLast('.', "").uppercase(Locale.getDefault())
+            else -> name.substringAfterLast('.', "").uppercase(Locale.ROOT)
         }
     }
 
@@ -142,6 +142,17 @@ object FileIconHelper {
         }
     }
 
+    private fun isContextValidForGlide(context: Context): Boolean {
+        var current: Context? = context
+        while (current is android.content.ContextWrapper) {
+            if (current is android.app.Activity) {
+                return !current.isDestroyed && !current.isFinishing
+            }
+            current = current.baseContext
+        }
+        return true
+    }
+
     fun bindFileIcon(
         cardView: MaterialCardView,
         fileIcon: ImageView,
@@ -155,10 +166,12 @@ object FileIconHelper {
         val density = context.resources.displayMetrics.density
         val defaultPaddingPx = (8 * density).toInt()
 
-        if (category != FileCategory.IMAGE || file == null || !file.exists()) {
-            try {
-                Glide.with(context).clear(fileIcon)
-            } catch (_: Exception) {}
+        if (category != FileCategory.IMAGE || file == null) {
+            if (isContextValidForGlide(context)) {
+                try {
+                    Glide.with(context).clear(fileIcon)
+                } catch (_: Exception) {}
+            }
             fileIcon.scaleType = ImageView.ScaleType.CENTER_INSIDE
         }
 
@@ -189,7 +202,7 @@ object FileIconHelper {
                 val containerColor = ContextCompat.getColor(context, R.color.file_generic_container)
                 cardView.setCardBackgroundColor(containerColor)
 
-                if (file != null && file.exists()) {
+                if (file != null && isContextValidForGlide(context)) {
                     fileIcon.imageTintList = null
                     fileIcon.scaleType = ImageView.ScaleType.CENTER_CROP
                     fileIcon.setPadding(0, 0, 0, 0)
@@ -202,6 +215,7 @@ object FileIconHelper {
 
                     val requestBuilder = Glide.with(context)
                         .asDrawable()
+                        .load(file)
                         .apply(imageLoadingOptions)
                         .sizeMultiplier(0.25f)
 
@@ -209,6 +223,7 @@ object FileIconHelper {
                         .load(file)
                         .apply(imageLoadingOptions)
                         .thumbnail(requestBuilder)
+                        .error(R.drawable.ic_image)
                         .into(fileIcon)
 
                     fileIcon.visibility = View.VISIBLE

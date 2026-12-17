@@ -30,6 +30,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.DELETE_NOTIFICATION_CHANNEL_ID
+import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
@@ -56,12 +57,19 @@ class DeleteFilesService : Service() {
     private var latestStartId = -1
 
     private lateinit var fileOperationsDao: FileOperationsDao
+    @Volatile
+    private var isForeground = false
 
     companion object {
-        const val NOTIFICATION_ID = 23
+        const val NOTIFICATION_ID = NotificationIds.DELETE_FILES_BASE
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        fileOperationsDao = FileOperationsDao(this)
+    }
 
     private fun startForegroundCompat() {
         createNotificationChannel()
@@ -70,15 +78,15 @@ class DeleteFilesService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0, 0))
         }
+        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        fileOperationsDao = FileOperationsDao(this)
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val safeJobId: String
         synchronized(stopLock) {
             latestStartId = startId
-            if (activeJobs.get() <= 0) {
+            if (!isForeground || activeJobs.get() <= 0) {
                 startForegroundCompat()
             }
             if (jobId == null) {
@@ -216,6 +224,7 @@ class DeleteFilesService : Service() {
             .build()
     }
 
+    @Volatile
     private var lastNotifyTime = 0L
 
     private fun updateNotification(progress: Int, total: Int, force: Boolean = false) {
@@ -229,6 +238,7 @@ class DeleteFilesService : Service() {
     }
 
     private fun stopForegroundService() {
+        isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID)

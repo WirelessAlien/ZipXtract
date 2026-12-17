@@ -55,11 +55,11 @@ import java.io.File
 
 class SevenZOptionDialogFragment : DialogFragment() {
 
-    private lateinit var binding: SevenZOptionDialogBinding
-    private var adapter: FileAdapter? = null
+    private var _binding: SevenZOptionDialogBinding? = null
+    private val binding get() = _binding!!
     private lateinit var selectedFilePaths: MutableList<String>
+    private var directoryPaths: Set<String> = emptySet()
     private lateinit var filePathAdapter: FilePathAdapter
-    private var launchedWithFilePaths = false
     private var jobId: String? = null
     private var defaultOutputDirPath: String? = null
     private lateinit var fileOperationsDao: FileOperationsDao
@@ -70,10 +70,6 @@ class SevenZOptionDialogFragment : DialogFragment() {
         arguments?.let {
             jobId = it.getString(ARG_JOB_ID)
             defaultOutputDirPath = it.getString(ARG_OUTPUT_DIR_PATH)
-            if (jobId != null) {
-                selectedFilePaths = fileOperationsDao.getFilesForJob(jobId!!).toMutableList()
-                launchedWithFilePaths = true
-            }
         }
     }
 
@@ -81,8 +77,14 @@ class SevenZOptionDialogFragment : DialogFragment() {
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = SevenZOptionDialogBinding.inflate(inflater, container, false)
+        _binding = SevenZOptionDialogBinding.inflate(inflater, container, false)
         return binding.root
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding?.filePathsRv?.adapter = null
+        _binding = null
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -98,9 +100,10 @@ class SevenZOptionDialogFragment : DialogFragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             if (!::selectedFilePaths.isInitialized) {
-                if (adapter != null) {
+                val id = jobId
+                if (id != null) {
                     selectedFilePaths = withContext(Dispatchers.IO) {
-                        adapter!!.getSelectedFilesPaths().toMutableList()
+                        fileOperationsDao.getFilesForJob(id).toMutableList()
                     }
                 } else {
                     binding.progressIndicator.visibility = View.GONE
@@ -112,6 +115,9 @@ class SevenZOptionDialogFragment : DialogFragment() {
                     dismiss()
                     return@launch
                 }
+            }
+            directoryPaths = withContext(Dispatchers.IO) {
+                selectedFilePaths.filter { File(it).isDirectory }.toSet()
             }
             binding.progressIndicator.visibility = View.GONE
             initializeUI()
@@ -126,7 +132,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
         defaultColor: android.content.res.ColorStateList? = null,
         defaultTextColor: android.content.res.ColorStateList? = null
     ) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val stat = StatFs(path)
                 val availableSize = stat.availableBytes
@@ -177,7 +183,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
             return
         }
 
-        filePathAdapter = FilePathAdapter(selectedFilePaths) { filePath ->
+        filePathAdapter = FilePathAdapter(selectedFilePaths, directoryPaths) { filePath ->
             val position = selectedFilePaths.indexOf(filePath)
             if (position != -1) {
                 selectedFilePaths.removeAt(position)
@@ -230,7 +236,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
         val defaultTextColor = binding.okButton.textColors
         var totalSize = 0L
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             totalSize = withContext(Dispatchers.IO) {
                 selectedFilePaths.sumOf { File(it).length() }
             }
@@ -245,7 +251,7 @@ class SevenZOptionDialogFragment : DialogFragment() {
                 val path = s.toString()
                 binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
                 storageCheckJob?.cancel()
-                storageCheckJob = lifecycleScope.launch {
+                storageCheckJob = viewLifecycleOwner.lifecycleScope.launch {
                     delay(1000)
                     checkStorageForArchive(
                         binding.lowStorageWarning,
@@ -485,13 +491,6 @@ class SevenZOptionDialogFragment : DialogFragment() {
     companion object {
         private const val ARG_JOB_ID = "arg_job_id"
         private const val ARG_OUTPUT_DIR_PATH = "arg_output_dir_path"
-
-        fun newInstance(adapter: FileAdapter): SevenZOptionDialogFragment {
-            val fragment = SevenZOptionDialogFragment()
-            fragment.adapter = adapter
-            fragment.launchedWithFilePaths = false
-            return fragment
-        }
 
         fun newInstance(jobId: String, defaultOutputDirPath: String? = null): SevenZOptionDialogFragment {
             val fragment = SevenZOptionDialogFragment()

@@ -20,19 +20,22 @@ package com.wirelessalien.zipxtract.helper
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import org.json.JSONArray
 
 class SearchHistoryManager(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("search_history", Context.MODE_PRIVATE)
-    private val gson = Gson()
     private val historyKey = "history_list"
     private val maxHistorySize = 10
 
     fun getHistory(): MutableList<String> {
         val json = prefs.getString(historyKey, null) ?: return mutableListOf()
-        val type = object : TypeToken<MutableList<String>>() {}.type
-        return gson.fromJson(json, type)
+        return try {
+            val array = JSONArray(json)
+            MutableList(array.length()) { index -> array.optString(index) }
+                .filterTo(mutableListOf()) { it.isNotEmpty() }
+        } catch (_: Exception) {
+            mutableListOf()
+        }
     }
 
     fun addHistory(query: String) {
@@ -58,7 +61,8 @@ class SearchHistoryManager(context: Context) {
     }
 
     private fun saveHistory(history: List<String>) {
-        val json = gson.toJson(history)
-        prefs.edit { putString(historyKey, json) }
+        val array = JSONArray()
+        history.forEach { array.put(it) }
+        prefs.edit { putString(historyKey, array.toString()) }
     }
 }

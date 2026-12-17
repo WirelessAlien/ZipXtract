@@ -108,7 +108,8 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         val isEncrypted: Boolean
     )
 
-    private lateinit var binding: FragmentSevenZipBinding
+    private var _binding: FragmentSevenZipBinding? = null
+    private val binding get() = _binding!!
     private lateinit var fileOperationsDao: FileOperationsDao
     private var archivePath: String? = null
     private lateinit var adapter: ArchiveItemAdapter
@@ -132,7 +133,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = FragmentSevenZipBinding.inflate(inflater, container, false)
+        _binding = FragmentSevenZipBinding.inflate(inflater, container, false)
         return binding.root
     }
 
@@ -169,10 +170,15 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerView.adapter = adapter
 
+        var systemBarBottom = 0
         ViewCompat.setOnApplyWindowInsetsListener(binding.recyclerView) { v, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.updatePadding(bottom = insets.bottom)
+            systemBarBottom = insets.bottom
+            v.updatePadding(bottom = systemBarBottom + binding.bottomBar.height)
             windowInsets
+        }
+        binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            _binding?.recyclerView?.updatePadding(bottom = systemBarBottom + binding.bottomBar.height)
         }
 
         val initialBottomMargin = (binding.bottomBar.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
@@ -718,7 +724,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
     }
 
     private fun startAddFiles(files: List<File>, updateMode: SevenZUpdateMode) {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val loadingDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
                 .setMessage(getString(R.string.please_wait))
                 .setCancelable(false)
@@ -886,7 +892,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
     private fun startExtractionService(items: List<ArchiveItem>, password: String?, destinationPath: String) {
         val path = archivePath ?: return
         val taskId = OngoingTaskManager.startTaskWithId(TaskType.EXTRACTION, File(path).name, destinationPath) ?: return
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             var serviceStarted = false
             try {
                 val jobId = withContext(Dispatchers.IO) {
@@ -962,6 +968,8 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         activity?.findViewById<View>(R.id.tabLayout)?.visibility = View.VISIBLE
         activity?.supportActionBar?.setDisplayHomeAsUpEnabled(false)
         activity?.supportActionBar?.title = getString(R.string.app_name)
+        _binding?.recyclerView?.adapter = null
+        _binding = null
     }
 
     override fun onDestroy() {

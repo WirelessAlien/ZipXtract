@@ -21,6 +21,7 @@ import android.util.Log
 import net.sf.sevenzipjbinding.IArchiveOpenVolumeCallback
 import net.sf.sevenzipjbinding.IInStream
 import net.sf.sevenzipjbinding.PropID
+import net.sf.sevenzipjbinding.SevenZipException
 import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import java.io.File
 import java.io.FileNotFoundException
@@ -34,37 +35,58 @@ class ArchiveOpenMultipart7zCallback(private val parentDir: File) : IArchiveOpen
         return null
     }
 
+    @Throws(SevenZipException::class)
+    private fun resolveSafeVolumeFile(filename: String): File {
+        val normalized = filename.replace('\u0000', '_').replace('\\', '/')
+        val safeName = File(normalized).name
+        if (safeName.isEmpty() || safeName == "." || safeName == "..") {
+            throw SevenZipException("Invalid multipart 7z volume name: $filename")
+        }
+        val parentCanonical = parentDir.canonicalPath
+        val safePrefix = if (parentCanonical.endsWith(File.separator)) {
+            parentCanonical
+        } else {
+            parentCanonical + File.separator
+        }
+        val candidate = File(parentDir, safeName)
+        if (!candidate.canonicalPath.startsWith(safePrefix)) {
+            throw SevenZipException("Path traversal detected in multipart 7z volume: $filename")
+        }
+        return candidate
+    }
+
+    @Throws(SevenZipException::class)
     override fun getStream(filename: String?): IInStream? {
         if (filename == null) return null
         return try {
-            // First check if we already have this file open
-            var randomAccessFile = openedRandomAccessFileList[filename]
+            val volumeFile = resolveSafeVolumeFile(filename)
+            val safeKey = volumeFile.canonicalPath
+            var randomAccessFile = openedRandomAccessFileList[safeKey]
             if (randomAccessFile != null) {
-                val volumeFile = File(parentDir, File(filename).name)
                 if (!randomAccessFile.channel.isOpen) {
                     randomAccessFile = RandomAccessFile(volumeFile, "r")
-                    openedRandomAccessFileList[filename] = randomAccessFile
+                    openedRandomAccessFileList[safeKey] = randomAccessFile
                 } else {
                     randomAccessFile.seek(0)
                 }
                 return RandomAccessFileInStream(randomAccessFile)
             }
 
-            val volumeFile = File(parentDir, File(filename).name)
-
             if (!volumeFile.exists()) {
                 return null
             }
 
             randomAccessFile = RandomAccessFile(volumeFile, "r")
-            openedRandomAccessFileList[filename] = randomAccessFile
+            openedRandomAccessFileList[safeKey] = randomAccessFile
             RandomAccessFileInStream(randomAccessFile)
+        } catch (e: SevenZipException) {
+            throw e
         } catch (e: FileNotFoundException) {
             Log.e("7zExtract", "Failed to open volume: ${e.message}", e)
             null
         } catch (e: Exception) {
             Log.e("7zExtract", "Error accessing volume: ${e.message}", e)
-            throw RuntimeException(e)
+            throw SevenZipException("Error accessing volume: $filename", e)
         }
     }
 

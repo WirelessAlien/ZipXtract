@@ -18,13 +18,40 @@
 package com.wirelessalien.zipxtract
 
 import android.app.Application
+import android.os.Build
 import com.google.android.material.color.DynamicColors
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
         // Apply dynamic color
         DynamicColors.applyToActivitiesIfAvailable(this)
+        com.wirelessalien.zipxtract.helper.OngoingTaskManager.init()
+        installCrashLogger()
+    }
 
+    private fun installCrashLogger() {
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                PrintWriter(sw).use { pw ->
+                    pw.println("App Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    pw.println("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                    pw.println("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+                    pw.println("Thread: ${thread.name}")
+                    pw.println()
+                    throwable.printStackTrace(pw)
+                }
+                File(cacheDir, "Crash_Log.txt").writeText(sw.toString())
+            } catch (_: Throwable) {
+                // Never mask the original crash if logging fails
+            } finally {
+                defaultHandler?.uncaughtException(thread, throwable)
+            }
+        }
     }
 }

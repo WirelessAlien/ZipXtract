@@ -21,6 +21,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
+import java.io.File
 
 object StorageHelper {
 
@@ -30,7 +31,10 @@ object StorageHelper {
             val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
             val storageVolumes = storageManager.storageVolumes
             for (storageVolume in storageVolumes) {
-                if (storageVolume.isRemovable) {
+                if (storageVolume.isRemovable &&
+                    (storageVolume.state == Environment.MEDIA_MOUNTED ||
+                        storageVolume.state == Environment.MEDIA_MOUNTED_READ_ONLY)
+                ) {
                     val path = storageVolume.directory?.absolutePath
                     if (path != null) return path
                 }
@@ -43,6 +47,9 @@ object StorageHelper {
 
         for (dir in externalFilesDirs) {
             if (dir == null) continue
+            if (Environment.getExternalStorageState(dir) != Environment.MEDIA_MOUNTED &&
+                Environment.getExternalStorageState(dir) != Environment.MEDIA_MOUNTED_READ_ONLY
+            ) continue
             val path = dir.absolutePath
             // If path is on primary storage, skip
             if (path.startsWith(primaryStorage.absolutePath)) continue
@@ -55,14 +62,21 @@ object StorageHelper {
         return null
     }
 
+    private fun canonicalizeOrAbsolute(file: File): String = try {
+        file.canonicalPath
+    } catch (_: Exception) {
+        file.absolutePath
+    }
+
     fun isAndroidDataDir(path: String, context: Context): Boolean {
-        val excludedPath1 = Environment.getExternalStorageDirectory().absolutePath + "/Android"
-        if (path == excludedPath1 || path.startsWith("$excludedPath1/")) return true
+        val canonicalTarget = canonicalizeOrAbsolute(File(path))
+        val excludedPath1 = canonicalizeOrAbsolute(File(Environment.getExternalStorageDirectory(), "Android"))
+        if (canonicalTarget == excludedPath1 || canonicalTarget.startsWith("$excludedPath1/")) return true
 
         val sdCardPath = getSdCardPath(context)
         if (sdCardPath != null) {
-            val excludedPath2 = "$sdCardPath/Android"
-            if (path == excludedPath2 || path.startsWith("$excludedPath2/")) return true
+            val excludedPath2 = canonicalizeOrAbsolute(File(sdCardPath, "Android"))
+            if (canonicalTarget == excludedPath2 || canonicalTarget.startsWith("$excludedPath2/")) return true
         }
         return false
     }

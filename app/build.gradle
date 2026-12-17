@@ -62,19 +62,22 @@ android {
         unitTests.returnDefaultValues = true
     }
 
-    packagingOptions {
+    packaging {
         resources {
             excludes += [
-                    'META-INF/**',
-                    '**.txt'
+                    'META-INF/DEPENDENCIES',
+                    'META-INF/INDEX.LIST',
+                    'META-INF/*.kotlin_module',
+                    'META-INF/AL2.0',
+                    'META-INF/LGPL2.1'
             ]
         }
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
             keepDebugSymbols += [
-                    'lib7-Zip-JBinding.so',
-                    'libarchive-jni.so',
-                    'libzstd-jni-1.5.7-2.so'
+                    '**/lib7-Zip-JBinding.so',
+                    '**/libarchive-jni.so',
+                    '**/libzstd-jni-*.so'
             ]
         }
     }
@@ -88,7 +91,6 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
     implementation 'androidx.preference:preference-ktx:1.2.1'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.2.0'
-    implementation 'com.google.code.gson:gson:2.14.0'
     implementation 'androidx.activity:activity:1.13.0'
 
     //glide

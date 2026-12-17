@@ -87,12 +87,8 @@ object EncryptionCheckHelper {
         } catch (e: Exception) {
             throw e
         } finally {
-            try {
-                inArchive?.close()
-                callback.close()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+            try { inArchive?.close() } catch (e: Exception) { e.printStackTrace() }
+            try { callback.close() } catch (e: Exception) { e.printStackTrace() }
         }
     }
 
@@ -113,13 +109,9 @@ object EncryptionCheckHelper {
         } catch (e: Exception) {
             throw e
         } finally {
-            try {
-                inArchive?.close()
-                inStream?.close()
-                callback.close()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+            try { inArchive?.close() } catch (e: Exception) { e.printStackTrace() }
+            try { inStream?.close() } catch (e: Exception) { e.printStackTrace() }
+            try { callback.close() } catch (e: Exception) { e.printStackTrace() }
         }
     }
 
@@ -138,13 +130,8 @@ object EncryptionCheckHelper {
         } catch (e: Exception) {
             throw e
         } finally {
-            try {
-                inArchive?.close()
-                // inStream does not need closing as it wraps RAF
-                randomAccessFile?.close()
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+            try { inArchive?.close() } catch (e: Exception) { e.printStackTrace() }
+            try { randomAccessFile?.close() } catch (e: Exception) { e.printStackTrace() }
         }
     }
 

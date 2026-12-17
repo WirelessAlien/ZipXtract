@@ -213,7 +213,9 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".activity.SettingsActivity"/>
+        <activity
+            android:name=".activity.SettingsActivity"
+            android:exported="false" />
 
         <service
             android:name=".service.ExtractArchiveService"

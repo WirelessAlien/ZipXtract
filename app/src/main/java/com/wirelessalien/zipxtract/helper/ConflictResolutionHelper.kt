@@ -6,6 +6,10 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.DialogFileConflictBinding
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 object ConflictResolutionHelper {
@@ -46,93 +50,104 @@ object ConflictResolutionHelper {
         context: Context,
         files: List<File>,
         destinationDir: File,
+        scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
         onFinished: (resolvedPairs: List<Pair<String, String?>>) -> Unit
     ) {
-        val (nonConflicting, conflicting) = partitionConflicts(files, destinationDir)
-
-        if (conflicting.isEmpty()) {
-            onFinished(nonConflicting)
-            return
-        }
-
-        val resolved = nonConflicting.toMutableList()
-        var doForAllAction: ConflictAction? = null
-        var currentIndex = 0
-
-        fun applyAction(file: File, action: ConflictAction) {
-            when (action) {
-                ConflictAction.SKIP -> {
-                    // Omit file from resolved
-                }
-                ConflictAction.REPLACE -> {
-                    resolved.add(file.absolutePath to null)
-                }
-                ConflictAction.KEEP_BOTH -> {
-                    val reservedNames = resolved.mapNotNull { it.second ?: File(it.first).name }.toSet()
-                    val uniqueFile = FileUtils.getUniqueDestinationFile(
-                        destinationDir,
-                        file.name,
-                        reservedNames,
-                        isDirectory = file.isDirectory
-                    )
-                    resolved.add(file.absolutePath to uniqueFile.name)
-                }
-            }
-        }
-
-        fun processNext() {
-            while (currentIndex < conflicting.size) {
-                val currentFile = conflicting[currentIndex]
-
-                val actionToUse = doForAllAction
-                if (actionToUse != null) {
-                    applyAction(currentFile, actionToUse)
-                    currentIndex++
-                    continue
-                }
-
-                val binding = DialogFileConflictBinding.inflate(LayoutInflater.from(context))
-                binding.textConflictMessage.text = context.getString(R.string.conflict_dialog_message, currentFile.name)
-
-                var dialog: AlertDialog? = null
-
-                val handleChoice = { action: ConflictAction ->
-                    if (binding.checkboxDoForAll.isChecked) {
-                        doForAllAction = action
-                    }
-                    applyAction(currentFile, action)
-                    dialog?.dismiss()
-                    currentIndex++
-                    processNext()
-                }
-
-                binding.btnSkip.setOnClickListener {
-                    handleChoice(ConflictAction.SKIP)
-                }
-
-                binding.btnReplace.setOnClickListener {
-                    handleChoice(ConflictAction.REPLACE)
-                }
-
-                binding.btnKeepBoth.setOnClickListener {
-                    handleChoice(ConflictAction.KEEP_BOTH)
-                }
-
-                dialog = MaterialAlertDialogBuilder(context, R.style.MaterialDialog)
-                    .setView(binding.root)
-                    .setCancelable(true)
-                    .setOnCancelListener {
-                        onFinished(emptyList())
-                    }
-                    .create()
-
-                dialog.show()
-                return
+        scope.launch {
+            val (nonConflicting, conflicting) = withContext(Dispatchers.IO) {
+                partitionConflicts(files, destinationDir)
             }
 
-            onFinished(resolved)
-        }
+            if (conflicting.isEmpty()) {
+                onFinished(nonConflicting)
+                return@launch
+            }
 
-        processNext()
+            val resolved = nonConflicting.toMutableList()
+            var doForAllAction: ConflictAction? = null
+            var currentIndex = 0
+
+            suspend fun applyAction(file: File, action: ConflictAction) {
+                when (action) {
+                    ConflictAction.SKIP -> {
+                        // Omit file from resolved
+                    }
+                    ConflictAction.REPLACE -> {
+                        resolved.add(file.absolutePath to null)
+                    }
+                    ConflictAction.KEEP_BOTH -> {
+                        val reservedNames = resolved.mapNotNull { it.second ?: File(it.first).name }.toSet()
+                        val uniqueFile = withContext(Dispatchers.IO) {
+                            FileUtils.getUniqueDestinationFile(
+                                destinationDir,
+                                file.name,
+                                reservedNames,
+                                isDirectory = file.isDirectory
+                            )
+                        }
+                        resolved.add(file.absolutePath to uniqueFile.name)
+                    }
+                }
+            }
+
+            fun processNext() {
+                scope.launch {
+                    while (currentIndex < conflicting.size) {
+                        val currentFile = conflicting[currentIndex]
+
+                        val actionToUse = doForAllAction
+                        if (actionToUse != null) {
+                            applyAction(currentFile, actionToUse)
+                            currentIndex++
+                            continue
+                        }
+
+                        val binding = DialogFileConflictBinding.inflate(LayoutInflater.from(context))
+                        binding.textConflictMessage.text = context.getString(R.string.conflict_dialog_message, currentFile.name)
+
+                        var dialog: AlertDialog? = null
+
+                        val handleChoice = { action: ConflictAction ->
+                            if (binding.checkboxDoForAll.isChecked) {
+                                doForAllAction = action
+                            }
+                            dialog?.dismiss()
+                            scope.launch {
+                                applyAction(currentFile, action)
+                                currentIndex++
+                                processNext()
+                            }
+                        }
+
+                        binding.btnSkip.setOnClickListener {
+                            handleChoice(ConflictAction.SKIP)
+                        }
+
+                        binding.btnReplace.setOnClickListener {
+                            handleChoice(ConflictAction.REPLACE)
+                        }
+
+                        binding.btnKeepBoth.setOnClickListener {
+                            handleChoice(ConflictAction.KEEP_BOTH)
+                        }
+
+                        dialog = MaterialAlertDialogBuilder(context, R.style.MaterialDialog)
+                            .setView(binding.root)
+                            .setCancelable(true)
+                            .setOnCancelListener {
+                                onFinished(emptyList())
+                            }
+                            .create()
+
+                        dialog.show()
+                        return@launch
+                    }
+
+                    onFinished(resolved)
+                }
+            }
+
+            processNext()
+        }
     }
 }

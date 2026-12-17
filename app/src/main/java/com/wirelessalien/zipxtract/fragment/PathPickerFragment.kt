@@ -47,11 +47,10 @@ import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.adapter.FilePickerAdapter
 import com.wirelessalien.zipxtract.databinding.DialogPathPickerBinding
 import com.wirelessalien.zipxtract.helper.StorageHelper
-import kotlinx.coroutines.CoroutineScope
+import androidx.fragment.app.setFragmentResult
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -71,13 +70,13 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
     private var sortBy: SortBy = SortBy.SORT_BY_NAME
     private var sortAscending: Boolean = true
     private var fileLoadingJob: Job? = null
-    private val coroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     interface PathPickerListener {
         fun onPathSelected(path: String)
     }
 
-    private lateinit var binding: DialogPathPickerBinding
+    private var _binding: DialogPathPickerBinding? = null
+    private val binding get() = _binding!!
     private lateinit var adapter: FilePickerAdapter
     private var currentPath: String = Environment.getExternalStorageDirectory().absolutePath
     private var listener: PathPickerListener? = null
@@ -87,13 +86,28 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        binding = DialogPathPickerBinding.inflate(inflater, container, false)
+        _binding = DialogPathPickerBinding.inflate(inflater, container, false)
         return binding.root
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_CURRENT_PATH, currentPath)
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        fileLoadingJob?.cancel()
+        _binding?.recyclerView?.adapter = null
+        _binding = null
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         isCancelable = false
+        savedInstanceState?.getString(STATE_CURRENT_PATH)?.let {
+            currentPath = it
+        }
 
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         sortBy = SortBy.valueOf(
@@ -108,9 +122,9 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
         binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerView.adapter = adapter
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.recyclerView) { v, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.updatePadding(bottom = insets.bottom)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, windowInsets ->
+            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            v.updatePadding(left = insets.left, top = insets.top, right = insets.right, bottom = insets.bottom)
             windowInsets
         }
 
@@ -122,6 +136,10 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
         }
         binding.btnSelect.setOnClickListener {
             listener?.onPathSelected(currentPath)
+            val requestKey = arguments?.getString(ARG_REQUEST_KEY) ?: DEFAULT_REQUEST_KEY
+            setFragmentResult(requestKey, Bundle().apply {
+                putString(RESULT_PATH, currentPath)
+            })
             dismiss()
         }
 
@@ -169,15 +187,6 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
             }
         }
         (dialog as? ComponentDialog)?.onBackPressedDispatcher?.addCallback(viewLifecycleOwner, backCallback)
-
-        dialog?.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                handleBackNavigation()
-                true
-            } else {
-                false
-            }
-        }
     }
 
     private fun showStoragePopupMenu(view: View) {
@@ -315,7 +324,7 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
         binding.shimmerViewContainer.visibility = View.VISIBLE
         binding.recyclerView.visibility = View.GONE
 
-        fileLoadingJob = coroutineScope.launch {
+        fileLoadingJob = viewLifecycleOwner.lifecycleScope.launch {
             val combinedList = withContext(Dispatchers.IO) {
                 val file = File(path)
                 val fileList = file.listFiles()?.toList() ?: emptyList()
@@ -351,7 +360,7 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
                     directories.reverse()
                 }
 
-                directories
+                directories to FilePickerAdapter.buildMetaMap(directories)
             }
 
 //            if (path == Environment.getExternalStorageDirectory().absolutePath) {
@@ -360,7 +369,7 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
 //                binding.btnAddFolder.visibility = View.VISIBLE
 //            }
 
-            adapter.updateFilesAndFilter(combinedList, binding.searchDirectoryInput.text?.toString())
+            adapter.updateFilesAndFilter(combinedList.first, binding.searchDirectoryInput.text?.toString(), metaMap = combinedList.second)
 
             binding.shimmerViewContainer.stopShimmer()
             binding.shimmerViewContainer.visibility = View.GONE
@@ -389,7 +398,6 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
     override fun onDestroy() {
         super.onDestroy()
         fileLoadingJob?.cancel()
-        coroutineScope.cancel()
     }
 
     override fun onItemClick(file: File, filePath: String) {
@@ -415,8 +423,17 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
     }
 
     companion object {
-        fun newInstance(): PathPickerFragment {
-            return PathPickerFragment()
+        const val DEFAULT_REQUEST_KEY = "path_picker_result"
+        const val RESULT_PATH = "result_path"
+        private const val ARG_REQUEST_KEY = "arg_request_key"
+        private const val STATE_CURRENT_PATH = "state_current_path"
+
+        fun newInstance(requestKey: String = DEFAULT_REQUEST_KEY): PathPickerFragment {
+            return PathPickerFragment().apply {
+                arguments = Bundle().apply {
+                    putString(ARG_REQUEST_KEY, requestKey)
+                }
+            }
         }
     }
 }

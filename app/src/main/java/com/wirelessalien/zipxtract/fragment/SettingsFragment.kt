@@ -139,14 +139,14 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                 pref.setSummary(R.string.extract_path_summary)
             }
 
+            parentFragmentManager.setFragmentResultListener("settings_extract_path", this) { _, bundle ->
+                val path = bundle.getString(PathPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+                sharedPreferences.edit { putString("key_extract_path", path) }
+                pref.summary = path
+            }
+
             pref.setOnPreferenceClickListener {
-                val pathPicker = PathPickerFragment.newInstance()
-                pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                    override fun onPathSelected(path: String) {
-                        sharedPreferences.edit { putString("key_extract_path", path) }
-                        pref.summary = path
-                    }
-                })
+                val pathPicker = PathPickerFragment.newInstance("settings_extract_path")
                 pathPicker.show(parentFragmentManager, "PathPicker")
                 true
             }
@@ -167,14 +167,14 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
                 pref.setSummary(R.string.archive_path_summary)
             }
 
+            parentFragmentManager.setFragmentResultListener("settings_archive_path", this) { _, bundle ->
+                val path = bundle.getString(PathPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+                sharedPreferences.edit { putString("key_archive_path", path) }
+                pref.summary = path
+            }
+
             pref.setOnPreferenceClickListener {
-                val pathPicker = PathPickerFragment.newInstance()
-                pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                    override fun onPathSelected(path: String) {
-                        sharedPreferences.edit { putString("key_archive_path", path) }
-                        pref.summary = path
-                    }
-                })
+                val pathPicker = PathPickerFragment.newInstance("settings_archive_path")
                 pathPicker.show(parentFragmentManager, "PathPicker")
                 true
             }

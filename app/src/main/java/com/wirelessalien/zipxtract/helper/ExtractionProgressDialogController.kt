@@ -24,6 +24,7 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.ProgressDialogExtractBinding
+import com.wirelessalien.zipxtract.viewmodel.ExtractionProgressViewModel
 
 /**
  * Manages the extraction progress dialog and its collapsible tail-following file log.
@@ -31,11 +32,10 @@ import com.wirelessalien.zipxtract.databinding.ProgressDialogExtractBinding
 class ExtractionProgressDialogController(
     private val context: Context,
     layoutInflater: LayoutInflater,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    private val state: ExtractionProgressViewModel = ExtractionProgressViewModel()
 ) {
     private val binding = ProgressDialogExtractBinding.inflate(layoutInflater)
-    private val logBuffer = TailLogBuffer(maxLines = 100)
-    private var isLogExpanded = false
 
     private val dialog: AlertDialog = MaterialAlertDialogBuilder(context, R.style.MaterialDialog)
         .setView(binding.root)
@@ -44,20 +44,26 @@ class ExtractionProgressDialogController(
 
     init {
         binding.detailsToggleButton.setOnClickListener {
-            isLogExpanded = !isLogExpanded
-            binding.logContainer.visibility = if (isLogExpanded) View.VISIBLE else View.GONE
-            binding.detailsToggleButton.setText(if (isLogExpanded) R.string.hide_details else R.string.show_details)
-            if (isLogExpanded) {
-                binding.logScrollView.post { binding.logScrollView.fullScroll(View.FOCUS_DOWN) }
-            }
+            state.isLogExpanded = !state.isLogExpanded
+            applyLogExpansion()
         }
 
         binding.backgroundButton.setOnClickListener {
+            state.isDialogVisible = false
             dialog.dismiss()
         }
 
         binding.cancelButton.setOnClickListener {
+            state.isDialogVisible = false
             onCancel()
+        }
+    }
+
+    private fun applyLogExpansion() {
+        binding.logContainer.visibility = if (state.isLogExpanded) View.VISIBLE else View.GONE
+        binding.detailsToggleButton.setText(if (state.isLogExpanded) R.string.hide_details else R.string.show_details)
+        if (state.isLogExpanded) {
+            binding.logScrollView.post { binding.logScrollView.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
@@ -65,30 +71,70 @@ class ExtractionProgressDialogController(
         get() = dialog.isShowing
 
     fun showNew(initialText: String = context.getString(R.string.extraction_ongoing)) {
-        logBuffer.clear()
+        state.logBuffer.clear()
+        state.progress = 0
+        state.isIndeterminate = false
+        state.indeterminateOnComplete = false
+        state.isLogExpanded = false
+        state.initialText = initialText
+        state.isDialogVisible = true
+
         binding.progressBar.isIndeterminate = false
         binding.progressBar.progress = 0
         binding.progressText.text = initialText
         binding.logTextView.text = context.getString(R.string.waiting_for_files)
-        isLogExpanded = false
-        binding.logContainer.visibility = View.GONE
-        binding.detailsToggleButton.setText(R.string.show_details)
+        applyLogExpansion()
         dialog.show()
     }
 
     fun showExisting() {
+        state.isDialogVisible = true
+        restoreStateToViews()
         if (!dialog.isShowing) {
             dialog.show()
         }
     }
 
+    fun restoreIfVisible() {
+        if (state.isDialogVisible && !dialog.isShowing) {
+            restoreStateToViews()
+            dialog.show()
+        }
+    }
+
+    private fun restoreStateToViews() {
+        if (state.indeterminateOnComplete && state.progress == 100) {
+            binding.progressBar.isIndeterminate = true
+            binding.progressText.text = context.getString(R.string.extraction_ongoing)
+        } else {
+            binding.progressBar.isIndeterminate = state.isIndeterminate
+            binding.progressBar.progress = state.progress
+            binding.progressText.text = if (state.progress > 0) {
+                context.getString(R.string.extracting_progress, state.progress)
+            } else {
+                state.initialText ?: context.getString(R.string.extraction_ongoing)
+            }
+        }
+        val logText = state.logBuffer.asText()
+        binding.logTextView.text = logText.ifEmpty { context.getString(R.string.waiting_for_files) }
+        applyLogExpansion()
+    }
+
     fun dismiss() {
+        state.isDialogVisible = false
+        if (dialog.isShowing) {
+            dialog.dismiss()
+        }
+    }
+
+    fun dismissForLifecycle() {
         if (dialog.isShowing) {
             dialog.dismiss()
         }
     }
 
     fun setIndeterminate(indeterminate: Boolean) {
+        state.isIndeterminate = indeterminate
         binding.progressBar.isIndeterminate = indeterminate
     }
 
@@ -97,19 +143,23 @@ class ExtractionProgressDialogController(
         currentFile: String?,
         indeterminateOnComplete: Boolean = false
     ) {
+        state.progress = progress
+        state.indeterminateOnComplete = indeterminateOnComplete
         if (indeterminateOnComplete && progress == 100) {
+            state.isIndeterminate = true
             binding.progressBar.isIndeterminate = true
             binding.progressText.text = context.getString(R.string.extraction_ongoing)
         } else {
+            state.isIndeterminate = false
             binding.progressBar.isIndeterminate = false
             binding.progressBar.progress = progress
             binding.progressText.text = context.getString(R.string.extracting_progress, progress)
         }
 
-        if (logBuffer.append(currentFile)) {
+        if (state.logBuffer.append(currentFile)) {
             val wasAtBottom = !binding.logScrollView.canScrollVertically(1)
-            binding.logTextView.text = logBuffer.asText()
-            if (isLogExpanded && wasAtBottom) {
+            binding.logTextView.text = state.logBuffer.asText()
+            if (state.isLogExpanded && wasAtBottom) {
                 binding.logScrollView.post { binding.logScrollView.fullScroll(View.FOCUS_DOWN) }
             }
         }

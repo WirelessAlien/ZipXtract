@@ -39,6 +39,7 @@ import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ARCHIVE_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_ARCHIVE_DIR_PATH
+import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
@@ -69,7 +70,7 @@ class ArchiveSplitZipService : Service() {
     private lateinit var fileOperationsDao: FileOperationsDao
 
     companion object {
-        const val NOTIFICATION_ID = 14
+        const val NOTIFICATION_ID = NotificationIds.ARCHIVE_SPLIT_ZIP_BASE
 
         internal fun splitPartPattern(baseName: String): Regex =
             Regex("^" + Regex.escape(baseName) + "\\.z\\d+$", RegexOption.IGNORE_CASE)
@@ -106,6 +107,8 @@ class ArchiveSplitZipService : Service() {
     private var currentTaskId: Long? = null
     @Volatile
     private var latestStartId = -1
+    @Volatile
+    private var isForeground = false
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -113,7 +116,6 @@ class ArchiveSplitZipService : Service() {
                 progressMonitor?.isCancelAllTasks = true
                 archiveJob?.cancel()
                 EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
-                stopForegroundService()
             }
         }
     }
@@ -133,11 +135,15 @@ class ArchiveSplitZipService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0))
         }
+        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         if (archiveJob?.isActive == true) {
+            if (!isForeground) {
+                startForegroundCompat()
+            }
             val rejectedJobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
             if (rejectedJobId != null) {
                 serviceScope.launch {
@@ -212,6 +218,7 @@ class ArchiveSplitZipService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
+                stopForegroundService()
                 stopSelf(latestStartId)
             }
         }
@@ -219,17 +226,26 @@ class ArchiveSplitZipService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        progressMonitor?.isCancelAllTasks = true
         archiveJob?.cancel()
         serviceScope.coroutineContext.cancelChildren()
+        EventBus.emit(AppEvent.ArchiveError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
         stopSelf(startId)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        progressMonitor?.isCancelAllTasks = true
+        if (archiveJob?.isActive == true) {
+            EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
+        }
         serviceScope.cancel()
         archiveJob?.cancel()
-        unregisterReceiver(cancelReceiver)
+        try {
+            unregisterReceiver(cancelReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     private fun createNotificationChannel() {
@@ -245,10 +261,10 @@ class ArchiveSplitZipService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
-            0,
+            NOTIFICATION_ID,
             cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -292,6 +308,7 @@ class ArchiveSplitZipService : Service() {
         var createdParentDir: File? = null
         var createdBaseName: String? = null
         var completed = false
+        var createdZipFile: ZipFile? = null
         try {
             val zipParameters = ZipParameters().apply {
                 this.compressionMethod = compressionMethod
@@ -332,6 +349,7 @@ class ArchiveSplitZipService : Service() {
             createdBaseName = outputFile.nameWithoutExtension
 
             val zipFile = ZipFile(outputFile)
+            createdZipFile = zipFile
             if (isEncrypted) {
                 zipFile.setPassword(password?.toCharArray())
             }
@@ -376,15 +394,20 @@ class ArchiveSplitZipService : Service() {
                 return
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             e.printStackTrace()
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ArchiveError(e.message, currentTaskId))
         } finally {
+            val deadline = System.currentTimeMillis() + 5000L
+            while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            try {
+                createdZipFile?.close()
+            } catch (_: Exception) {
+            }
             if (!completed) {
-                val deadline = System.currentTimeMillis() + 5000L
-                while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(25)
-                }
                 cleanupSplitParts(createdParentDir, createdBaseName)
                 ExtractionSupport.discard(createdFile)
             }

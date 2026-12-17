@@ -21,6 +21,7 @@ object ServiceConstants {
     const val EXTRA_JOB_ID = "com.wirelessalien.zipxtract.EXTRA_JOB_ID"
     const val EXTRA_ARCHIVE_NAME = "archiveName"
     const val EXTRA_PASSWORD = "password"
+    const val EXTRA_PASSWORD_TOKEN = "com.wirelessalien.zipxtract.EXTRA_PASSWORD_TOKEN"
     const val EXTRA_COMPRESSION_METHOD = "compressionMethod"
     const val EXTRA_COMPRESSION_LEVEL = "compressionLevel"
     const val EXTRA_IS_ENCRYPTED = "isEncrypted"

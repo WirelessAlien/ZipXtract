@@ -100,7 +100,11 @@ object RenameHelper {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return NameValidationResult.EMPTY
         if (trimmed == "." || trimmed == "..") return NameValidationResult.INVALID_CHARS
-        if (name.contains('/') || name.contains('\\') || name.contains('\u0000')) {
+        val illegalChars = charArrayOf('/', '\\', '\u0000', ':', '*', '?', '"', '<', '>', '|')
+        if (name.any { it in illegalChars }) {
+            return NameValidationResult.INVALID_CHARS
+        }
+        if (trimmed.toByteArray(Charsets.UTF_8).size > 255) {
             return NameValidationResult.INVALID_CHARS
         }
         return NameValidationResult.VALID
@@ -198,7 +202,7 @@ object RenameHelper {
             }
         }
 
-        val sourcePaths = files.map { it.absolutePath }.toSet()
+        val sourcePaths = files.map { it.absolutePath.lowercase(Locale.ROOT) }.toSet()
         val seenTargets = mutableMapOf<Pair<String, String>, Int>()
         rawTargets.forEach { (file, newName) ->
             val key = (file.parent ?: "") to newName.lowercase(Locale.ROOT)
@@ -222,7 +226,7 @@ object RenameHelper {
             val parent = file.parentFile
             if (parent != null) {
                 val target = File(parent, newName)
-                if (target.exists() && !sourcePaths.contains(target.absolutePath)) {
+                if (target.exists() && !sourcePaths.contains(target.absolutePath.lowercase(Locale.ROOT))) {
                     val isSameCaseInsensitive = try {
                         file.name.equals(newName, ignoreCase = true) &&
                             file.canonicalFile == target.canonicalFile
@@ -250,9 +254,9 @@ object RenameHelper {
             return BatchRenameSummary(0, skippedCount, failedCount, emptyList())
         }
 
-        val sourcePaths = actionable.map { it.sourceFile.absolutePath }.toSet()
+        val sourcePaths = actionable.map { it.sourceFile.absolutePath.lowercase(Locale.ROOT) }.toSet()
         val targetPaths = actionable.mapNotNull { item ->
-            item.sourceFile.parentFile?.let { File(it, item.newName).absolutePath }
+            item.sourceFile.parentFile?.let { File(it, item.newName).absolutePath.lowercase(Locale.ROOT) }
         }.toSet()
         val staged = mutableListOf<Triple<File, File, File>>() // (original, currentOnDisk, finalTarget)
 
@@ -265,9 +269,9 @@ object RenameHelper {
                 continue
             }
             val target = File(parent, item.newName)
-            val needsStaging = targetPaths.contains(source.absolutePath) ||
+            val needsStaging = targetPaths.contains(source.absolutePath.lowercase(Locale.ROOT)) ||
                 (target.exists() && (
-                    sourcePaths.contains(target.absolutePath) ||
+                    sourcePaths.contains(target.absolutePath.lowercase(Locale.ROOT)) ||
                         source.name.equals(item.newName, ignoreCase = true)
                     ))
 

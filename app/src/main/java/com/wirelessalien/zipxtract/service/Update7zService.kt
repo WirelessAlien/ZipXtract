@@ -19,20 +19,26 @@ package com.wirelessalien.zipxtract.service
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.pm.ServiceInfo
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
+import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
+import com.wirelessalien.zipxtract.helper.LazyRandomAccessFileInStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,16 +71,26 @@ class Update7zService : Service() {
     private lateinit var fileOperationsDao: FileOperationsDao
 
     companion object {
-        const val NOTIFICATION_ID = 24
+        const val NOTIFICATION_ID = NotificationIds.UPDATE_7Z_BASE
     }
 
     private var updateJob: Job? = null
     @Volatile
     private var latestStartId = -1
+    @Volatile
+    private var isForeground = false
     private lateinit var notificationManager: NotificationManager
     private lateinit var notificationBuilder: NotificationCompat.Builder
     private var totalSize: Long = 0
     private var lastProgress = -1
+
+    private val cancelReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == BroadcastConstants.ACTION_CANCEL_OPERATION) {
+                updateJob?.cancel()
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,11 +99,30 @@ class Update7zService : Service() {
         fileOperationsDao = FileOperationsDao(this)
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         createNotificationChannel()
+        ContextCompat.registerReceiver(
+            this,
+            cancelReceiver,
+            IntentFilter(BroadcastConstants.ACTION_CANCEL_OPERATION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    private fun startForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, notificationBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notificationBuilder.build())
+        }
+        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         if (updateJob?.isActive == true) {
+            if (!isForeground) {
+                notificationBuilder = createNotificationBuilder()
+                startForegroundCompat()
+            }
             val rejectedAddJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
             val rejectedRemoveJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID)
             if (rejectedAddJobId != null || rejectedRemoveJobId != null) {
@@ -103,14 +138,10 @@ class Update7zService : Service() {
         }
         lastProgress = -1
         notificationBuilder = createNotificationBuilder()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notificationBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notificationBuilder.build())
-        }
+        startForegroundCompat()
 
         val archivePath = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_PATH) ?: run {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopForegroundService()
             stopSelf(latestStartId)
             return START_NOT_STICKY
         }
@@ -135,6 +166,7 @@ class Update7zService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
+                stopForegroundService()
                 stopSelf(latestStartId)
             }
         }
@@ -144,7 +176,8 @@ class Update7zService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         updateJob?.cancel()
         serviceScope.coroutineContext.cancelChildren()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        EventBus.emit(AppEvent.ArchiveError(getString(R.string.error_updating_archive)))
+        stopForegroundService()
         stopSelf(startId)
     }
 
@@ -244,7 +277,8 @@ class Update7zService : Service() {
                 closeables.remove(inStream)
                 success = true
             } else {
-                tmpFile = File.createTempFile("7z-update", ".tmp", cacheDir)
+                val stagingDir = File(archivePath).parentFile ?: cacheDir
+                tmpFile = File.createTempFile(".7z-update-", ".tmp", stagingDir)
                 val outStream = RandomAccessFileOutStream(RandomAccessFile(tmpFile, "rw"))
                 closeables.add(outStream)
 
@@ -261,6 +295,9 @@ class Update7zService : Service() {
                 }
 
                 override fun setCompleted(completed: Long) {
+                    if (updateJob?.isActive == false) {
+                        throw SevenZipException("Operation cancelled")
+                    }
                     val progress = if (totalSize == 0L) 0 else (completed * 100 / totalSize).toInt()
                     if (progress > lastProgress) {
                         lastProgress = progress
@@ -308,7 +345,7 @@ class Update7zService : Service() {
                         if (file.isDirectory) return null
                         if (file.isFile) {
                             return try {
-                                val stream = RandomAccessFileInStream(RandomAccessFile(file, "r"))
+                                val stream = LazyRandomAccessFileInStream(file)
                                 openStreams.put(index, stream)?.close()
                                 stream
                             } catch (ex: FileNotFoundException) {
@@ -407,8 +444,12 @@ class Update7zService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        serviceScope.cancel()
         updateJob?.cancel()
+        serviceScope.cancel()
+        try {
+            unregisterReceiver(cancelReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     private fun createNotificationChannel() {
@@ -423,11 +464,19 @@ class Update7zService : Service() {
     }
 
     private fun createNotificationBuilder(): NotificationCompat.Builder {
+        val cancelIntent = Intent(BroadcastConstants.ACTION_CANCEL_OPERATION).setPackage(packageName)
+        val cancelPendingIntent = PendingIntent.getBroadcast(
+            this,
+            NOTIFICATION_ID,
+            cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, BroadcastConstants.ARCHIVE_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.updating_archive))
             .setSmallIcon(R.drawable.ic_notification_icon)
             .setProgress(100, 0, true)
             .setOngoing(true)
+            .addAction(R.drawable.ic_close, getString(R.string.cancel), cancelPendingIntent)
     }
 
     private var lastNotifyTime = 0L
@@ -447,6 +496,7 @@ class Update7zService : Service() {
     }
 
     private fun stopForegroundService() {
+        isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         notificationManager.cancel(NOTIFICATION_ID)
     }

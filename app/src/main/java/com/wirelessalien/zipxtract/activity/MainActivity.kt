@@ -86,6 +86,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var quickSearchResultAdapter: QuickSearchResultAdapter
     private var isSearchSubmitted = false
     private var searchJob: Job? = null
+    private var searchDebounceJob: Job? = null
+    private var suppressTabSelectionLoad = false
     private var currentFilterType: String? = null
     private lateinit var callback: OnBackPressedCallback
 
@@ -202,37 +204,35 @@ class MainActivity : AppCompatActivity() {
             updateBackCallbackState()
         }
 
-        val fileName = "Crash_Log.txt"
-        val crashLogFile = File(cacheDir, fileName)
-        if (crashLogFile.exists()) {
-            val crashLog = StringBuilder()
-            try {
-                val reader = BufferedReader(FileReader(crashLogFile))
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    crashLog.append(line)
-                    crashLog.append('\n')
-                }
-                reader.close()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val crashLogFile = File(cacheDir, "Crash_Log.txt")
+            if (!crashLogFile.exists()) return@launch
+            val crashLogText = try {
+                crashLogFile.readText()
             } catch (e: IOException) {
                 e.printStackTrace()
+                return@launch
             }
-
-            val dialogBinding = DialogCrashLogBinding.inflate(layoutInflater)
-            dialogBinding.crashLogText.text = crashLog.toString()
-
-            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-                .setTitle(getString(R.string.crash_log))
-                .setView(dialogBinding.root)
-                .setPositiveButton(getString(R.string.copy_text)) { _, _ ->
-                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    val clip = ClipData.newPlainText("ZipXtract Crash Log", crashLog.toString())
-                    clipboard.setPrimaryClip(clip)
-                    Toast.makeText(this@MainActivity, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton(getString(R.string.close), null)
-                .show()
             crashLogFile.delete()
+            if (crashLogText.isBlank()) return@launch
+
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                val dialogBinding = DialogCrashLogBinding.inflate(layoutInflater)
+                dialogBinding.crashLogText.text = crashLogText
+
+                MaterialAlertDialogBuilder(this@MainActivity, R.style.MaterialDialog)
+                    .setTitle(getString(R.string.crash_log))
+                    .setView(dialogBinding.root)
+                    .setPositiveButton(getString(R.string.copy_text)) { _, _ ->
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = ClipData.newPlainText("ZipXtract Crash Log", crashLogText)
+                        clipboard.setPrimaryClip(clip)
+                        Toast.makeText(this@MainActivity, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton(getString(R.string.close), null)
+                    .show()
+            }
         }
 
         setSupportActionBar(binding.toolbar)
@@ -242,6 +242,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.tabLayout.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                if (suppressTabSelectionLoad) {
+                    updateBackCallbackState()
+                    return
+                }
                 if (supportFragmentManager.backStackEntryCount > 0) {
                     supportFragmentManager.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
                 }
@@ -274,6 +278,13 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             loadFragment(MainFragment())
+        } else {
+            val restored = supportFragmentManager.findFragmentById(R.id.container)
+            if (restored is ArchiveFragment) {
+                suppressTabSelectionLoad = true
+                binding.tabLayout.getTabAt(1)?.select()
+                suppressTabSelectionLoad = false
+            }
         }
 
         handleIntent()
@@ -314,6 +325,12 @@ class MainActivity : AppCompatActivity() {
             }
         )
         binding.searchHistoryRecyclerView.adapter = quickSearchResultAdapter
+        binding.searchHistoryRecyclerView.clipToPadding = false
+        ViewCompat.setOnApplyWindowInsetsListener(binding.searchHistoryRecyclerView) { v, windowInsets ->
+            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, insets.bottom)
+            windowInsets
+        }
 
         refreshHistory()
 
@@ -361,8 +378,12 @@ class MainActivity : AppCompatActivity() {
 
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 val query = s.toString()
+                searchDebounceJob?.cancel()
                 if (query.isNotEmpty()) {
-                    performFastSearch(query)
+                    searchDebounceJob = lifecycleScope.launch {
+                        kotlinx.coroutines.delay(250)
+                        performFastSearch(query)
+                    }
                 } else {
                     searchJob?.cancel()
                     refreshHistory()
@@ -475,7 +496,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             loadFragment(mainFragment)
+            suppressTabSelectionLoad = true
             binding.tabLayout.getTabAt(0)?.select()
+            suppressTabSelectionLoad = false
         }
     }
 
@@ -525,7 +548,9 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     loadFragment(mainFragment)
+                    suppressTabSelectionLoad = true
                     binding.tabLayout.getTabAt(0)?.select()
+                    suppressTabSelectionLoad = false
                 }
             }
             ACTION_OPEN_DIRECTORY -> {

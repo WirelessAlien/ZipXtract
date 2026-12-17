@@ -121,6 +121,7 @@ import com.wirelessalien.zipxtract.helper.PathUtils
 import com.wirelessalien.zipxtract.helper.RenameDialogHelper
 import com.wirelessalien.zipxtract.helper.Searchable
 import com.wirelessalien.zipxtract.helper.StorageHelper
+import com.wirelessalien.zipxtract.helper.SupportPromptDelegate
 import com.wirelessalien.zipxtract.model.FileItem
 import com.wirelessalien.zipxtract.service.Archive7zService
 import com.wirelessalien.zipxtract.service.ArchiveSplitZipService
@@ -183,10 +184,11 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     private lateinit var aProgressDialog: AlertDialog
     private lateinit var aProgressText: TextView
     private val fileOperationViewModel: FileOperationViewModel by activityViewModels()
+    private val extractionProgressViewModel: com.wirelessalien.zipxtract.viewmodel.ExtractionProgressViewModel by activityViewModels()
     private lateinit var aProgressBar: LinearProgressIndicator
-    private lateinit var binding: FragmentMainBinding
+    private var _binding: FragmentMainBinding? = null
+    private val binding get() = _binding!!
     private var fileLoadingJob: Job? = null
-    private val coroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var storageInfoJob: Job? = null
     private var searchJob: Job? = null
     private lateinit var fileOperationsDao: FileOperationsDao
@@ -235,7 +237,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        binding = FragmentMainBinding.inflate(inflater, container, false)
+        _binding = FragmentMainBinding.inflate(inflater, container, false)
 
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val isDialogShown = sharedPreferences.getBoolean("isInfoDialogShown", false)
@@ -477,7 +479,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             }
         }
 
-        checkAndShowDonationFragment()
+        SupportPromptDelegate.maybeShow(requireActivity(), sharedPreferences, checkStoragePermissions())
 
         updateCurrentPathChip()
 
@@ -498,51 +500,54 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         val outputDirPath = arguments?.getString(ARG_OUTPUT_DIR_PATH)
 
         if (jobId != null && archiveType != null) {
-            val filePathsStringList = fileOperationsDao.getFilesForJob(jobId)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val filePathsStringList = withContext(Dispatchers.IO) {
+                    fileOperationsDao.getFilesForJob(jobId)
+                }
+                val validFilePaths = withContext(Dispatchers.IO) {
+                    filePathsStringList.filter { File(it).exists() }
+                }
 
-            val validFilePaths = filePathsStringList.filter { File(it).exists() }
+                if (validFilePaths.isEmpty()) {
+                    Toast.makeText(requireContext(),
+                        getString(R.string.no_valid_files_found_to_archive), Toast.LENGTH_LONG).show()
+                    // Clear arguments even if no valid files, to prevent re-processing
+                    arguments?.remove(ARG_JOB_ID)
+                    arguments?.remove(ARG_ARCHIVE_TYPE)
+                    arguments?.remove(ARG_OUTPUT_DIR_PATH)
+                    updateAdapterWithFullList()
+                    return@launch
+                }
 
-            if (validFilePaths.isEmpty()) {
-                Toast.makeText(requireContext(),
-                    getString(R.string.no_valid_files_found_to_archive), Toast.LENGTH_LONG).show()
-                // Clear arguments even if no valid files, to prevent re-processing
+                val fragmentManager = parentFragmentManager
+                val transaction = fragmentManager.beginTransaction()
+                transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN)
+
+                val newFragment = when (archiveType) {
+                    "ZIP" -> ZipOptionDialogFragment.newInstance(jobId, outputDirPath)
+                    "7Z" -> SevenZOptionDialogFragment.newInstance(jobId, outputDirPath)
+                    "TAR" -> TarOptionsDialogFragment.newInstance(jobId, outputDirPath)
+                    else -> null
+                }
+
+                newFragment?.let {
+                    transaction.add(android.R.id.content, it).addToBackStack(null)
+                    transaction.commit()
+                } ?: Toast.makeText(requireContext(),
+                    getString(R.string.invalid_archive_type), Toast.LENGTH_SHORT).show()
+
                 arguments?.remove(ARG_JOB_ID)
                 arguments?.remove(ARG_ARCHIVE_TYPE)
                 arguments?.remove(ARG_OUTPUT_DIR_PATH)
-                updateAdapterWithFullList()
-                return
-            }
 
-            val fragmentManager = parentFragmentManager
-            val transaction = fragmentManager.beginTransaction()
-            transaction.setTransition(FragmentTransaction.TRANSIT_FRAGMENT_OPEN)
-
-            val newFragment = when (archiveType) {
-                "ZIP" -> ZipOptionDialogFragment.newInstance(jobId, outputDirPath)
-                "7Z" -> SevenZOptionDialogFragment.newInstance(jobId, outputDirPath)
-                "TAR" -> TarOptionsDialogFragment.newInstance(jobId, outputDirPath)
-                else -> null
-            }
-
-            newFragment?.let {
-                transaction.add(android.R.id.content, it).addToBackStack(null)
-                transaction.commit()
-            } ?: Toast.makeText(requireContext(),
-                getString(R.string.invalid_archive_type), Toast.LENGTH_SHORT).show()
-
-            arguments?.remove(ARG_JOB_ID)
-            arguments?.remove(ARG_ARCHIVE_TYPE)
-            arguments?.remove(ARG_OUTPUT_DIR_PATH)
-
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (isAdded) {
+                delay(1000)
+                if (isAdded && view != null) {
                     if (filePathsStringList.size > 1) {
                         unselectAllFiles()
                     }
                     updateAdapterWithFullList()
                 }
-            }, 1000) // Delay to allow dialog to process & avoid immediate UI flicker
-
+            }
         }
     }
 
@@ -721,7 +726,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     private fun updateStorageInfo(path: String) {
         storageInfoJob?.cancel()
-        storageInfoJob = lifecycleScope.launch(Dispatchers.IO) {
+        storageInfoJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             try {
                 // Determine which storage volume the path belongs to
                 val sdCardPath = StorageHelper.getSdCardPath(requireContext())
@@ -861,7 +866,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private fun launchArchiveWithSelectedFiles(createFragment: (String) -> Fragment) {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val loadingDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
                 .setMessage(getString(R.string.please_wait))
                 .setCancelable(false)
@@ -901,7 +906,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private fun launchArchiveWithJob(filePaths: List<String>, createFragment: (String) -> Fragment) {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val loadingDialog = MaterialAlertDialogBuilder(requireContext(), R.style.MaterialDialog)
                 .setMessage(getString(R.string.please_wait))
                 .setCancelable(false)
@@ -958,8 +963,12 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         eProgressDialogController = ExtractionProgressDialogController(
             context = requireContext(),
             layoutInflater = layoutInflater,
-            onCancel = { cancelOngoingTask() }
+            onCancel = { cancelOngoingTask() },
+            state = extractionProgressViewModel
         )
+        if (OngoingTaskManager.isTaskRunning) {
+            eProgressDialogController.restoreIfVisible()
+        }
     }
 
     private fun cancelAllServices() {
@@ -1065,7 +1074,6 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
                         R.id.menu_action_delete -> {
                             deleteSelectedFiles()
-                            actionMode?.finish()
                             true
                         }
                         else -> false
@@ -1098,7 +1106,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 ConflictResolutionHelper.resolveConflicts(
                     ctx,
                     filesToCopyMove,
-                    destinationDir
+                    destinationDir,
+                    scope = viewLifecycleOwner.lifecycleScope
                 ) { resolvedPairs ->
                     if (resolvedPairs.isEmpty()) {
                         Toast.makeText(ctx, R.string.operation_cancelled_all_skipped, Toast.LENGTH_SHORT).show()
@@ -1183,10 +1192,15 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             actionMode?.finish()
             return
         }
-        val totalBytes = selectedFiles.sumOf { if (it.isFile) it.length() else 0L }
-        val sizeString = bytesToString(totalBytes)
+        val filesSnapshot = selectedFiles.toList()
         val countLabel = if (selectedItemCount == 1) getString(R.string.item) else getString(R.string.items)
-        actionMode?.title = getString(R.string.selection_status_format, selectedItemCount, countLabel, sizeString)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val totalBytes = withContext(Dispatchers.IO) {
+                filesSnapshot.sumOf { if (it.isFile) it.length() else 0L }
+            }
+            val sizeString = bytesToString(totalBytes)
+            actionMode?.title = getString(R.string.selection_status_format, selectedItemCount, countLabel, sizeString)
+        }
     }
 
     private fun updateProgressBar(progress: Int) {
@@ -1205,10 +1219,11 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             permissions[Manifest.permission.READ_EXTERNAL_STORAGE] == true) {
             initRecyclerView()
             updateAdapterWithFullList()
+            SupportPromptDelegate.maybeShow(requireActivity(), sharedPreferences, checkStoragePermissions())
         } else {
             Toast.makeText(requireContext(),
                 getString(R.string.permission_denied), Toast.LENGTH_SHORT).show()
-            requireActivity().finish()
+            showPermissionRequestLayout()
         }
     }
 
@@ -1241,40 +1256,37 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 // Permission granted
                 initRecyclerView()
                 updateAdapterWithFullList()
+                SupportPromptDelegate.maybeShow(requireActivity(), sharedPreferences, checkStoragePermissions())
             } else {
                 // Permission denied
                 Toast.makeText(requireContext(), getString(R.string.permission_denied), Toast.LENGTH_SHORT).show()
-                requireActivity().finish()
+                showPermissionRequestLayout()
             }
         } else {
             if (result.resultCode == Activity.RESULT_OK) {
                 // Permission granted
                 initRecyclerView()
                 updateAdapterWithFullList()
+                SupportPromptDelegate.maybeShow(requireActivity(), sharedPreferences, checkStoragePermissions())
             } else {
                 // Permission denied
                 Toast.makeText(requireContext(), getString(R.string.permission_denied), Toast.LENGTH_SHORT).show()
-                requireActivity().finish()
+                showPermissionRequestLayout()
             }
         }
     }
 
-    private fun checkAndShowDonationFragment() {
-        val savedVersionPreference = sharedPreferences.getInt("donation_dialog_version1", 1)
 
-        if (checkStoragePermissions() && savedVersionPreference == 1) {
-            val donationFragment = DonationFragment()
-            donationFragment.show(requireActivity().supportFragmentManager, "donationFragment")
-        }
-    }
 
     private fun initRecyclerView() {
         // Initialize RecyclerView and adapter as before
         binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerView.isNestedScrollingEnabled = false
-        adapter = FileAdapter(requireContext(), this, ArrayList())
-        adapter.setOnItemClickListener(this)
-        adapter.setOnFileLongClickListener(this)
+        if (!::adapter.isInitialized) {
+            adapter = FileAdapter(requireContext(), this, ArrayList())
+            adapter.setOnItemClickListener(this)
+            adapter.setOnFileLongClickListener(this)
+        }
         binding.recyclerView.adapter = adapter
         // Update the adapter with the initial file list
         updateAdapterWithFullList()
@@ -1330,7 +1342,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         if (processEventsJob?.isActive != true) {
-            processEventsJob = lifecycleScope.launch(Dispatchers.Main) {
+            processEventsJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
                 delay(500)
                 while (isActive) {
                     val hasEvents = synchronized(pendingFileEvents) {
@@ -1426,7 +1438,6 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     override fun onDestroy() {
         super.onDestroy()
         fileLoadingJob?.cancel()
-        coroutineScope.cancel()
     }
 
     override fun onResume() {
@@ -1485,7 +1496,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 val path = s.toString()
                 binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
                 storageCheckJob?.cancel()
-                storageCheckJob = lifecycleScope.launch {
+                storageCheckJob = viewLifecycleOwner.lifecycleScope.launch {
                     delay(1000)
                     checkStorageForOperation(
                         binding.lowStorageWarning,
@@ -1747,7 +1758,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
                 if (!isNonArchive) {
                     storageCheckJob?.cancel()
-                    storageCheckJob = lifecycleScope.launch {
+                    storageCheckJob = viewLifecycleOwner.lifecycleScope.launch {
                         delay(1000)
                         checkStorageForOperation(
                             binding.lowStorageWarning,
@@ -1832,7 +1843,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                     bottomSheetDialog.dismiss()
                 } else {
                     loadingDialog.show()
-                    lifecycleScope.launch(Dispatchers.IO) {
+                    viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
                         try {
                             val isMultipartZip = MultipartArchiveHelper.isMultipartZip(file)
                             val isMultipart7z = MultipartArchiveHelper.isMultipart7z(file)
@@ -2441,7 +2452,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             binding.emptyFolderLayout.visibility = View.GONE
             binding.statusTextView.visibility = View.GONE
 
-            fileLoadingJob = coroutineScope.launch(Dispatchers.IO) {
+            fileLoadingJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     val fullFileList = getFiles()
 
@@ -2491,7 +2502,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         viewsDefaultColors: Map<View, android.content.res.ColorStateList?>? = null,
         viewsDefaultTextColors: Map<View, android.content.res.ColorStateList?>? = null
     ) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val stat = StatFs(path)
                 val availableSize = stat.availableBytes
@@ -2549,12 +2560,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         if (query.isNullOrEmpty()) {
             if (wasSearchActive && isExitingSearch) {
                 stopFileObserver()
-                val sdCardPath = StorageHelper.getSdCardPath(requireContext())
-                val basePath = Environment.getExternalStorageDirectory().absolutePath
-                currentPath = if (sdCardPath != null && currentPath?.startsWith(sdCardPath) == true) {
-                    sdCardPath
-                } else {
-                    basePath
+                if (currentPath.isNullOrEmpty()) {
+                    currentPath = Environment.getExternalStorageDirectory().absolutePath
                 }
                 updateCurrentPathChip()
                 updateStorageInfo(currentPath!!)
@@ -2580,7 +2587,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         // Cancel previous search if any
         searchJob?.cancel()
 
-        searchJob = coroutineScope.launch {
+        searchJob = viewLifecycleOwner.lifecycleScope.launch {
             val searchFlow = if (fastSearchEnabled) {
                 searchFilesWithMediaStore(query, filterType, context)
             } else {
@@ -2612,8 +2619,13 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                         adapter.updateFilesAndFilter(ArrayList(files), currentQuery)
                         binding.shimmerViewContainer.stopShimmer()
                         binding.shimmerViewContainer.visibility = View.GONE
-                        binding.recyclerView.visibility = View.VISIBLE
-                        binding.emptyFolderLayout.visibility = View.GONE
+                        if (files.isEmpty()) {
+                            binding.recyclerView.visibility = View.GONE
+                            binding.emptyFolderLayout.visibility = View.VISIBLE
+                        } else {
+                            binding.recyclerView.visibility = View.VISIBLE
+                            binding.emptyFolderLayout.visibility = View.GONE
+                        }
                         binding.statusTextView.visibility = View.GONE
                         binding.swipeRefreshLayout.isRefreshing = false
                     }
@@ -2762,9 +2774,15 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     override fun onDestroyView() {
         super.onDestroyView()
+        fileLoadingJob?.cancel()
+        searchJob?.cancel()
+        storageInfoJob?.cancel()
+        processEventsJob?.cancel()
         if (::eProgressDialogController.isInitialized) {
-            eProgressDialogController.dismiss()
+            eProgressDialogController.dismissForLifecycle()
         }
+        _binding?.recyclerView?.adapter = null
+        _binding = null
     }
 
     companion object {

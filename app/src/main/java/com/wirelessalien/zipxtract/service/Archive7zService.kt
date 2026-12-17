@@ -39,10 +39,12 @@ import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ARCHIVE_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_ARCHIVE_DIR_PATH
+import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
+import com.wirelessalien.zipxtract.helper.LazyRandomAccessFileInStream
 import com.wirelessalien.zipxtract.helper.FileUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +75,7 @@ class Archive7zService : Service() {
 
     private lateinit var fileOperationsDao: FileOperationsDao
     companion object {
-        const val NOTIFICATION_ID = 13
+        const val NOTIFICATION_ID = NotificationIds.ARCHIVE_7Z_BASE
     }
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -81,13 +83,14 @@ class Archive7zService : Service() {
     private var currentTaskId: Long? = null
     @Volatile
     private var latestStartId = -1
+    @Volatile
+    private var isForeground = false
 
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
                 archiveJob?.cancel()
                 EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
-                stopForegroundService()
             }
         }
     }
@@ -107,11 +110,15 @@ class Archive7zService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, createNotification(0))
         }
+        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         if (archiveJob?.isActive == true) {
+            if (!isForeground) {
+                startForegroundCompat()
+            }
             val rejectedJobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
             if (rejectedJobId != null) {
                 serviceScope.launch {
@@ -161,6 +168,7 @@ class Archive7zService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
+                stopForegroundService()
                 stopSelf(latestStartId)
             }
         }
@@ -170,15 +178,22 @@ class Archive7zService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         archiveJob?.cancel()
         serviceScope.coroutineContext.cancelChildren()
+        EventBus.emit(AppEvent.ArchiveError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
         stopSelf(startId)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (archiveJob?.isActive == true) {
+            EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
+        }
         serviceScope.cancel()
         archiveJob?.cancel()
-        unregisterReceiver(cancelReceiver)
+        try {
+            unregisterReceiver(cancelReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     private fun createNotificationChannel() {
@@ -194,10 +209,10 @@ class Archive7zService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
-            0,
+            NOTIFICATION_ID,
             cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -357,7 +372,7 @@ class Archive7zService : Service() {
                                 val file = File(filesToArchive[i])
                                 if (file.isDirectory) return null
                                 return try {
-                                    val stream = RandomAccessFileInStream(RandomAccessFile(file, "r"))
+                                    val stream = LazyRandomAccessFileInStream(file)
                                     openStreams.put(i, stream)?.close()
                                     stream
                                 } catch (ex: FileNotFoundException) {

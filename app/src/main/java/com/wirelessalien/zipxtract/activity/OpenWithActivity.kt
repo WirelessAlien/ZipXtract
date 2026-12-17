@@ -70,12 +70,36 @@ import java.io.InputStream
 class OpenWithActivity : AppCompatActivity() {
 
     private lateinit var fileOperationsDao: FileOperationsDao
+    private val activeDialogs = mutableListOf<androidx.appcompat.app.AlertDialog>()
+
+    private fun trackDialog(dialog: androidx.appcompat.app.AlertDialog): androidx.appcompat.app.AlertDialog {
+        activeDialogs.add(dialog)
+        return dialog
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        activeDialogs.forEach { dialog ->
+            try {
+                if (dialog.isShowing) dialog.dismiss()
+            } catch (_: Exception) {
+            }
+        }
+        activeDialogs.clear()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         fileOperationsDao = FileOperationsDao(this)
 
         handleCrashLog()
+
+        if (savedInstanceState != null) {
+            if (supportFragmentManager.findFragmentByTag("open_with_path_picker") == null) {
+                finish()
+            }
+            return
+        }
 
         when (intent?.action) {
             Intent.ACTION_VIEW -> handleViewIntent()
@@ -126,43 +150,58 @@ class OpenWithActivity : AppCompatActivity() {
     }
 
     private fun handleCrashLog() {
-        val fileName = "Crash_Log.txt"
-        val crashLogFile = File(cacheDir, fileName)
-        if (crashLogFile.exists()) {
-            val crashLog = StringBuilder()
-            try {
-                val reader = BufferedReader(FileReader(crashLogFile))
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    crashLog.append(line)
-                    crashLog.append('\n')
-                }
-                reader.close()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val crashLogFile = File(cacheDir, "Crash_Log.txt")
+            if (!crashLogFile.exists()) return@launch
+            val crashLogText = try {
+                crashLogFile.readText()
             } catch (e: IOException) {
                 e.printStackTrace()
+                return@launch
             }
-
-            val dialogBinding = DialogCrashLogBinding.inflate(layoutInflater)
-            dialogBinding.crashLogText.text = crashLog.toString()
-
-            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-                .setTitle(getString(R.string.crash_log))
-                .setView(dialogBinding.root)
-                .setPositiveButton(getString(R.string.copy_text)) { _, _ ->
-                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    val clip = ClipData.newPlainText("ZipXtract Crash Log", crashLog.toString())
-                    clipboard.setPrimaryClip(clip)
-                    Toast.makeText(this@OpenWithActivity, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton(getString(R.string.close), null)
-                .show()
             crashLogFile.delete()
+            if (crashLogText.isBlank()) return@launch
+
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                val dialogBinding = DialogCrashLogBinding.inflate(layoutInflater)
+                dialogBinding.crashLogText.text = crashLogText
+
+                MaterialAlertDialogBuilder(this@OpenWithActivity, R.style.MaterialDialog)
+                    .setTitle(getString(R.string.crash_log))
+                    .setView(dialogBinding.root)
+                    .setPositiveButton(getString(R.string.copy_text)) { _, _ ->
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = ClipData.newPlainText("ZipXtract Crash Log", crashLogText)
+                        clipboard.setPrimaryClip(clip)
+                        Toast.makeText(this@OpenWithActivity, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton(getString(R.string.close), null)
+                    .show()
+            }
         }
+    }
+
+    private fun isSafeExternalUri(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "content") {
+            val authority = uri.authority?.lowercase() ?: return false
+            val ownAuthority = "${packageName}.provider".lowercase()
+            if (authority == ownAuthority || authority.startsWith("com.wirelessalien.zipxtract") && authority.endsWith(".provider")) {
+                return false
+            }
+            return true
+        }
+        if (scheme == "file") {
+            val path = uri.path ?: return false
+            return !FileUtils.isInsideDataDir(this, File(path))
+        }
+        return false
     }
 
     private fun handleViewIntent() {
         val uri = intent?.data
-        if (uri != null) {
+        if (uri != null && isSafeExternalUri(uri)) {
             processFileAndCheckEncryption(uri)
         } else {
             Toast.makeText(this, getString(R.string.no_file_selected), Toast.LENGTH_SHORT).show()
@@ -452,6 +491,11 @@ class OpenWithActivity : AppCompatActivity() {
     }
 
     private fun handleSingleSendIntent(uri: Uri) {
+        if (!isSafeExternalUri(uri)) {
+            Toast.makeText(this, getString(R.string.no_file_selected), Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         val progressDialog = MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.copying_files))
             .setView(R.layout.dialog_progress)
@@ -515,6 +559,12 @@ class OpenWithActivity : AppCompatActivity() {
     }
 
     private fun handleMultipleSendIntent(uris: List<Uri>) {
+        val safeUris = uris.filter { isSafeExternalUri(it) }
+        if (safeUris.isEmpty()) {
+            Toast.makeText(this, getString(R.string.no_file_selected), Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         val progressDialog = MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.copying_files))
             .setView(R.layout.dialog_progress)
@@ -522,8 +572,8 @@ class OpenWithActivity : AppCompatActivity() {
             .show()
 
         lifecycleScope.launch(Dispatchers.IO) {
-            val resolvedSourceDir = UriPathResolver.resolveSourceDirectory(this@OpenWithActivity, uris)
-            val filePaths = getRealPathsFromURIs(uris, this@OpenWithActivity)
+            val resolvedSourceDir = UriPathResolver.resolveSourceDirectory(this@OpenWithActivity, safeUris)
+            val filePaths = getRealPathsFromURIs(safeUris, this@OpenWithActivity)
             withContext(Dispatchers.Main) {
                 if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
                     progressDialog.dismiss()
@@ -560,7 +610,7 @@ class OpenWithActivity : AppCompatActivity() {
             }
         }
 
-        MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+        val dialog = MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
             .setTitle(getString(R.string.select_archive_type_title))
             .setView(binding.root)
             .setPositiveButton(getString(R.string.ok)) { _, _ ->
@@ -569,7 +619,7 @@ class OpenWithActivity : AppCompatActivity() {
                     val selectedChip = chipGroup.findViewById<Chip>(selectedChipId)
                     val selectedType = selectedChip.text.toString()
                     val appContext = applicationContext
-                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    lifecycleScope.launch(Dispatchers.IO) {
                         val jobId = fileOperationsDao.addFilesForJob(filePaths)
                         val mainActivityIntent = Intent(appContext, MainActivity::class.java).apply {
                             action = MainActivity.ACTION_CREATE_ARCHIVE
@@ -587,12 +637,14 @@ class OpenWithActivity : AppCompatActivity() {
                     }
                 } else {
                     Toast.makeText(this, getString(R.string.general_error_msg), Toast.LENGTH_SHORT).show()
+                    finish()
                 }
             }
             .setOnCancelListener {
                 finish()
             }
-            .show()
+            .create()
+        trackDialog(dialog).show()
     }
 
     private fun showPasswordInputDialog(
