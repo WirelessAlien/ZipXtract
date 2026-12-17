@@ -40,6 +40,7 @@ import androidx.preference.PreferenceManager
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
+import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRA_TARGET_NOTIFICATION_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
 import com.wirelessalien.zipxtract.constant.NotificationIds
@@ -173,6 +174,8 @@ class ExtractArchiveService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
+                val targetId = intent.getIntExtra(EXTRA_TARGET_NOTIFICATION_ID, -1)
+                if (targetId != -1 && targetId != NOTIFICATION_ID) return
                 if (conflictTaskId != 0L) {
                     ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
                 }
@@ -219,8 +222,8 @@ class ExtractArchiveService : Service() {
             return START_NOT_STICKY
         }
         val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
-        val password = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
-            ?: PendingRetryPasswordStore.consume(intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN))
+        val rawPasswordExtra = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
+        val passwordToken = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val itemsToExtract = intent?.getStringArrayListExtra(ServiceConstants.EXTRA_ITEMS_TO_EXTRACT)
@@ -251,12 +254,28 @@ class ExtractArchiveService : Service() {
             resolvedTaskId = retryTaskId
         }
 
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.cancel(NOTIFICATION_ID + 2)
+
+        val password = if (rawPasswordExtra != null) {
+            rawPasswordExtra
+        } else if (!passwordToken.isNullOrBlank()) {
+            PendingRetryPasswordStore.consume(passwordToken) ?: run {
+                val errorMsg = getString(R.string.general_error_msg)
+                startForegroundCompat()
+                showErrorNotification(errorMsg)
+                EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
+                stopForegroundService()
+                stopSelf(latestStartId)
+                return START_NOT_STICKY
+            }
+        } else {
+            null
+        }
+
         currentTaskId = resolvedTaskId
         conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
-
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID + 2)
 
         startForegroundCompat()
 
@@ -305,7 +324,7 @@ class ExtractArchiveService : Service() {
         serviceScope.coroutineContext.cancelChildren()
         EventBus.emit(AppEvent.ExtractionError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
-        stopSelf(startId)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -338,7 +357,9 @@ class ExtractArchiveService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+            .setPackage(packageName)
+            .putExtra(EXTRA_TARGET_NOTIFICATION_ID, NOTIFICATION_ID)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
             NOTIFICATION_ID,
@@ -1837,6 +1858,7 @@ class ExtractArchiveService : Service() {
     }
 
     private fun stopForegroundService() {
+        isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID)

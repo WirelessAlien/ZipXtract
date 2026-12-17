@@ -42,12 +42,19 @@ object DeletionSafetyHelper {
         exactRoots.add("/mnt")
         exactRoots.add("/system")
         exactRoots.add("/data")
+        exactRoots.add("/storage/emulated/0/Android")
+        exactRoots.add("/storage/emulated/0/Android/data")
+        exactRoots.add("/storage/emulated/0/Android/obb")
+        exactRoots.add("/storage/emulated/0/Android/media")
 
         try {
             val extDir = Environment.getExternalStorageDirectory()
             if (extDir != null) {
                 addCanonical(exactRoots, extDir)
-                addCanonical(subtrees, File(extDir, "Android/data"))
+                addCanonical(exactRoots, File(extDir, "Android"))
+                addCanonical(exactRoots, File(extDir, "Android/data"))
+                addCanonical(exactRoots, File(extDir, "Android/obb"))
+                addCanonical(exactRoots, File(extDir, "Android/media"))
             }
         } catch (_: Throwable) {
         }
@@ -58,7 +65,10 @@ object DeletionSafetyHelper {
                 if (!sdCardPath.isNullOrBlank()) {
                     val sdFile = File(sdCardPath)
                     addCanonical(exactRoots, sdFile)
-                    addCanonical(subtrees, File(sdFile, "Android/data"))
+                    addCanonical(exactRoots, File(sdFile, "Android"))
+                    addCanonical(exactRoots, File(sdFile, "Android/data"))
+                    addCanonical(exactRoots, File(sdFile, "Android/obb"))
+                    addCanonical(exactRoots, File(sdFile, "Android/media"))
                 }
             } catch (_: Throwable) {
             }
@@ -127,7 +137,10 @@ object DeletionSafetyHelper {
             return true
         }
         for (subtree in protectedSubtrees) {
-            if (path == subtree || path.startsWith(subtree + File.separator)) {
+            if (path == subtree ||
+                path.startsWith(subtree + File.separator) ||
+                subtree.startsWith(path + File.separator)
+            ) {
                 return true
             }
         }

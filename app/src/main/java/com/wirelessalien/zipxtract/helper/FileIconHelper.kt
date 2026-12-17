@@ -19,6 +19,7 @@ package com.wirelessalien.zipxtract.helper
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
 import android.util.TypedValue
 import android.view.View
 import android.widget.ImageView
@@ -27,9 +28,13 @@ import androidx.annotation.AttrRes
 import androidx.annotation.ColorInt
 import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.RequestOptions
+import com.bumptech.glide.request.target.Target
 import com.google.android.material.card.MaterialCardView
 import com.wirelessalien.zipxtract.R
 import java.io.File
@@ -224,6 +229,29 @@ object FileIconHelper {
                         .apply(imageLoadingOptions)
                         .thumbnail(requestBuilder)
                         .error(R.drawable.ic_image)
+                        .listener(object : RequestListener<Drawable> {
+                            override fun onLoadFailed(
+                                e: GlideException?,
+                                model: Any?,
+                                target: Target<Drawable>,
+                                isFirstResource: Boolean
+                            ): Boolean {
+                                fileIcon.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                                fileIcon.setPadding(defaultPaddingPx, defaultPaddingPx, defaultPaddingPx, defaultPaddingPx)
+                                fileIcon.imageTintList = ColorStateList.valueOf(
+                                    ContextCompat.getColor(fileIcon.context, R.color.file_on_generic_container)
+                                )
+                                return false
+                            }
+
+                            override fun onResourceReady(
+                                resource: Drawable,
+                                model: Any,
+                                target: Target<Drawable>?,
+                                dataSource: DataSource,
+                                isFirstResource: Boolean
+                            ): Boolean = false
+                        })
                         .into(fileIcon)
 
                     fileIcon.visibility = View.VISIBLE

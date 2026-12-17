@@ -37,6 +37,7 @@ import androidx.preference.PreferenceManager
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
+import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRA_TARGET_NOTIFICATION_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ARCHIVE_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_ARCHIVE_DIR_PATH
 import com.wirelessalien.zipxtract.constant.NotificationIds
@@ -84,6 +85,8 @@ class ArchiveZipService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
+                val targetId = intent.getIntExtra(EXTRA_TARGET_NOTIFICATION_ID, -1)
+                if (targetId != -1 && targetId != NOTIFICATION_ID) return
                 progressMonitor?.isCancelAllTasks = true
                 archiveJob?.cancel()
                 EventBus.emit(AppEvent.ArchiveCancelled(currentTaskId))
@@ -202,7 +205,7 @@ class ArchiveZipService : Service() {
         serviceScope.coroutineContext.cancelChildren()
         EventBus.emit(AppEvent.ArchiveError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
-        stopSelf(startId)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -232,7 +235,9 @@ class ArchiveZipService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+            .setPackage(packageName)
+            .putExtra(EXTRA_TARGET_NOTIFICATION_ID, NOTIFICATION_ID)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
             NOTIFICATION_ID,
@@ -374,7 +379,12 @@ class ArchiveZipService : Service() {
         } finally {
             val deadline = System.currentTimeMillis() + 5000L
             while (progressMonitor != null && progressMonitor!!.state != ProgressMonitor.State.READY && System.currentTimeMillis() < deadline) {
-                Thread.sleep(25)
+                try {
+                    Thread.sleep(25)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
             }
             try {
                 createdZipFile?.close()
@@ -441,6 +451,7 @@ class ArchiveZipService : Service() {
     }
 
     private fun stopForegroundService() {
+        isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID)

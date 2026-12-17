@@ -18,6 +18,7 @@
 package com.wirelessalien.zipxtract.fragment
 
 import android.content.Context
+import android.content.DialogInterface
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
@@ -80,6 +81,7 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
     private lateinit var adapter: FilePickerAdapter
     private var currentPath: String = Environment.getExternalStorageDirectory().absolutePath
     private var listener: PathPickerListener? = null
+    private var pathSelected = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -123,8 +125,10 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
         binding.recyclerView.adapter = adapter
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            v.updatePadding(left = insets.left, top = insets.top, right = insets.right, bottom = insets.bottom)
+            val sysInsets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val extraImeBottom = (imeInsets.bottom - sysInsets.bottom).coerceAtLeast(0)
+            v.updatePadding(bottom = extraImeBottom)
             windowInsets
         }
 
@@ -135,6 +139,7 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
             dismiss()
         }
         binding.btnSelect.setOnClickListener {
+            pathSelected = true
             listener?.onPathSelected(currentPath)
             val requestKey = arguments?.getString(ARG_REQUEST_KEY) ?: DEFAULT_REQUEST_KEY
             setFragmentResult(requestKey, Bundle().apply {
@@ -392,6 +397,14 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
             sheet.layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT
             behavior.state = BottomSheetBehavior.STATE_EXPANDED
             behavior.isDraggable = false
+        }
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        super.onDismiss(dialog)
+        if (!pathSelected && isAdded && activity?.isChangingConfigurations != true) {
+            val requestKey = arguments?.getString(ARG_REQUEST_KEY) ?: DEFAULT_REQUEST_KEY
+            setFragmentResult(requestKey, Bundle())
         }
     }
 

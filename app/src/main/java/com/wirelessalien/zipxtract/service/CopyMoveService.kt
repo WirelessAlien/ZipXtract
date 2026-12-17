@@ -136,7 +136,7 @@ class CopyMoveService : Service() {
         serviceScope.coroutineContext.cancelChildren()
         synchronized(stopLock) {
             stopForegroundService()
-            stopSelf(startId)
+            stopSelf()
         }
     }
 

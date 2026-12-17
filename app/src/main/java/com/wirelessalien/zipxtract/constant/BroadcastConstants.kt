@@ -45,5 +45,6 @@ object BroadcastConstants {
     const val SHARED_ARCHIVE_ACTION_EXTRACT_AUTO = "extract_auto"
 
     const val ACTION_CANCEL_OPERATION = "com.wirelessalien.zipxtract.ACTION_CANCEL_OPERATION"
+    const val EXTRA_TARGET_NOTIFICATION_ID = "EXTRA_TARGET_NOTIFICATION_ID"
 }
 

@@ -191,6 +191,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     private var fileLoadingJob: Job? = null
     private var storageInfoJob: Job? = null
     private var searchJob: Job? = null
+    private var actionModeTitleJob: Job? = null
     private lateinit var fileOperationsDao: FileOperationsDao
 
     private var isLowStorage: Boolean = false
@@ -1081,6 +1082,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 }
 
                 override fun onDestroyActionMode(mode: ActionMode?) {
+                    actionModeTitleJob?.cancel()
                     actionMode = null
                     selectedFiles.clear()
                     adapter.clearSelection()
@@ -1187,6 +1189,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private fun updateActionModeTitle() {
+        actionModeTitleJob?.cancel()
         val selectedItemCount = getSelectedItemCount()
         if (selectedItemCount == 0) {
             actionMode?.finish()
@@ -1194,10 +1197,11 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
         val filesSnapshot = selectedFiles.toList()
         val countLabel = if (selectedItemCount == 1) getString(R.string.item) else getString(R.string.items)
-        viewLifecycleOwner.lifecycleScope.launch {
+        actionModeTitleJob = viewLifecycleOwner.lifecycleScope.launch {
             val totalBytes = withContext(Dispatchers.IO) {
                 filesSnapshot.sumOf { if (it.isFile) it.length() else 0L }
             }
+            if (!isAdded || _binding == null) return@launch
             val sizeString = bytesToString(totalBytes)
             actionMode?.title = getString(R.string.selection_status_format, selectedItemCount, countLabel, sizeString)
         }
@@ -1342,9 +1346,11 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         }
 
         if (processEventsJob?.isActive != true) {
-            processEventsJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
+            processEventsJob = lifecycleScope.launch(Dispatchers.Main) {
+                if (!isAdded || _binding == null) return@launch
                 delay(500)
                 while (isActive) {
+                    if (!isAdded || _binding == null) break
                     val hasEvents = synchronized(pendingFileEvents) {
                         pendingFileEvents.isNotEmpty()
                     }
@@ -1414,12 +1420,13 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         adapter.updateFilesAndFilter(updatedFiles, currentQuery)
 
         withContext(Dispatchers.Main) {
+            val b = _binding ?: return@withContext
             if (updatedFiles.isEmpty()) {
-                binding.emptyFolderLayout.visibility = View.VISIBLE
-                binding.recyclerView.visibility = View.GONE
+                b.emptyFolderLayout.visibility = View.VISIBLE
+                b.recyclerView.visibility = View.GONE
             } else {
-                binding.emptyFolderLayout.visibility = View.GONE
-                binding.recyclerView.visibility = View.VISIBLE
+                b.emptyFolderLayout.visibility = View.GONE
+                b.recyclerView.visibility = View.VISIBLE
             }
         }
     }
@@ -2774,10 +2781,16 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     override fun onDestroyView() {
         super.onDestroyView()
+        stopFileObserver()
+        fileObserver = null
         fileLoadingJob?.cancel()
         searchJob?.cancel()
         storageInfoJob?.cancel()
         processEventsJob?.cancel()
+        actionModeTitleJob?.cancel()
+        if (::aProgressDialog.isInitialized && aProgressDialog.isShowing) {
+            aProgressDialog.dismiss()
+        }
         if (::eProgressDialogController.isInitialized) {
             eProgressDialogController.dismissForLifecycle()
         }

@@ -39,6 +39,7 @@ import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.LazyRandomAccessFileInStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,6 +88,8 @@ class Update7zService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == BroadcastConstants.ACTION_CANCEL_OPERATION) {
+                val targetId = intent.getIntExtra(BroadcastConstants.EXTRA_TARGET_NOTIFICATION_ID, -1)
+                if (targetId != -1 && targetId != NOTIFICATION_ID) return
                 updateJob?.cancel()
             }
         }
@@ -178,7 +181,7 @@ class Update7zService : Service() {
         serviceScope.coroutineContext.cancelChildren()
         EventBus.emit(AppEvent.ArchiveError(getString(R.string.error_updating_archive)))
         stopForegroundService()
-        stopSelf(startId)
+        stopSelf()
     }
 
     private fun update7zFile(
@@ -195,6 +198,7 @@ class Update7zService : Service() {
         var opened = false
         var headerEncrypted = false
         val openStreams = ConcurrentHashMap<Int, Closeable>()
+        var cancelled = false
         try {
             val inStream = RandomAccessFileInStream(RandomAccessFile(archivePath, "r"))
             closeables.add(inStream)
@@ -296,7 +300,7 @@ class Update7zService : Service() {
 
                 override fun setCompleted(completed: Long) {
                     if (updateJob?.isActive == false) {
-                        throw SevenZipException("Operation cancelled")
+                        throw ExtractionCancelledException()
                     }
                     val progress = if (totalSize == 0L) 0 else (completed * 100 / totalSize).toInt()
                     if (progress > lastProgress) {
@@ -368,9 +372,18 @@ class Update7zService : Service() {
 
                 success = true
             }
+        } catch (e: CancellationException) {
+            cancelled = true
+            EventBus.emit(AppEvent.ArchiveCancelled(null))
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
-            errorMessage = resolveErrorMessage(e, File(archivePath), opened, headerEncrypted, password)
+            if (ExtractionSupport.isCancelled(e) || updateJob?.isActive == false) {
+                cancelled = true
+                EventBus.emit(AppEvent.ArchiveCancelled(null))
+            } else {
+                e.printStackTrace()
+                errorMessage = resolveErrorMessage(e, File(archivePath), opened, headerEncrypted, password)
+            }
         } finally {
             for ((_, stream) in openStreams) {
                 try {
@@ -388,6 +401,13 @@ class Update7zService : Service() {
                 }
             }
             tmpFile?.delete()
+            if (cancelled) {
+                stopForegroundService()
+            }
+        }
+
+        if (cancelled) {
+            return
         }
 
         if (success) {
@@ -464,7 +484,9 @@ class Update7zService : Service() {
     }
 
     private fun createNotificationBuilder(): NotificationCompat.Builder {
-        val cancelIntent = Intent(BroadcastConstants.ACTION_CANCEL_OPERATION).setPackage(packageName)
+        val cancelIntent = Intent(BroadcastConstants.ACTION_CANCEL_OPERATION)
+            .setPackage(packageName)
+            .putExtra(BroadcastConstants.EXTRA_TARGET_NOTIFICATION_ID, NOTIFICATION_ID)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
             NOTIFICATION_ID,

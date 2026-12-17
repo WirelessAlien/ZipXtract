@@ -69,7 +69,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:padding="24dp"
-            android:text="@string/no_file_selected"
+            android:text="@string/no_matching_files"
             android:textAppearance="?attr/textAppearanceBodyLarge"
             android:visibility="gone" />
 

@@ -134,7 +134,7 @@ class DeleteFilesService : Service() {
         serviceScope.coroutineContext.cancelChildren()
         synchronized(stopLock) {
             stopForegroundService()
-            stopSelf(startId)
+            stopSelf()
         }
     }
 

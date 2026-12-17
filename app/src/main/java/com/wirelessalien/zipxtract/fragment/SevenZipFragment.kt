@@ -170,19 +170,23 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerView.adapter = adapter
 
+        val initialBottomMargin = (binding.bottomBar.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
+        val initialRightMargin = (binding.bottomBar.layoutParams as ViewGroup.MarginLayoutParams).rightMargin
+
         var systemBarBottom = 0
         ViewCompat.setOnApplyWindowInsetsListener(binding.recyclerView) { v, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             systemBarBottom = insets.bottom
-            v.updatePadding(bottom = systemBarBottom + binding.bottomBar.height)
+            _binding?.let { b ->
+                v.updatePadding(bottom = systemBarBottom + b.bottomBar.height + initialBottomMargin)
+            }
             windowInsets
         }
         binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            _binding?.recyclerView?.updatePadding(bottom = systemBarBottom + binding.bottomBar.height)
+            _binding?.let { b ->
+                b.recyclerView.updatePadding(bottom = systemBarBottom + b.bottomBar.height + initialBottomMargin)
+            }
         }
-
-        val initialBottomMargin = (binding.bottomBar.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
-        val initialRightMargin = (binding.bottomBar.layoutParams as ViewGroup.MarginLayoutParams).rightMargin
         ViewCompat.setOnApplyWindowInsetsListener(binding.bottomBar) { v, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.layoutParams = (v.layoutParams as ViewGroup.MarginLayoutParams).apply {

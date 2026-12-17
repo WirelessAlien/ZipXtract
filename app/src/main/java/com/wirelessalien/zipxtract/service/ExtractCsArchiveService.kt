@@ -39,6 +39,7 @@ import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
+import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRA_TARGET_NOTIFICATION_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
@@ -110,6 +111,8 @@ class ExtractCsArchiveService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
+                val targetId = intent.getIntExtra(EXTRA_TARGET_NOTIFICATION_ID, -1)
+                if (targetId != -1 && targetId != NOTIFICATION_ID) return
                 if (conflictTaskId != 0L) {
                     ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
                 }
@@ -188,6 +191,9 @@ class ExtractCsArchiveService : Service() {
         conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
 
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.cancel(NOTIFICATION_ID + 2)
+
         startForegroundCompat()
 
         extractionJob = serviceScope.launch {
@@ -234,7 +240,7 @@ class ExtractCsArchiveService : Service() {
         serviceScope.coroutineContext.cancelChildren()
         EventBus.emit(AppEvent.ExtractionError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
-        stopSelf(startId)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -266,7 +272,9 @@ class ExtractCsArchiveService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+            .setPackage(packageName)
+            .putExtra(EXTRA_TARGET_NOTIFICATION_ID, NOTIFICATION_ID)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
             NOTIFICATION_ID,
@@ -383,6 +391,8 @@ class ExtractCsArchiveService : Service() {
                 override fun read(): Int = super.read().also { if (it != -1) compressedBytesRead++ }
                 override fun read(b: ByteArray, off: Int, len: Int): Int =
                     super.read(b, off, len).also { if (it > 0) compressedBytesRead += it }
+                override fun skip(n: Long): Long =
+                    super.skip(n).also { if (it > 0) compressedBytesRead += it }
             }
             val bi = BufferedInputStream(countingFi)
             val compressorInputStream = try {
@@ -576,6 +586,7 @@ class ExtractCsArchiveService : Service() {
     }
 
     private fun stopForegroundService() {
+        isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID)

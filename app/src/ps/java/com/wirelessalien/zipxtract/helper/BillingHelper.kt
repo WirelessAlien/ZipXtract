@@ -39,6 +39,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
+import java.util.concurrent.atomic.AtomicBoolean
+
+fun ProductDetails.primaryOneTimeOffer(): ProductDetails.OneTimePurchaseOfferDetails? =
+    oneTimePurchaseOfferDetailsList
+        ?.minByOrNull { it.priceAmountMicros }
+        ?: @Suppress("DEPRECATION") oneTimePurchaseOfferDetails
+
 class BillingHelper(
     private val context: Context,
     private val coroutineScope: CoroutineScope,
@@ -83,14 +90,19 @@ class BillingHelper(
     }
 
     fun startConnection(onConnected: (Boolean) -> Unit) {
+        val callbackInvoked = AtomicBoolean(false)
         billingClient.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(billingResult: BillingResult) {
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     isConnected = true
-                    onConnected(true)
+                    if (callbackInvoked.compareAndSet(false, true)) {
+                        onConnected(true)
+                    }
                 } else {
                     isConnected = false
-                    onConnected(false)
+                    if (callbackInvoked.compareAndSet(false, true)) {
+                        onConnected(false)
+                    }
                 }
             }
 
@@ -162,7 +174,7 @@ class BillingHelper(
             val result = billingClient.queryProductDetails(params)
             if (result.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                 val sorted = (result.productDetailsList ?: emptyList())
-                    .sortedBy { it.oneTimePurchaseOfferDetailsList?.minOfOrNull { offer -> offer.priceAmountMicros } ?: 0L }
+                    .sortedBy { it.primaryOneTimeOffer()?.priceAmountMicros ?: 0L }
                 onProductsLoaded(sorted)
             } else {
                 onProductsLoaded(emptyList())
@@ -170,11 +182,20 @@ class BillingHelper(
         }
     }
 
-    fun checkPurchases(onResult: (PurchaseStatus) -> Unit) {
+    fun checkPurchases(hasRetried: Boolean = false, onResult: (PurchaseStatus) -> Unit) {
         if (!isConnected || !billingClient.isReady) {
+            if (hasRetried) {
+                val cachedStatus = checkLocalPurchaseStatus()
+                if (cachedStatus is PurchaseStatus.Purchased) {
+                    onResult(cachedStatus)
+                } else {
+                    onResult(PurchaseStatus.Error)
+                }
+                return
+            }
             startConnection { success ->
                 if (success) {
-                    checkPurchases(onResult)
+                    checkPurchases(hasRetried = true, onResult = onResult)
                 } else {
                     val cachedStatus = checkLocalPurchaseStatus()
                     if (cachedStatus is PurchaseStatus.Purchased) {
@@ -241,9 +262,7 @@ class BillingHelper(
     }
 
     fun launchBillingFlow(activity: Activity, productDetails: ProductDetails) {
-        val offerToken = productDetails.oneTimePurchaseOfferDetailsList
-            ?.firstOrNull()
-            ?.offerToken
+        val offerToken = productDetails.primaryOneTimeOffer()?.offerToken
         val paramsBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(productDetails)
         if (!offerToken.isNullOrEmpty()) {

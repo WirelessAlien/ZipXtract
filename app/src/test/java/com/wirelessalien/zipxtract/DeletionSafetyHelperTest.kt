@@ -75,4 +75,55 @@ class DeletionSafetyHelperTest {
         assertTrue(DeletionSafetyHelper.isProtectedPath(symlinkInsideSubtree, exactRoots, subtrees))
         assertFalse(DeletionSafetyHelper.isProtectedPath(userSymlinkToRoot, exactRoots, subtrees))
     }
+
+    @Test
+    fun isProtectedPath_blocksAndroidFoldersAndAllowsInsideDataObbAndMedia() {
+        val storageRoot = tempFolder.newFolder("emulated_0")
+        val androidDir = File(storageRoot, "Android").apply { mkdirs() }
+        val androidData = File(androidDir, "data").apply { mkdirs() }
+        val androidObb = File(androidDir, "obb").apply { mkdirs() }
+        val androidMedia = File(androidDir, "media").apply { mkdirs() }
+        val dataFile = File(androidData, "com.example/cache.bin").apply {
+            parentFile?.mkdirs()
+            writeText("data")
+        }
+        val obbFile = File(androidObb, "com.example/main.obb").apply {
+            parentFile?.mkdirs()
+            writeText("obb")
+        }
+        val mediaFile = File(androidMedia, "com.example/photo.jpg").apply {
+            parentFile?.mkdirs()
+            writeText("img")
+        }
+        val downloads = File(storageRoot, "Download").apply { mkdirs() }
+
+        val exactRoots = setOf(
+            storageRoot.canonicalPath,
+            androidDir.canonicalPath,
+            androidData.canonicalPath,
+            androidObb.canonicalPath,
+            androidMedia.canonicalPath
+        )
+        val subtrees = emptySet<String>()
+
+        assertTrue(DeletionSafetyHelper.isProtectedPath(androidDir, exactRoots, subtrees))
+        assertTrue(DeletionSafetyHelper.isProtectedPath(androidData, exactRoots, subtrees))
+        assertTrue(DeletionSafetyHelper.isProtectedPath(androidObb, exactRoots, subtrees))
+        assertTrue(DeletionSafetyHelper.isProtectedPath(androidMedia, exactRoots, subtrees))
+        assertFalse(DeletionSafetyHelper.isProtectedPath(dataFile, exactRoots, subtrees))
+        assertFalse(DeletionSafetyHelper.isProtectedPath(obbFile, exactRoots, subtrees))
+        assertFalse(DeletionSafetyHelper.isProtectedPath(mediaFile, exactRoots, subtrees))
+        assertFalse(DeletionSafetyHelper.isProtectedPath(downloads, exactRoots, subtrees))
+
+        val defaultChecker = DeletionSafetyHelper.createProtectedPathChecker(null)
+        if (File.separatorChar == '/') {
+            assertTrue(defaultChecker(File("/storage/emulated/0/Android")))
+            assertTrue(defaultChecker(File("/storage/emulated/0/Android/data")))
+            assertTrue(defaultChecker(File("/storage/emulated/0/Android/obb")))
+            assertTrue(defaultChecker(File("/storage/emulated/0/Android/media")))
+            assertFalse(defaultChecker(File("/storage/emulated/0/Android/data/com.example/cache.bin")))
+            assertFalse(defaultChecker(File("/storage/emulated/0/Android/obb/com.example/main.obb")))
+            assertFalse(defaultChecker(File("/storage/emulated/0/Android/media/com.example/photo.jpg")))
+        }
+    }
 }

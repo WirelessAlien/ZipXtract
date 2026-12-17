@@ -278,6 +278,7 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState == null) {
             loadFragment(MainFragment())
+            handleIntent()
         } else {
             val restored = supportFragmentManager.findFragmentById(R.id.container)
             if (restored is ArchiveFragment) {
@@ -287,7 +288,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        handleIntent()
         updateBackCallbackState()
     }
 
@@ -562,6 +562,9 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     loadFragment(mainFragment)
+                    suppressTabSelectionLoad = true
+                    binding.tabLayout.getTabAt(0)?.select()
+                    suppressTabSelectionLoad = false
                 }
             }
             com.wirelessalien.zipxtract.helper.ExtractionConflictBridge.ACTION_RESOLVE_EXTRACTION_CONFLICT -> {

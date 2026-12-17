@@ -66,15 +66,25 @@ import java.io.FileOutputStream
 import java.io.FileReader
 import java.io.IOException
 import java.io.InputStream
+import java.util.Locale
 
 class OpenWithActivity : AppCompatActivity() {
 
     private lateinit var fileOperationsDao: FileOperationsDao
     private val activeDialogs = mutableListOf<androidx.appcompat.app.AlertDialog>()
 
+    private var pendingExtractFilePath: String? = null
+    private var pendingCreateSubfolder: Boolean = true
+
     private fun trackDialog(dialog: androidx.appcompat.app.AlertDialog): androidx.appcompat.app.AlertDialog {
         activeDialogs.add(dialog)
         return dialog
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_EXTRACT_FILE_PATH, pendingExtractFilePath)
+        outState.putBoolean(STATE_PENDING_CREATE_SUBFOLDER, pendingCreateSubfolder)
     }
 
     override fun onDestroy() {
@@ -95,7 +105,25 @@ class OpenWithActivity : AppCompatActivity() {
         handleCrashLog()
 
         if (savedInstanceState != null) {
-            if (supportFragmentManager.findFragmentByTag("open_with_path_picker") == null) {
+            pendingExtractFilePath = savedInstanceState.getString(STATE_PENDING_EXTRACT_FILE_PATH)
+            pendingCreateSubfolder = savedInstanceState.getBoolean(STATE_PENDING_CREATE_SUBFOLDER, true)
+            selectedCreateSubfolder = pendingCreateSubfolder
+        }
+
+        supportFragmentManager.setFragmentResultListener(OPEN_WITH_PATH_PICKER_REQUEST_KEY, this) { _, bundle ->
+            val pickedPath = bundle.getString(PathPickerFragment.RESULT_PATH)
+            val filePath = pendingExtractFilePath
+            pendingExtractFilePath = null
+            if (!pickedPath.isNullOrEmpty() && !filePath.isNullOrEmpty()) {
+                selectedCreateSubfolder = pendingCreateSubfolder
+                processCopiedFileForExtraction(filePath, pickedPath, false)
+            } else if (!isFinishing && !isDestroyed) {
+                finish()
+            }
+        }
+
+        if (savedInstanceState != null) {
+            if (supportFragmentManager.findFragmentByTag(OPEN_WITH_PATH_PICKER_TAG) == null) {
                 finish()
             }
             return
@@ -167,26 +195,28 @@ class OpenWithActivity : AppCompatActivity() {
                 val dialogBinding = DialogCrashLogBinding.inflate(layoutInflater)
                 dialogBinding.crashLogText.text = crashLogText
 
-                MaterialAlertDialogBuilder(this@OpenWithActivity, R.style.MaterialDialog)
-                    .setTitle(getString(R.string.crash_log))
-                    .setView(dialogBinding.root)
-                    .setPositiveButton(getString(R.string.copy_text)) { _, _ ->
-                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("ZipXtract Crash Log", crashLogText)
-                        clipboard.setPrimaryClip(clip)
-                        Toast.makeText(this@OpenWithActivity, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
-                    }
-                    .setNegativeButton(getString(R.string.close), null)
-                    .show()
+                trackDialog(
+                    MaterialAlertDialogBuilder(this@OpenWithActivity, R.style.MaterialDialog)
+                        .setTitle(getString(R.string.crash_log))
+                        .setView(dialogBinding.root)
+                        .setPositiveButton(getString(R.string.copy_text)) { _, _ ->
+                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = ClipData.newPlainText("ZipXtract Crash Log", crashLogText)
+                            clipboard.setPrimaryClip(clip)
+                            Toast.makeText(this@OpenWithActivity, R.string.copied_to_clipboard, Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton(getString(R.string.close), null)
+                        .create()
+                ).show()
             }
         }
     }
 
     private fun isSafeExternalUri(uri: Uri): Boolean {
-        val scheme = uri.scheme?.lowercase()
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
         if (scheme == "content") {
-            val authority = uri.authority?.lowercase() ?: return false
-            val ownAuthority = "${packageName}.provider".lowercase()
+            val authority = uri.authority?.lowercase(Locale.ROOT) ?: return false
+            val ownAuthority = "${packageName}.provider".lowercase(Locale.ROOT)
             if (authority == ownAuthority || authority.startsWith("com.wirelessalien.zipxtract") && authority.endsWith(".provider")) {
                 return false
             }
@@ -210,11 +240,14 @@ class OpenWithActivity : AppCompatActivity() {
     }
 
     private fun processFileAndCheckEncryption(uri: Uri) {
-        val progressDialog = MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.copying_files))
-            .setView(R.layout.dialog_progress)
-            .setCancelable(false)
-            .show()
+        val progressDialog = trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.copying_files))
+                .setView(R.layout.dialog_progress)
+                .setCancelable(false)
+                .create()
+        )
+        progressDialog.show()
 
         lifecycleScope.launch(Dispatchers.IO) {
             val displayName = queryDisplayName(uri, this@OpenWithActivity)
@@ -235,7 +268,10 @@ class OpenWithActivity : AppCompatActivity() {
     }
 
     private fun startExtractionFlowWithPreferences(filePath: String, resolvedSourceDir: String?) {
+        pendingExtractFilePath = filePath
+        pendingCreateSubfolder = selectedCreateSubfolder
         resolveExtractionDestination(resolvedSourceDir) { destinationPath, useAppNameDir ->
+            pendingExtractFilePath = null
             processCopiedFileForExtraction(filePath, destinationPath, useAppNameDir)
         }
     }
@@ -375,52 +411,32 @@ class OpenWithActivity : AppCompatActivity() {
         container.addView(subfolderSwitch)
 
         var handled = false
-        MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.choose_extract_location_title))
-            .setView(container)
-            .setPositiveButton(getString(R.string.ok)) { _, _ ->
-                handled = true
-                selectedCreateSubfolder = subfolderSwitch.isChecked
-                when (radioGroup.checkedRadioButtonId) {
-                    radioCurrent.id -> onResolved(resolvedSourceDir, false)
-                    radioCustom.id -> {
-                        var picked = false
-                        val pathPicker = PathPickerFragment.newInstance()
-                        pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                            override fun onPathSelected(path: String) {
-                                picked = true
-                                onResolved(path, false)
-                            }
-                        })
-                        supportFragmentManager.registerFragmentLifecycleCallbacks(
-                            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
-                                override fun onFragmentDestroyed(
-                                    fm: androidx.fragment.app.FragmentManager,
-                                    f: androidx.fragment.app.Fragment
-                                ) {
-                                    if (f === pathPicker) {
-                                        fm.unregisterFragmentLifecycleCallbacks(this)
-                                        if (!picked && !isFinishing && !isDestroyed) {
-                                            finish()
-                                        }
-                                    }
-                                }
-                            },
-                            false
-                        )
-                        pathPicker.show(supportFragmentManager, "open_with_path_picker")
+        trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.choose_extract_location_title))
+                .setView(container)
+                .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                    handled = true
+                    selectedCreateSubfolder = subfolderSwitch.isChecked
+                    pendingCreateSubfolder = selectedCreateSubfolder
+                    when (radioGroup.checkedRadioButtonId) {
+                        radioCurrent.id -> onResolved(resolvedSourceDir, false)
+                        radioCustom.id -> {
+                            val pathPicker = PathPickerFragment.newInstance(OPEN_WITH_PATH_PICKER_REQUEST_KEY)
+                            pathPicker.show(supportFragmentManager, OPEN_WITH_PATH_PICKER_TAG)
+                        }
+                        else -> onResolved(null, true)
                     }
-                    else -> onResolved(null, true)
                 }
-            }
-            .setNegativeButton(getString(R.string.cancel)) { _, _ ->
-                handled = true
-                finish()
-            }
-            .setOnCancelListener {
-                if (!handled) finish()
-            }
-            .show()
+                .setNegativeButton(getString(R.string.cancel)) { _, _ ->
+                    handled = true
+                    finish()
+                }
+                .setOnCancelListener {
+                    if (!handled) finish()
+                }
+                .create()
+        ).show()
     }
 
     private fun processCopiedFileForExtraction(
@@ -437,10 +453,12 @@ class OpenWithActivity : AppCompatActivity() {
         } else if (file.extension.equals("tar", ignoreCase = true)) {
             startExtractionService(filePath, null, destinationPath, useAppNameDir)
         } else {
-            val loadingDialog = MaterialAlertDialogBuilder(this@OpenWithActivity, R.style.MaterialDialog)
-                .setMessage(getString(R.string.please_wait))
-                .setCancelable(false)
-                .create()
+            val loadingDialog = trackDialog(
+                MaterialAlertDialogBuilder(this@OpenWithActivity, R.style.MaterialDialog)
+                    .setMessage(getString(R.string.please_wait))
+                    .setCancelable(false)
+                    .create()
+            )
             loadingDialog.show()
 
             lifecycleScope.launch(Dispatchers.IO) {
@@ -496,11 +514,14 @@ class OpenWithActivity : AppCompatActivity() {
             finish()
             return
         }
-        val progressDialog = MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.copying_files))
-            .setView(R.layout.dialog_progress)
-            .setCancelable(false)
-            .show()
+        val progressDialog = trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.copying_files))
+                .setView(R.layout.dialog_progress)
+                .setCancelable(false)
+                .create()
+        )
+        progressDialog.show()
 
         lifecycleScope.launch(Dispatchers.IO) {
             val displayName = queryDisplayName(uri, this@OpenWithActivity)
@@ -541,21 +562,23 @@ class OpenWithActivity : AppCompatActivity() {
     private fun showExtractOrArchiveDialog(filePath: String, resolvedSourceDir: String?) {
         val fileName = File(filePath).name
         var handled = false
-        MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.extract_or_archive_title))
-            .setMessage(getString(R.string.extract_or_archive_message, fileName))
-            .setPositiveButton(getString(R.string.extract_action)) { _, _ ->
-                handled = true
-                startExtractionFlowWithPreferences(filePath, resolvedSourceDir)
-            }
-            .setNegativeButton(getString(R.string.create_archive_action)) { _, _ ->
-                handled = true
-                showArchiveTypeDialog(listOf(filePath), resolvedSourceDir)
-            }
-            .setOnCancelListener {
-                if (!handled) finish()
-            }
-            .show()
+        trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.extract_or_archive_title))
+                .setMessage(getString(R.string.extract_or_archive_message, fileName))
+                .setPositiveButton(getString(R.string.extract_action)) { _, _ ->
+                    handled = true
+                    startExtractionFlowWithPreferences(filePath, resolvedSourceDir)
+                }
+                .setNegativeButton(getString(R.string.create_archive_action)) { _, _ ->
+                    handled = true
+                    showArchiveTypeDialog(listOf(filePath), resolvedSourceDir)
+                }
+                .setOnCancelListener {
+                    if (!handled) finish()
+                }
+                .create()
+        ).show()
     }
 
     private fun handleMultipleSendIntent(uris: List<Uri>) {
@@ -565,11 +588,14 @@ class OpenWithActivity : AppCompatActivity() {
             finish()
             return
         }
-        val progressDialog = MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.copying_files))
-            .setView(R.layout.dialog_progress)
-            .setCancelable(false)
-            .show()
+        val progressDialog = trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.copying_files))
+                .setView(R.layout.dialog_progress)
+                .setCancelable(false)
+                .create()
+        )
+        progressDialog.show()
 
         lifecycleScope.launch(Dispatchers.IO) {
             val resolvedSourceDir = UriPathResolver.resolveSourceDirectory(this@OpenWithActivity, safeUris)
@@ -656,22 +682,24 @@ class OpenWithActivity : AppCompatActivity() {
         val passwordEditText = dialogBinding.passwordInput
         var actionTaken = false
 
-        MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.enter_password))
-            .setView(dialogBinding.root)
-            .setPositiveButton(getString(R.string.ok)) { _, _ ->
-                actionTaken = true
-                val password = passwordEditText.text.toString()
-                handleFileExtraction(filePath, password.ifBlank { null }, destinationPath, useAppNameDir)
-            }
-            .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                actionTaken = true
-                handleFileExtraction(filePath, null, destinationPath, useAppNameDir)
-            }
-            .setOnCancelListener {
-                if (!actionTaken) finish()
-            }
-            .show()
+        trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.enter_password))
+                .setView(dialogBinding.root)
+                .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                    actionTaken = true
+                    val password = passwordEditText.text.toString()
+                    handleFileExtraction(filePath, password.ifBlank { null }, destinationPath, useAppNameDir)
+                }
+                .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                    actionTaken = true
+                    handleFileExtraction(filePath, null, destinationPath, useAppNameDir)
+                }
+                .setOnCancelListener {
+                    if (!actionTaken) finish()
+                }
+                .create()
+        ).show()
     }
 
     private fun handleFileExtraction(
@@ -858,22 +886,24 @@ class OpenWithActivity : AppCompatActivity() {
         val passwordEditText = dialogBinding.passwordInput
         var actionTaken = false
 
-        MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.enter_password))
-            .setView(dialogBinding.root)
-            .setPositiveButton(getString(R.string.ok)) { _, _ ->
-                actionTaken = true
-                val password = passwordEditText.text.toString()
-                startRarExtractionService(filePath, password, destinationPath, useAppNameDir)
-            }
-            .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                actionTaken = true
-                startRarExtractionService(filePath, null, destinationPath, useAppNameDir)
-            }
-            .setOnCancelListener {
-                if (!actionTaken) finish()
-            }
-            .show()
+        trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.enter_password))
+                .setView(dialogBinding.root)
+                .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                    actionTaken = true
+                    val password = passwordEditText.text.toString()
+                    startRarExtractionService(filePath, password, destinationPath, useAppNameDir)
+                }
+                .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                    actionTaken = true
+                    startRarExtractionService(filePath, null, destinationPath, useAppNameDir)
+                }
+                .setOnCancelListener {
+                    if (!actionTaken) finish()
+                }
+                .create()
+        ).show()
     }
 
     private fun showPasswordInputMultiZipDialog(
@@ -885,22 +915,24 @@ class OpenWithActivity : AppCompatActivity() {
         val passwordEditText = dialogBinding.passwordInput
         var actionTaken = false
 
-        MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.enter_password))
-            .setView(dialogBinding.root)
-            .setPositiveButton(getString(R.string.ok)) { _, _ ->
-                actionTaken = true
-                val password = passwordEditText.text.toString()
-                startMultiZipExtractionService(filePath, password, destinationPath, useAppNameDir)
-            }
-            .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                actionTaken = true
-                startMultiZipExtractionService(filePath, null, destinationPath, useAppNameDir)
-            }
-            .setOnCancelListener {
-                if (!actionTaken) finish()
-            }
-            .show()
+        trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.enter_password))
+                .setView(dialogBinding.root)
+                .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                    actionTaken = true
+                    val password = passwordEditText.text.toString()
+                    startMultiZipExtractionService(filePath, password, destinationPath, useAppNameDir)
+                }
+                .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                    actionTaken = true
+                    startMultiZipExtractionService(filePath, null, destinationPath, useAppNameDir)
+                }
+                .setOnCancelListener {
+                    if (!actionTaken) finish()
+                }
+                .create()
+        ).show()
     }
 
     private fun showPasswordInputMulti7zDialog(
@@ -912,22 +944,31 @@ class OpenWithActivity : AppCompatActivity() {
         val passwordEditText = dialogBinding.passwordInput
         var actionTaken = false
 
-        MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
-            .setTitle(getString(R.string.enter_password))
-            .setView(dialogBinding.root)
-            .setPositiveButton(getString(R.string.ok)) { _, _ ->
-                actionTaken = true
-                val password = passwordEditText.text.toString()
-                startMulti7zExtractionService(filePath, password, destinationPath, useAppNameDir)
-            }
-            .setNegativeButton(getString(R.string.no_password)) { _, _ ->
-                actionTaken = true
-                startMulti7zExtractionService(filePath, null, destinationPath, useAppNameDir)
-            }
-            .setOnCancelListener {
-                if (!actionTaken) finish()
-            }
-            .show()
+        trackDialog(
+            MaterialAlertDialogBuilder(this, R.style.MaterialDialog)
+                .setTitle(getString(R.string.enter_password))
+                .setView(dialogBinding.root)
+                .setPositiveButton(getString(R.string.ok)) { _, _ ->
+                    actionTaken = true
+                    val password = passwordEditText.text.toString()
+                    startMulti7zExtractionService(filePath, password, destinationPath, useAppNameDir)
+                }
+                .setNegativeButton(getString(R.string.no_password)) { _, _ ->
+                    actionTaken = true
+                    startMulti7zExtractionService(filePath, null, destinationPath, useAppNameDir)
+                }
+                .setOnCancelListener {
+                    if (!actionTaken) finish()
+                }
+                .create()
+        ).show()
+    }
+
+    companion object {
+        private const val OPEN_WITH_PATH_PICKER_TAG = "open_with_path_picker"
+        private const val OPEN_WITH_PATH_PICKER_REQUEST_KEY = "open_with_path_picker_result"
+        private const val STATE_PENDING_EXTRACT_FILE_PATH = "state_pending_extract_file_path"
+        private const val STATE_PENDING_CREATE_SUBFOLDER = "state_pending_create_subfolder"
     }
 
     private fun startMultiZipExtractionService(

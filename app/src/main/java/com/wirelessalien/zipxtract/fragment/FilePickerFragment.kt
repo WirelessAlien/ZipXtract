@@ -117,8 +117,10 @@ class FilePickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
         binding.recyclerView.adapter = adapter
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            v.updatePadding(left = insets.left, top = insets.top, right = insets.right, bottom = insets.bottom)
+            val sysInsets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val extraImeBottom = (imeInsets.bottom - sysInsets.bottom).coerceAtLeast(0)
+            v.updatePadding(bottom = extraImeBottom)
             windowInsets
         }
 

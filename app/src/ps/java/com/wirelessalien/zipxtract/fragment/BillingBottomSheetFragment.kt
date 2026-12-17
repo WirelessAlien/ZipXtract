@@ -34,6 +34,7 @@ import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.data.PurchaseStatus
 import com.wirelessalien.zipxtract.databinding.FragmentBillingBottomSheetBinding
 import com.wirelessalien.zipxtract.helper.BillingHelper
+import com.wirelessalien.zipxtract.helper.primaryOneTimeOffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -193,7 +194,7 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
         chips.forEachIndexed { index, chip ->
             val product = products.getOrNull(index)
             if (product != null) {
-                val price = product.oneTimePurchaseOfferDetails?.formattedPrice
+                val price = product.primaryOneTimeOffer()?.formattedPrice
                 chip.text = price ?: chip.text
                 chip.isEnabled = true
                 chip.visibility = View.VISIBLE
@@ -219,7 +220,7 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
     }
 
     private fun updatePayButton() {
-        val price = selectedProduct?.oneTimePurchaseOfferDetails?.formattedPrice
+        val price = selectedProduct?.primaryOneTimeOffer()?.formattedPrice
         if (price != null) {
             binding.btnPay.text = getString(R.string.pay_support, price)
             binding.btnPay.isEnabled = true

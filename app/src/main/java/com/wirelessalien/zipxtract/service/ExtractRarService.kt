@@ -37,6 +37,7 @@ import androidx.preference.PreferenceManager
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.ACTION_CANCEL_OPERATION
+import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRA_TARGET_NOTIFICATION_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.EXTRACTION_NOTIFICATION_CHANNEL_ID
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_EXTRACT_DIR_PATH
 import com.wirelessalien.zipxtract.constant.NotificationIds
@@ -96,6 +97,7 @@ class ExtractRarService : Service() {
         const val NOTIFICATION_ID = NotificationIds.EXTRACT_RAR_BASE
     }
 
+    @Volatile
     private var password: CharArray? = null
     private var extractionJob: Job? = null
     private var archiveFormat: ArchiveFormat? = null
@@ -119,6 +121,8 @@ class ExtractRarService : Service() {
     private val cancelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CANCEL_OPERATION) {
+                val targetId = intent.getIntExtra(EXTRA_TARGET_NOTIFICATION_ID, -1)
+                if (targetId != -1 && targetId != NOTIFICATION_ID) return
                 if (conflictTaskId != 0L) {
                     ExtractionConflictBridge.cancelPendingForTask(conflictTaskId)
                 }
@@ -170,15 +174,13 @@ class ExtractRarService : Service() {
         }
         val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
-        val rawPassword = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
-            ?: PendingRetryPasswordStore.consume(intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN))
+        val rawPasswordExtra = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
+        val passwordToken = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
         val createSubfolder = intent?.getBooleanExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, true) ?: true
         val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
         var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
-        zeroPassword()
-        this.password = rawPassword?.toCharArray()
 
         if (jobId.isNullOrEmpty() && directFilePath.isNullOrEmpty()) {
             startForegroundCompat()
@@ -203,6 +205,28 @@ class ExtractRarService : Service() {
             }
             resolvedTaskId = retryTaskId
         }
+
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.cancel(NOTIFICATION_ID + 2)
+
+        val rawPassword = if (rawPasswordExtra != null) {
+            rawPasswordExtra
+        } else if (!passwordToken.isNullOrBlank()) {
+            PendingRetryPasswordStore.consume(passwordToken) ?: run {
+                val errorMsg = getString(R.string.general_error_msg)
+                startForegroundCompat()
+                zeroPassword()
+                showErrorNotification(errorMsg)
+                EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
+                stopForegroundService()
+                stopSelf(latestStartId)
+                return START_NOT_STICKY
+            }
+        } else {
+            null
+        }
+        zeroPassword()
+        this.password = rawPassword?.toCharArray()
 
         currentTaskId = resolvedTaskId
         conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
@@ -249,10 +273,9 @@ class ExtractRarService : Service() {
         }
         extractionJob?.cancel()
         serviceScope.coroutineContext.cancelChildren()
-        zeroPassword()
         EventBus.emit(AppEvent.ExtractionError(getString(R.string.general_error_msg), currentTaskId))
         stopForegroundService()
-        stopSelf(startId)
+        stopSelf()
     }
 
     private fun getModifiedFilePath(filePath: String): String {
@@ -269,7 +292,6 @@ class ExtractRarService : Service() {
         }
         serviceScope.cancel()
         extractionJob?.cancel()
-        zeroPassword()
         try {
             unregisterReceiver(cancelReceiver)
         } catch (_: Exception) {
@@ -289,7 +311,9 @@ class ExtractRarService : Service() {
     }
 
     private fun createNotification(progress: Int): Notification {
-        val cancelIntent = Intent(ACTION_CANCEL_OPERATION).setPackage(packageName)
+        val cancelIntent = Intent(ACTION_CANCEL_OPERATION)
+            .setPackage(packageName)
+            .putExtra(EXTRA_TARGET_NOTIFICATION_ID, NOTIFICATION_ID)
         val cancelPendingIntent = PendingIntent.getBroadcast(
             this,
             NOTIFICATION_ID,
@@ -781,6 +805,7 @@ class ExtractRarService : Service() {
     }
 
     private fun stopForegroundService() {
+        isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID)

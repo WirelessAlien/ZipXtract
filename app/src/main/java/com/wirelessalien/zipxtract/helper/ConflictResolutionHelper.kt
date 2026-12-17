@@ -1,5 +1,6 @@
 package com.wirelessalien.zipxtract.helper
 
+import android.app.Activity
 import android.content.Context
 import android.view.LayoutInflater
 import androidx.appcompat.app.AlertDialog
@@ -50,10 +51,10 @@ object ConflictResolutionHelper {
         context: Context,
         files: List<File>,
         destinationDir: File,
-        scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
+        scope: CoroutineScope,
         onFinished: (resolvedPairs: List<Pair<String, String?>>) -> Unit
     ) {
-        scope.launch {
+        scope.launch(Dispatchers.Main) {
             val (nonConflicting, conflicting) = withContext(Dispatchers.IO) {
                 partitionConflicts(files, destinationDir)
             }
@@ -91,7 +92,7 @@ object ConflictResolutionHelper {
             }
 
             fun processNext() {
-                scope.launch {
+                scope.launch(Dispatchers.Main) {
                     while (currentIndex < conflicting.size) {
                         val currentFile = conflicting[currentIndex]
 
@@ -102,20 +103,28 @@ object ConflictResolutionHelper {
                             continue
                         }
 
+                        if ((context as? Activity)?.let { !it.isFinishing && !it.isDestroyed } == false) {
+                            return@launch
+                        }
+
                         val binding = DialogFileConflictBinding.inflate(LayoutInflater.from(context))
                         binding.textConflictMessage.text = context.getString(R.string.conflict_dialog_message, currentFile.name)
 
                         var dialog: AlertDialog? = null
+                        var handled = false
 
                         val handleChoice = { action: ConflictAction ->
-                            if (binding.checkboxDoForAll.isChecked) {
-                                doForAllAction = action
-                            }
-                            dialog?.dismiss()
-                            scope.launch {
-                                applyAction(currentFile, action)
-                                currentIndex++
-                                processNext()
+                            if (!handled) {
+                                handled = true
+                                if (binding.checkboxDoForAll.isChecked) {
+                                    doForAllAction = action
+                                }
+                                dialog?.dismiss()
+                                scope.launch(Dispatchers.Main) {
+                                    applyAction(currentFile, action)
+                                    currentIndex++
+                                    processNext()
+                                }
                             }
                         }
 

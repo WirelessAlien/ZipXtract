@@ -290,6 +290,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
 
     private suspend fun loadArchiveFiles(extension: String?, showShimmer: Boolean = true) {
+        binding.emptySearchText.visibility = View.GONE
         if (showShimmer) {
             binding.shimmerViewContainer.startShimmer()
             binding.shimmerViewContainer.visibility = View.VISIBLE
@@ -309,6 +310,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     }
 
     private fun searchFiles(query: String?, filterType: String? = null, isExitingSearch: Boolean = false) {
+        binding.emptySearchText.visibility = View.GONE
         isSearchActive = !query.isNullOrEmpty()
         currentQuery = query
         currentFilterType = filterType
@@ -447,6 +449,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     private fun scanStorageAndLoadFiles() {
         if (!isAdded) return
 
+        binding.emptySearchText.visibility = View.GONE
         binding.shimmerViewContainer.startShimmer()
         binding.shimmerViewContainer.visibility = View.VISIBLE
         binding.recyclerView.visibility = View.GONE

@@ -178,7 +178,7 @@ class FilePickerAdapter(
     fun updateFilesAndFilter(
         newFiles: ArrayList<File>,
         query: String? = null,
-        metaMap: Map<String, PickerFileMeta> = emptyMap()
+        metaMap: Map<String, PickerFileMeta>
     ) {
         files.clear()
         files.addAll(newFiles)

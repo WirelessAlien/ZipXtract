@@ -313,4 +313,24 @@ class GuardedInputStream(
         }
         return n
     }
+
+    override fun skip(n: Long): Long {
+        if (n <= 0L) return 0L
+        var remaining = n
+        var totalSkipped = 0L
+        while (remaining > 0L) {
+            val chunk = minOf(remaining, Int.MAX_VALUE.toLong())
+            val skipped = super.skip(chunk)
+            if (skipped <= 0L) break
+            var toReport = skipped
+            while (toReport > 0L) {
+                val reportChunk = minOf(toReport, Int.MAX_VALUE.toLong()).toInt()
+                guard.onBytesWritten(reportChunk)
+                toReport -= reportChunk
+            }
+            totalSkipped += skipped
+            remaining -= skipped
+        }
+        return totalSkipped
+    }
 }

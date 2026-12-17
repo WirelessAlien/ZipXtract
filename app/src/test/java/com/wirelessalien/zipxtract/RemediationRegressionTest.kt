@@ -19,22 +19,29 @@ package com.wirelessalien.zipxtract
 
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.ExtractionGuard
 import com.wirelessalien.zipxtract.helper.FileIconHelper
+import com.wirelessalien.zipxtract.helper.GuardedInputStream
 import com.wirelessalien.zipxtract.helper.MimeTypeHelper
 import com.wirelessalien.zipxtract.helper.OngoingTaskManager
 import com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore
 import com.wirelessalien.zipxtract.helper.RenameHelper
 import com.wirelessalien.zipxtract.helper.TaskStatus
 import com.wirelessalien.zipxtract.helper.TaskType
+import com.wirelessalien.zipxtract.helper.ZipLimitExceededException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class RemediationRegressionTest {
 
@@ -99,5 +106,58 @@ class RemediationRegressionTest {
         EventBus.emit(AppEvent.ExtractionComplete("/tmp", taskId))
         assertFalse(OngoingTaskManager.isTaskRunning)
         assertEquals(TaskStatus.COMPLETED, OngoingTaskManager.currentTask.value?.status)
+    }
+
+    @Test
+    fun guardedInputStreamSkipEnforcesExtractionGuardLimits() {
+        val guard = ExtractionGuard(
+            totalInputBytes = 100L,
+            initialAvailableBytes = null,
+            maxTotalUncompressedSize = 1024L,
+            maxCompressionRatio = 100.0,
+            ratioCheckMinBytes = Long.MAX_VALUE
+        )
+        val stream = GuardedInputStream(ByteArrayInputStream(ByteArray(2048)), guard)
+        assertEquals(512L, stream.skip(512L))
+        assertEquals(512L, guard.bytesWritten)
+
+        try {
+            stream.skip(600L)
+            fail("Expected ZipLimitExceededException when skipping past maxTotalUncompressedSize")
+        } catch (_: ZipLimitExceededException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun pendingRetryPasswordStoreEvictsOldestWhenCapExceeded() {
+        val tokens = (0 until 33).map { index ->
+            PendingRetryPasswordStore.store("pw-$index")
+        }
+        assertNull(PendingRetryPasswordStore.consume(tokens.first()))
+        assertEquals("pw-32", PendingRetryPasswordStore.consume(tokens.last()))
+        for (i in 1 until 32) {
+            PendingRetryPasswordStore.consume(tokens[i])
+        }
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun pendingRetryPasswordStorePrunesExpiredOnConsume() {
+        val expiredToken = PendingRetryPasswordStore.store("expired-pw")
+        val freshToken = PendingRetryPasswordStore.store("fresh-pw")
+
+        val entriesField = PendingRetryPasswordStore::class.java.getDeclaredField("entries")
+        entriesField.isAccessible = true
+        val entries = entriesField.get(PendingRetryPasswordStore) as ConcurrentHashMap<String, Any>
+
+        val expiredEntry = entries[expiredToken]!!
+        val createdAtField = expiredEntry.javaClass.getDeclaredField("createdAtNanos")
+        createdAtField.isAccessible = true
+        createdAtField.setLong(expiredEntry, System.nanoTime() - TimeUnit.MINUTES.toNanos(16))
+
+        assertEquals("fresh-pw", PendingRetryPasswordStore.consume(freshToken))
+        assertFalse(entries.containsKey(expiredToken))
+        assertNull(PendingRetryPasswordStore.consume(expiredToken))
     }
 }
