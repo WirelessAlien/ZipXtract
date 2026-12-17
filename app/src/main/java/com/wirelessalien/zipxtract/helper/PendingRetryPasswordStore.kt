@@ -42,7 +42,7 @@ object PendingRetryPasswordStore {
         val now = System.nanoTime()
         pruneExpired(now)
         while (entries.size >= MAX_ENTRIES) {
-            val oldestKey = entries.entries.minByOrNull { it.value.createdAtNanos }?.key ?: break
+            val oldestKey = entries.entries.maxByOrNull { now - it.value.createdAtNanos }?.key ?: break
             entries.remove(oldestKey)?.zero()
         }
         val token = UUID.randomUUID().toString()

@@ -2,6 +2,8 @@ package com.wirelessalien.zipxtract.helper
 
 import android.app.Activity
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -9,6 +11,8 @@ import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.DialogFileConflictBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -144,9 +148,27 @@ object ConflictResolutionHelper {
                             .setView(binding.root)
                             .setCancelable(true)
                             .setOnCancelListener {
-                                onFinished(emptyList())
+                                if (!handled) {
+                                    handled = true
+                                    onFinished(emptyList())
+                                }
                             }
                             .create()
+
+                        var completionHandle: DisposableHandle? = null
+                        completionHandle = scope.coroutineContext[Job]?.invokeOnCompletion {
+                            val openDialog = dialog ?: return@invokeOnCompletion
+                            if (Looper.myLooper() == Looper.getMainLooper()) {
+                                if (openDialog.isShowing) openDialog.dismiss()
+                            } else {
+                                Handler(Looper.getMainLooper()).post {
+                                    if (openDialog.isShowing) openDialog.dismiss()
+                                }
+                            }
+                        }
+                        dialog.setOnDismissListener {
+                            completionHandle?.dispose()
+                        }
 
                         dialog.show()
                         return@launch

@@ -118,6 +118,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
     private var inArchive: IInArchive? = null
     private var archivePassword: String? = null
     private var passwordPromptedForUpdate = false
+    private var activeOutputPathSetter: ((String) -> Unit)? = null
     private var cachedEntries: List<RawEntry> = emptyList()
     private var currentPath: String = ""
     private var currentSearchQuery: String = ""
@@ -217,6 +218,11 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
         openArchiveAndLoad()
 
+        parentFragmentManager.setFragmentResultListener("sevenzip_output_path_picker", viewLifecycleOwner) { _, bundle ->
+            val path = bundle.getString(PathPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+            activeOutputPathSetter?.invoke(path)
+        }
+
         viewLifecycleOwner.lifecycleScope.launch {
             EventBus.events
                 .flowWithLifecycle(viewLifecycleOwner.lifecycle, Lifecycle.State.STARTED)
@@ -232,6 +238,10 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                         Toast.makeText(requireContext(),
                             getString(R.string.archive_updated_successfully), Toast.LENGTH_SHORT).show()
                         openArchiveAndLoad(askPasswordOnFailure = false)
+                    }
+                    is AppEvent.ArchiveCancelled -> {
+                        passwordPromptedForUpdate = false
+                        binding.progressBar.visibility = View.GONE
                     }
                     is AppEvent.ArchiveError -> {
                         if (passwordPromptedForUpdate) {
@@ -838,15 +848,17 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         binding.outputPathInput.setText(defaultPath)
         binding.outputPathDisplay.text = PathUtils.formatPath(defaultPath, requireContext())
 
+        activeOutputPathSetter = { path ->
+            binding.outputPathInput.setText(path)
+            binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
+        }
+        bottomSheetDialog.setOnDismissListener {
+            activeOutputPathSetter = null
+        }
+
         binding.outputPathLayout.setEndIconOnClickListener {
-            val pathPicker = PathPickerFragment.newInstance()
-            pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                override fun onPathSelected(path: String) {
-                    binding.outputPathInput.setText(path)
-                    binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
-                }
-            })
-            pathPicker.show(parentFragmentManager, "path_picker")
+            PathPickerFragment.newInstance("sevenzip_output_path_picker")
+                .show(parentFragmentManager, "path_picker")
         }
         
         binding.outputPathInput.addTextChangedListener(object : android.text.TextWatcher {

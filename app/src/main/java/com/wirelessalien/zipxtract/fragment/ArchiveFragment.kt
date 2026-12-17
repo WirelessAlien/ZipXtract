@@ -149,6 +149,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
     private lateinit var sharedPreferences: SharedPreferences
     private var currentQuery: String? = null
     private var currentFilterType: String? = null
+    private var activeOutputPathSetter: ((String) -> Unit)? = null
 
     override fun onSearch(query: String, filterType: String?, isExitingSearch: Boolean) {
         searchFiles(query, filterType, isExitingSearch)
@@ -191,6 +192,10 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         super.onViewCreated(view, savedInstanceState)
 
         fileOperationsDao = FileOperationsDao(requireContext())
+        parentFragmentManager.setFragmentResultListener("archive_output_path_picker", viewLifecycleOwner) { _, bundle ->
+            val path = bundle.getString(PathPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+            activeOutputPathSetter?.invoke(path)
+        }
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         sortBy = SortBy.valueOf(
             sharedPreferences.getString("sortBy", SortBy.SORT_BY_NAME.name)
@@ -603,15 +608,17 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         binding.outputPathInput.setText(defaultPath)
         binding.outputPathDisplay.text = PathUtils.formatPath(defaultPath, requireContext())
 
+        activeOutputPathSetter = { path ->
+            binding.outputPathInput.setText(path)
+            binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
+        }
+        bottomSheetDialog.setOnDismissListener {
+            activeOutputPathSetter = null
+        }
+
         binding.outputPathLayout.setEndIconOnClickListener {
-            val pathPicker = PathPickerFragment.newInstance()
-            pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                override fun onPathSelected(path: String) {
-                    binding.outputPathInput.setText(path)
-                    binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
-                }
-            })
-            pathPicker.show(parentFragmentManager, "path_picker")
+            PathPickerFragment.newInstance("archive_output_path_picker")
+                .show(parentFragmentManager, "path_picker")
         }
 
         FileIconHelper.bindFileIcon(

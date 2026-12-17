@@ -368,6 +368,8 @@ class Update7zService : Service() {
                 outStream.close()
                 closeables.remove(outStream)
 
+                if (updateJob?.isActive == false) throw ExtractionCancelledException()
+
                 SevenZUpdateSupport.replaceSafely(tmpFile, File(archivePath))
 
                 success = true

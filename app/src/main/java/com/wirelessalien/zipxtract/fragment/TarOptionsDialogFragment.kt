@@ -284,15 +284,14 @@ class TarOptionsDialogFragment : DialogFragment() {
 
         binding.outputPathInput.setText(defaultPath)
         binding.outputPathDisplay.text = PathUtils.formatPath(defaultPath, requireContext())
+        parentFragmentManager.setFragmentResultListener("tar_option_path_picker", viewLifecycleOwner) { _, bundle ->
+            val path = bundle.getString(PathPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+            binding.outputPathInput.setText(path)
+            binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
+        }
         binding.outputPathLayout.setEndIconOnClickListener {
-            val pathPicker = PathPickerFragment.newInstance()
-            pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                override fun onPathSelected(path: String) {
-                    binding.outputPathInput.setText(path)
-                    binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
-                }
-            })
-            pathPicker.show(parentFragmentManager, "path_picker")
+            PathPickerFragment.newInstance("tar_option_path_picker")
+                .show(parentFragmentManager, "path_picker")
         }
 
         var isApplyingPreset = false

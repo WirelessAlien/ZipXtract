@@ -254,7 +254,8 @@ class OpenWithActivity : AppCompatActivity() {
             val resolvedSourceDir = UriPathResolver.resolveSourceDirectory(this@OpenWithActivity, uri, displayName)
             val filePath = getRealPathFromURI(uri, this@OpenWithActivity)
             withContext(Dispatchers.Main) {
-                if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
+                if (isFinishing || isDestroyed) return@withContext
+                if (progressDialog.isShowing) {
                     progressDialog.dismiss()
                 }
                 if (filePath != null) {
@@ -469,6 +470,7 @@ class OpenWithActivity : AppCompatActivity() {
                     val isEncrypted = EncryptionCheckHelper.isEncrypted(file)
 
                     withContext(Dispatchers.Main) {
+                        if (isFinishing || isDestroyed) return@withContext
                         if (isMultipartZip) {
                             if (isEncrypted) showPasswordInputMultiZipDialog(filePath, destinationPath, useAppNameDir)
                             else startMultiZipExtractionService(filePath, null, destinationPath, useAppNameDir)
@@ -494,6 +496,7 @@ class OpenWithActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                     e.printStackTrace()
                     withContext(Dispatchers.Main) {
+                        if (isFinishing || isDestroyed) return@withContext
                         Toast.makeText(this@OpenWithActivity, R.string.general_error_msg, Toast.LENGTH_SHORT).show()
                         finish()
                     }
@@ -528,7 +531,8 @@ class OpenWithActivity : AppCompatActivity() {
             val resolvedSourceDir = UriPathResolver.resolveSourceDirectory(this@OpenWithActivity, uri, displayName)
             val filePath = getRealPathFromURI(uri, this@OpenWithActivity)
             withContext(Dispatchers.Main) {
-                if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
+                if (isFinishing || isDestroyed) return@withContext
+                if (progressDialog.isShowing) {
                     progressDialog.dismiss()
                 }
                 if (filePath != null) {
@@ -601,7 +605,8 @@ class OpenWithActivity : AppCompatActivity() {
             val resolvedSourceDir = UriPathResolver.resolveSourceDirectory(this@OpenWithActivity, safeUris)
             val filePaths = getRealPathsFromURIs(safeUris, this@OpenWithActivity)
             withContext(Dispatchers.Main) {
-                if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
+                if (isFinishing || isDestroyed) return@withContext
+                if (progressDialog.isShowing) {
                     progressDialog.dismiss()
                 }
                 if (filePaths.isNotEmpty()) {

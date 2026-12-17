@@ -45,6 +45,7 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
     private lateinit var billingHelper: BillingHelper
     private var productDetailsList: List<ProductDetails> = emptyList()
     private var selectedProduct: ProductDetails? = null
+    private var isPurchasePending = false
 
     var onPurchaseSuccess: (() -> Unit)? = null
 
@@ -120,6 +121,8 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
                 when (status) {
                     is PurchaseStatus.Purchased -> handleValidPurchase()
                     is PurchaseStatus.Pending -> {
+                        isPurchasePending = true
+                        setTierChipsEnabled(false)
                         safeBinding.description.text = getString(R.string.payment_pending)
                         safeBinding.btnPay.isEnabled = false
                     }
@@ -165,6 +168,8 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
             when (status) {
                 is PurchaseStatus.Purchased -> handleValidPurchase()
                 is PurchaseStatus.Pending -> {
+                    isPurchasePending = true
+                    setTierChipsEnabled(false)
                     safeBinding.description.text = getString(R.string.payment_pending)
                     safeBinding.btnPay.isEnabled = false
                     billingHelper.queryProducts { products ->
@@ -175,8 +180,12 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
                         }
                     }
                 }
-                is PurchaseStatus.Error -> handleError(null)
+                is PurchaseStatus.Error -> {
+                    isPurchasePending = false
+                    handleError(null)
+                }
                 is PurchaseStatus.NotPurchased -> {
+                    isPurchasePending = false
                     billingHelper.queryProducts { products ->
                         lifecycleScope.launch(Dispatchers.Main) {
                             if (_binding == null || !isAdded) return@launch
@@ -189,14 +198,24 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
         }
     }
 
+    private fun setTierChipsEnabled(enabled: Boolean) {
+        val safeBinding = _binding ?: return
+        listOf(safeBinding.chipTier1, safeBinding.chipTier2, safeBinding.chipTier3).forEach { chip ->
+            if (chip.visibility == View.VISIBLE) {
+                chip.isEnabled = enabled
+            }
+        }
+    }
+
     private fun updateUIForProducts(products: List<ProductDetails>, isPending: Boolean = false) {
+        isPurchasePending = isPending
         val chips = listOf(binding.chipTier1, binding.chipTier2, binding.chipTier3)
         chips.forEachIndexed { index, chip ->
             val product = products.getOrNull(index)
             if (product != null) {
                 val price = product.primaryOneTimeOffer()?.formattedPrice
                 chip.text = price ?: chip.text
-                chip.isEnabled = true
+                chip.isEnabled = !isPending
                 chip.visibility = View.VISIBLE
             } else {
                 chip.isEnabled = false
@@ -209,9 +228,6 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
             chips[defaultIndex].isChecked = true
             selectedProduct = products[defaultIndex]
             updatePayButton()
-            if (isPending) {
-                binding.btnPay.isEnabled = false
-            }
         } else {
             selectedProduct = null
             binding.btnPay.isEnabled = false
@@ -223,7 +239,7 @@ class BillingBottomSheetFragment : BottomSheetDialogFragment() {
         val price = selectedProduct?.primaryOneTimeOffer()?.formattedPrice
         if (price != null) {
             binding.btnPay.text = getString(R.string.pay_support, price)
-            binding.btnPay.isEnabled = true
+            binding.btnPay.isEnabled = !isPurchasePending
         } else {
             binding.btnPay.text = getString(R.string.pay_support_unavailable)
             binding.btnPay.isEnabled = false

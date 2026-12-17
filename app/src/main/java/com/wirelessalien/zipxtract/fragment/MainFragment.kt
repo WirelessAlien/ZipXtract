@@ -205,7 +205,11 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private val pendingFileEvents = mutableListOf<Pair<Int, File>>()
+    @Volatile
     private var processEventsJob: Job? = null
+    private var pendingCopyMovePaths: ArrayList<String>? = null
+    private var pendingIsCopyAction: Boolean = false
+    private var activeOutputPathSetter: ((String) -> Unit)? = null
 
     private val requestNotificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -255,6 +259,51 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         sortBy = SortBy.valueOf(sharedPreferences.getString("sortBy", SortBy.SORT_BY_NAME.name) ?: SortBy.SORT_BY_NAME.name)
         sortAscending = sharedPreferences.getBoolean("sortAscending", true)
+
+        if (savedInstanceState != null) {
+            pendingCopyMovePaths = savedInstanceState.getStringArrayList("pending_copy_move_paths")
+            pendingIsCopyAction = savedInstanceState.getBoolean("pending_is_copy_action", false)
+        }
+
+        parentFragmentManager.setFragmentResultListener("main_copy_move_path_picker", viewLifecycleOwner) { _, bundle ->
+            val paths = pendingCopyMovePaths
+            val isCopy = pendingIsCopyAction
+            pendingCopyMovePaths = null
+            val path = bundle.getString(PathPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+            if (paths.isNullOrEmpty()) return@setFragmentResultListener
+            val filesToCopyMove = paths.map { File(it) }
+            val ctx = context ?: return@setFragmentResultListener
+            val destinationDir = File(path)
+            ConflictResolutionHelper.resolveConflicts(
+                ctx,
+                filesToCopyMove,
+                destinationDir,
+                scope = viewLifecycleOwner.lifecycleScope
+            ) { resolvedPairs ->
+                if (resolvedPairs.isEmpty()) {
+                    Toast.makeText(ctx, R.string.operation_cancelled_all_skipped, Toast.LENGTH_SHORT).show()
+                    return@resolveConflicts
+                }
+                val appContext = ctx.applicationContext
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val jobId = withContext(Dispatchers.IO) {
+                        fileOperationsDao.addFilePairsForJob(resolvedPairs)
+                    }
+                    if (!isAdded) return@launch
+                    val intent = Intent(appContext, CopyMoveService::class.java).apply {
+                        putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
+                        putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, path)
+                        putExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, isCopy)
+                    }
+                    com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(ctx, intent)
+                }
+            }
+        }
+
+        parentFragmentManager.setFragmentResultListener("main_output_path_picker", viewLifecycleOwner) { _, bundle ->
+            val path = bundle.getString(PathPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+            activeOutputPathSetter?.invoke(path)
+        }
 
         fileOperationsDao = FileOperationsDao(requireContext())
         adapter = FileAdapter(requireContext(), this, ArrayList())
@@ -1095,43 +1144,23 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingCopyMovePaths?.let {
+            outState.putStringArrayList("pending_copy_move_paths", it)
+            outState.putBoolean("pending_is_copy_action", pendingIsCopyAction)
+        }
+    }
+
     private fun startCopyMoveAction(isCopy: Boolean) {
         val filesToCopyMove = selectedFiles.toList()
         actionMode?.finish()
         if (filesToCopyMove.isEmpty()) return
 
-        val pathPicker = PathPickerFragment.newInstance()
-        pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-            override fun onPathSelected(path: String) {
-                val ctx = context ?: return
-                val destinationDir = File(path)
-                ConflictResolutionHelper.resolveConflicts(
-                    ctx,
-                    filesToCopyMove,
-                    destinationDir,
-                    scope = viewLifecycleOwner.lifecycleScope
-                ) { resolvedPairs ->
-                    if (resolvedPairs.isEmpty()) {
-                        Toast.makeText(ctx, R.string.operation_cancelled_all_skipped, Toast.LENGTH_SHORT).show()
-                        return@resolveConflicts
-                    }
-                    val appContext = ctx.applicationContext
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        val jobId = withContext(Dispatchers.IO) {
-                            fileOperationsDao.addFilePairsForJob(resolvedPairs)
-                        }
-                        if (!isAdded) return@launch
-                        val intent = Intent(appContext, CopyMoveService::class.java).apply {
-                            putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                            putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, path)
-                            putExtra(ServiceConstants.EXTRA_IS_COPY_ACTION, isCopy)
-                        }
-                        com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(ctx, intent)
-                    }
-                }
-            }
-        })
-        pathPicker.show(parentFragmentManager, "pathPicker")
+        pendingCopyMovePaths = ArrayList(filesToCopyMove.map { it.absolutePath })
+        pendingIsCopyAction = isCopy
+        PathPickerFragment.newInstance("main_copy_move_path_picker")
+            .show(parentFragmentManager, "pathPicker")
     }
 
     private fun deleteSelectedFiles() {
@@ -1417,6 +1446,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             snapshotFiles
         }
 
+        if (!isAdded || _binding == null) return
         adapter.updateFilesAndFilter(updatedFiles, currentQuery)
 
         withContext(Dispatchers.Main) {
@@ -1532,15 +1562,17 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         binding.outputPathInput.setText(defaultPath)
         binding.outputPathDisplay.text = PathUtils.formatPath(defaultPath, requireContext())
 
+        activeOutputPathSetter = { path ->
+            binding.outputPathInput.setText(path)
+            binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
+        }
+        bottomSheetDialog.setOnDismissListener {
+            activeOutputPathSetter = null
+        }
+
         binding.outputPathLayout.setEndIconOnClickListener {
-            val pathPicker = PathPickerFragment.newInstance()
-            pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                override fun onPathSelected(path: String) {
-                    binding.outputPathInput.setText(path)
-                    binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
-                }
-            })
-            pathPicker.show(parentFragmentManager, "path_picker")
+            PathPickerFragment.newInstance("main_output_path_picker")
+                .show(parentFragmentManager, "path_picker")
         }
 
         FileIconHelper.bindFileIcon(
@@ -1796,15 +1828,16 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         binding.outputPathDisplay.text = PathUtils.formatPath(defaultPath, requireContext())
 
         if (!isNonArchive) {
+            activeOutputPathSetter = { path ->
+                binding.outputPathInput.setText(path)
+                binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
+            }
+            bottomSheetDialog.setOnDismissListener {
+                activeOutputPathSetter = null
+            }
             binding.outputPathLayout.setEndIconOnClickListener {
-                val pathPicker = PathPickerFragment.newInstance()
-                pathPicker.setPathPickerListener(object : PathPickerFragment.PathPickerListener {
-                    override fun onPathSelected(path: String) {
-                        binding.outputPathInput.setText(path)
-                        binding.outputPathDisplay.text = PathUtils.formatPath(path, requireContext())
-                    }
-                })
-                pathPicker.show(parentFragmentManager, "path_picker")
+                PathPickerFragment.newInstance("main_output_path_picker")
+                    .show(parentFragmentManager, "path_picker")
             }
         }
 

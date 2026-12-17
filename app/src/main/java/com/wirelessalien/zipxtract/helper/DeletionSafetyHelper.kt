@@ -133,13 +133,17 @@ object DeletionSafetyHelper {
         protectedExactRoots: Set<String>,
         protectedSubtrees: Set<String>
     ): Boolean {
-        if (protectedExactRoots.contains(path)) {
+        val normalizedPath = if (path.length > 1) path.trimEnd(File.separatorChar) else path
+        if (protectedExactRoots.contains(normalizedPath)) {
             return true
         }
+        val pathPrefix = if (normalizedPath == File.separator) File.separator else normalizedPath + File.separator
         for (subtree in protectedSubtrees) {
-            if (path == subtree ||
-                path.startsWith(subtree + File.separator) ||
-                subtree.startsWith(path + File.separator)
+            val normalizedSubtree = if (subtree.length > 1) subtree.trimEnd(File.separatorChar) else subtree
+            val subtreePrefix = if (normalizedSubtree == File.separator) File.separator else normalizedSubtree + File.separator
+            if (normalizedPath == normalizedSubtree ||
+                normalizedPath.startsWith(subtreePrefix) ||
+                normalizedSubtree.startsWith(pathPrefix)
             ) {
                 return true
             }

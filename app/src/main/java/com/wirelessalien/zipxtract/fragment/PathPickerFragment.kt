@@ -401,11 +401,11 @@ class PathPickerFragment : BottomSheetDialogFragment(), FilePickerAdapter.OnItem
     }
 
     override fun onDismiss(dialog: DialogInterface) {
-        super.onDismiss(dialog)
         if (!pathSelected && isAdded && activity?.isChangingConfigurations != true) {
             val requestKey = arguments?.getString(ARG_REQUEST_KEY) ?: DEFAULT_REQUEST_KEY
             setFragmentResult(requestKey, Bundle())
         }
+        super.onDismiss(dialog)
     }
 
     override fun onDestroy() {

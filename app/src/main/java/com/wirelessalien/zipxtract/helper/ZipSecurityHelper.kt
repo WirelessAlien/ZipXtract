@@ -319,7 +319,7 @@ class GuardedInputStream(
         var remaining = n
         var totalSkipped = 0L
         while (remaining > 0L) {
-            val chunk = minOf(remaining, Int.MAX_VALUE.toLong())
+            val chunk = minOf(remaining, 64L * 1024L)
             val skipped = super.skip(chunk)
             if (skipped <= 0L) break
             var toReport = skipped
