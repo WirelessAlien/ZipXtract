@@ -50,7 +50,7 @@ object ZipLimitOverrideHelper {
                 ) ?: return@setPositiveButton
                 onRetryStarted()
                 val jobId = fileOperationsDao.addFilesForJob(listOf(event.filePath))
-                val targetService = if (event.isMultipartZip) {
+                val targetService = event.targetServiceClass ?: if (event.isMultipartZip) {
                     ExtractMultipartZipService::class.java
                 } else {
                     ExtractArchiveService::class.java
@@ -60,6 +60,7 @@ object ZipLimitOverrideHelper {
                     putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
                     putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
                     putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
+                    putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)
                     putExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, true)
                     putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
                     if (!event.itemsToExtract.isNullOrEmpty() && !event.isMultipartZip) {

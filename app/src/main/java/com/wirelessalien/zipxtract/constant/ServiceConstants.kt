@@ -44,4 +44,5 @@ object ServiceConstants {
     const val EXTRA_BYPASS_ZIP_LIMITS = "bypass_zip_limits"
     const val EXTRA_FILE_PATH = "file_path"
     const val EXTRA_TASK_ID = "com.wirelessalien.zipxtract.EXTRA_TASK_ID"
+    const val EXTRA_CREATE_SUBFOLDER = "extra_create_subfolder"
 }

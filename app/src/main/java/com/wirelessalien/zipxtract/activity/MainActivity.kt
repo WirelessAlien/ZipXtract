@@ -279,6 +279,17 @@ class MainActivity : AppCompatActivity() {
         updateBackCallbackState()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.wirelessalien.zipxtract.helper.ExtractionConflictBridge.showPendingConflictDialogs(this)
+    }
+
     private fun setupSearchView() {
         binding.searchView.setupWithSearchBar(null)
 
@@ -510,6 +521,17 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     loadFragment(mainFragment)
+                }
+            }
+            com.wirelessalien.zipxtract.helper.ExtractionConflictBridge.ACTION_RESOLVE_EXTRACTION_CONFLICT -> {
+                val taskId = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, 0L)
+                if (taskId != 0L) {
+                    com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
+                        .getPendingRequest(taskId)
+                        ?.let { request ->
+                            com.wirelessalien.zipxtract.helper.ExtractionConflictBridge
+                                .showConflictDialog(this, request)
+                        }
                 }
             }
         }

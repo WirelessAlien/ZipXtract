@@ -25,10 +25,21 @@ import kotlinx.coroutines.flow.asSharedFlow
 sealed class AppEvent {
     abstract val taskId: Long?
 
-    data class ExtractionProgress(val progress: Int, override val taskId: Long? = null) : AppEvent()
+    data class ExtractionProgress(
+        val progress: Int,
+        override val taskId: Long? = null,
+        val currentFile: String? = null
+    ) : AppEvent()
     data class ExtractionComplete(val dirPath: String, override val taskId: Long? = null) : AppEvent()
     data class ExtractionError(val errorMessage: String, override val taskId: Long? = null) : AppEvent()
     data class ExtractionCancelled(override val taskId: Long? = null) : AppEvent()
+    data class ExtractionConflict(
+        override val taskId: Long,
+        val entryName: String,
+        val targetPath: String,
+        val isDirectory: Boolean,
+        val isProtectedSource: Boolean
+    ) : AppEvent()
     data class ExtractionLimitExceeded(
         val errorMessage: String,
         val filePath: String,
@@ -37,7 +48,9 @@ sealed class AppEvent {
         val itemsToExtract: ArrayList<String>?,
         val isMultipartZip: Boolean,
         val useAppNameDir: Boolean,
-        override val taskId: Long? = null
+        val createSubfolder: Boolean = true,
+        override val taskId: Long? = null,
+        val targetServiceClass: Class<*>? = null
     ) : AppEvent()
     data class ArchiveProgress(val progress: Int, override val taskId: Long? = null) : AppEvent()
     data class ArchiveComplete(val dirPath: String?, override val taskId: Long? = null) : AppEvent()

@@ -33,6 +33,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
+import com.wirelessalien.zipxtract.BuildConfig
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.preference.LongClickablePreference
@@ -50,6 +51,48 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.preference, rootKey)
+
+        val getPremiumPreference = findPreference<Preference>("key_get_premium")
+        getPremiumPreference?.let { pref ->
+            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+            if (BuildConfig.FLAVOR == "ps") {
+                if (sharedPreferences.getBoolean(
+                        BillingBottomSheetFragment.PREF_USER_HAS_ACTIVE_PURCHASE,
+                        false
+                    )
+                ) {
+                    pref.setSummary(R.string.thank_you_for_your_support)
+                }
+                childFragmentManager.setFragmentResultListener(
+                    BillingBottomSheetFragment.REQUEST_KEY,
+                    this
+                ) { _, _ ->
+                    if (sharedPreferences.getBoolean(
+                            BillingBottomSheetFragment.PREF_USER_HAS_ACTIVE_PURCHASE,
+                            false
+                        )
+                    ) {
+                        pref.setSummary(R.string.thank_you_for_your_support)
+                    }
+                }
+            }
+            pref.setOnPreferenceClickListener {
+                if (BuildConfig.FLAVOR == "ps") {
+                    if (childFragmentManager.findFragmentByTag(BillingBottomSheetFragment.TAG) == null) {
+                        val billingFragment = BillingBottomSheetFragment().apply {
+                            arguments = Bundle().apply {
+                                putBoolean(BillingBottomSheetFragment.ARG_IS_CANCELABLE, true)
+                            }
+                        }
+                        billingFragment.show(childFragmentManager, BillingBottomSheetFragment.TAG)
+                    }
+                } else {
+                    val donateFragment = DonationFragment()
+                    donateFragment.show(requireActivity().supportFragmentManager, "donationFragment")
+                }
+                true
+            }
+        }
 
         val aboutPreference = findPreference<Preference>("key_about")
         if (aboutPreference != null) {

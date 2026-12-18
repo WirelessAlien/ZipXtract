@@ -33,6 +33,7 @@ object BroadcastConstants {
     const val EXTRA_ERROR_MESSAGE = "error_message"
 
     const val PREFERENCE_EXTRACT_DIR_PATH = "key_extract_path"
+    const val PREFERENCE_EXTRACT_CREATE_SUBFOLDER = "key_extract_create_subfolder"
     const val PREFERENCE_ARCHIVE_DIR_PATH = "key_archive_path"
     const val PREFERENCE_OPEN_WITH_EXTRACT_MODE = "key_open_with_extract_mode"
     const val EXTRACT_MODE_DEFAULT_FOLDER = "default_folder"
