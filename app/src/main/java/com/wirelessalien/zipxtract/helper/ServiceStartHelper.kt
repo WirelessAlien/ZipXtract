@@ -34,9 +34,9 @@ object ServiceStartHelper {
             ContextCompat.startForegroundService(context, intent)
             true
         } catch (e: Exception) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 e is ForegroundServiceStartNotAllowedException
-            ) {
+            if (isNotAllowed || e is SecurityException) {
                 Log.w("ServiceStartHelper", "Foreground service start not allowed", e)
                 val appCtx = context.applicationContext
                 val showToast = Runnable {

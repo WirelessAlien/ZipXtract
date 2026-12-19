@@ -275,9 +275,18 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
             }
         }
 
+        parentFragmentManager.setFragmentResultListener(
+            FilePickerFragment.DEFAULT_REQUEST_KEY,
+            viewLifecycleOwner
+        ) { _, bundle ->
+            val paths = bundle.getStringArrayList(FilePickerFragment.RESULT_PATHS).orEmpty()
+            if (paths.isNotEmpty()) {
+                onFilesSelected(paths.map { File(it) })
+            }
+        }
+
         binding.fabAddFile.setOnClickListener {
             val filePicker = FilePickerFragment.newInstance()
-            filePicker.setFilePickerListener(this)
             filePicker.show(parentFragmentManager, "file_picker")
         }
         updateCurrentPathChip()
@@ -444,18 +453,30 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
         binding.emptyView.visibility = View.GONE
         binding.recyclerView.visibility = View.VISIBLE
 
+        val normalizedCurrentPath = currentPath.trimEnd('/')
         val children = mutableMapOf<String, ArchiveItem>()
 
         for (entry in cachedEntries) {
-            val itemPath = entry.path
-            if (itemPath.let { p -> p.startsWith(currentPath) && p != currentPath && (currentPath.isEmpty() || p.substring(currentPath.length).removePrefix("/").isNotEmpty()) }) {
-                val relativePath = itemPath.substring(currentPath.length).removePrefix("/")
+            val itemPath = entry.path.trim('/')
+            val matches = if (normalizedCurrentPath.isEmpty()) {
+                itemPath.isNotEmpty()
+            } else {
+                itemPath.startsWith("$normalizedCurrentPath/")
+            }
+            if (matches) {
+                val relativePath = if (normalizedCurrentPath.isEmpty()) {
+                    itemPath
+                } else {
+                    itemPath.substring(normalizedCurrentPath.length + 1)
+                }
+                if (relativePath.isEmpty()) continue
 
                 val separatorIndex = relativePath.indexOf('/')
                 if (separatorIndex > -1) {
                     // It's in a subdirectory. We only care about the subdirectory itself.
                     val dirName = relativePath.substring(0, separatorIndex)
-                    val dirPath = if (currentPath.isEmpty()) dirName else "$currentPath/$dirName"
+                    if (dirName.isEmpty()) continue
+                    val dirPath = if (normalizedCurrentPath.isEmpty()) dirName else "$normalizedCurrentPath/$dirName"
                     if (!children.containsKey(dirPath)) {
                         children[dirPath] = ArchiveItem(dirPath, true, 0, null, false)
                     }
@@ -467,7 +488,10 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                 }
             }
         }
-        adapter.updateItems(children.values.toList().sortedBy { it.path })
+        val items = children.values.toList().sortedBy { it.path }
+        binding.emptyView.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        binding.recyclerView.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        adapter.updateItems(items)
     }
 
     private fun applySearchFilter() {
@@ -624,7 +648,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                                 val intent = Intent(appContext, Update7zService::class.java).apply {
                                     putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
                                     putExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID, jobId)
-                                    putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
+                                    archivePassword?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                                 }
                                 if (!com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)) {
                                     binding.progressBar.visibility = View.GONE
@@ -760,7 +784,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                     putExtra(ServiceConstants.EXTRA_ARCHIVE_PATH, archivePath)
                     putExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID, jobId)
                     putExtra(ServiceConstants.EXTRA_UPDATE_MODE, updateMode.name)
-                    putExtra(ServiceConstants.EXTRA_PASSWORD, archivePassword)
+                    archivePassword?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 }
                 if (!com.wirelessalien.zipxtract.helper.ServiceStartHelper.startForegroundServiceSafely(requireContext(), intent)) {
                     binding.progressBar.visibility = View.GONE
@@ -877,10 +901,10 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                     it.isEncrypted && it.path.startsWith("${item.path.removeSuffix("/")}/")
                 })
             }
-            if (hasEncrypted) {
+            if (hasEncrypted && archivePassword.isNullOrEmpty()) {
                 showPasswordInputDialog(items, destinationPath)
             } else {
-                startExtractionService(items, null, destinationPath)
+                startExtractionService(items, archivePassword, destinationPath)
             }
             bottomSheetDialog.dismiss()
             actionMode?.finish()
@@ -924,7 +948,7 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
                     .getBoolean(BroadcastConstants.PREFERENCE_EXTRACT_CREATE_SUBFOLDER, true)
                 val intent = Intent(requireContext(), ExtractArchiveService::class.java).apply {
                     putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                    putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                    password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                     putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, destinationPath)
                     putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
                     putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)

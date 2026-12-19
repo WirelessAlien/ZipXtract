@@ -73,7 +73,7 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.RenameDialogHelper
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_DESTINATION_PATH
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_JOB_ID
-import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_PASSWORD
+import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_PASSWORD_TOKEN
 import com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_TASK_ID
 import com.wirelessalien.zipxtract.databinding.BottomSheetOptionBinding
 import com.wirelessalien.zipxtract.databinding.DialogFileInfoBinding
@@ -126,12 +126,19 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         "7z.001",
         "zip",
         "tar",
+        "tgz",
+        "tbz2",
+        "txz",
         "gz",
         "bz2",
         "xz",
+        "zst",
+        "zstd",
         "lz4",
         "lzma",
-        "sz"
+        "sz",
+        "iso",
+        "cab"
     )
     private lateinit var eProgressDialogController: ExtractionProgressDialogController
     private val extractionProgressViewModel: com.wirelessalien.zipxtract.viewmodel.ExtractionProgressViewModel by activityViewModels()
@@ -310,8 +317,10 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         if (showShimmer) {
             binding.shimmerViewContainer.stopShimmer()
             binding.shimmerViewContainer.visibility = View.GONE
-            binding.recyclerView.visibility = View.VISIBLE
         }
+        val isEmpty = archiveFiles.isEmpty()
+        binding.emptySearchText.visibility = if (isEmpty) View.VISIBLE else View.GONE
+        binding.recyclerView.visibility = if (isEmpty) View.GONE else View.VISIBLE
     }
 
     private fun searchFiles(query: String?, filterType: String? = null, isExitingSearch: Boolean = false) {
@@ -938,7 +947,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                 val intent = Intent(appContext, serviceClass).apply {
                     putExtra(EXTRA_JOB_ID, jobId)
                     if (includePassword) {
-                        putExtra(EXTRA_PASSWORD, password)
+                        password?.takeIf { it.isNotEmpty() }?.let { putExtra(EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                     }
                     putExtra(EXTRA_DESTINATION_PATH, destinationPath)
                     putExtra(com.wirelessalien.zipxtract.constant.ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
@@ -1068,7 +1077,10 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
             bottomSheetDialog.dismiss()
         }
 
-        ChecksumUtils.calculateChecksums(file, binding, lifecycleScope, requireContext())
+        val checksumJob = ChecksumUtils.calculateChecksums(file, binding, viewLifecycleOwner.lifecycleScope, requireContext())
+        bottomSheetDialog.setOnDismissListener {
+            checksumJob.cancel()
+        }
 
         bottomSheetDialog.show()
     }

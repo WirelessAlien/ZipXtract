@@ -29,7 +29,7 @@ import java.io.RandomAccessFile
 object EncryptionCheckHelper {
 
     fun isEncrypted(file: File): Boolean {
-        val name = file.name.lowercase()
+        val name = file.name.lowercase(java.util.Locale.ROOT)
         return try {
             when {
                 MultipartArchiveHelper.isNonPkwareMultipartZip(file) -> checkMultipartSevenZip(
@@ -136,8 +136,9 @@ object EncryptionCheckHelper {
     }
 
     private fun checkForEncryptedItems(inArchive: IInArchive): Boolean {
-        val itemCount = inArchive.numberOfItems
+        val itemCount = minOf(inArchive.numberOfItems, 10_000)
         for (i in 0 until itemCount) {
+            if (Thread.currentThread().isInterrupted) return false
             val isItemEncrypted = inArchive.getProperty(i, PropID.ENCRYPTED) as? Boolean
             if (isItemEncrypted == true) {
                 return true

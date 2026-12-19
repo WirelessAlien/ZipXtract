@@ -136,14 +136,25 @@ object SevenZUpdateSupport {
             val baseName = name.replace("\\", "/").trim('/')
             if (baseName.isEmpty()) continue
             val file = File(path)
-            if (!file.exists()) continue
+            if (!file.exists() || com.wirelessalien.zipxtract.helper.FileUtils.isSymbolicLink(file)) continue
             if (file.isDirectory) {
-                file.walkTopDown().forEach { entry ->
-                    val relativePath = entry.absolutePath.substring(file.absolutePath.length)
+                val rootPathLen = file.absolutePath.length
+                val stack = ArrayDeque<File>()
+                stack.addLast(file)
+                while (stack.isNotEmpty()) {
+                    val entry = stack.removeLast()
+                    if (com.wirelessalien.zipxtract.helper.FileUtils.isSymbolicLink(entry)) continue
+                    val relativePath = entry.absolutePath.substring(rootPathLen)
                         .removePrefix(File.separator)
                         .replace("\\", "/")
                     val archivePath = if (relativePath.isEmpty()) baseName else "$baseName/$relativePath"
                     fileList.add(Pair(entry, archivePath))
+                    if (entry.isDirectory) {
+                        val children = entry.listFiles() ?: continue
+                        for (i in children.indices.reversed()) {
+                            stack.addLast(children[i])
+                        }
+                    }
                 }
             } else {
                 fileList.add(Pair(file, baseName))

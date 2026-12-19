@@ -31,6 +31,27 @@ class App : Application() {
         DynamicColors.applyToActivitiesIfAvailable(this)
         com.wirelessalien.zipxtract.helper.OngoingTaskManager.init()
         installCrashLogger()
+        cleanupOrphanedStateAsync()
+    }
+
+    private fun cleanupOrphanedStateAsync() {
+        Thread {
+            val maxAgeMs = 24L * 60 * 60 * 1000
+            val cutoff = System.currentTimeMillis() - maxAgeMs
+            try {
+                val stagingRoot = File(cacheDir, "open_with_staging")
+                stagingRoot.listFiles()?.forEach { child ->
+                    if (child.lastModified() < cutoff) {
+                        com.wirelessalien.zipxtract.helper.FileUtils.deleteRecursivelySafe(child)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                com.wirelessalien.zipxtract.helper.FileOperationsDao(this).pruneStaleJobs(maxAgeMs)
+            } catch (_: Exception) {
+            }
+        }.start()
     }
 
     private fun installCrashLogger() {

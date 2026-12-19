@@ -19,7 +19,10 @@ package com.wirelessalien.zipxtract.helper
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteFullException
+import android.util.Log
 import androidx.core.database.sqlite.transaction
+import com.wirelessalien.zipxtract.helper.FileDbHelper.Companion.COLUMN_CREATED_AT
 import com.wirelessalien.zipxtract.helper.FileDbHelper.Companion.COLUMN_FILE_PATH
 import com.wirelessalien.zipxtract.helper.FileDbHelper.Companion.COLUMN_ITEM_NAME
 import com.wirelessalien.zipxtract.helper.FileDbHelper.Companion.COLUMN_JOB_ID
@@ -37,19 +40,23 @@ class FileOperationsDao(context: Context) {
 
     fun addFilePairsForJob(files: List<Pair<String, String?>>): String {
         val jobId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
         val db = dbHelper.writableDatabase
-        db.transaction {
-            try {
+        try {
+            db.transaction {
                 for ((filePath, itemName) in files) {
                     val values = ContentValues().apply {
                         put(COLUMN_JOB_ID, jobId)
                         put(COLUMN_FILE_PATH, filePath)
                         put(COLUMN_ITEM_NAME, itemName)
+                        put(COLUMN_CREATED_AT, now)
                     }
                     insert(TABLE_NAME, null, values)
                 }
-            } finally {
             }
+        } catch (e: SQLiteFullException) {
+            Log.e("FileOperationsDao", "Database full while inserting job $jobId", e)
+            throw e
         }
         return jobId
     }
@@ -90,5 +97,11 @@ class FileOperationsDao(context: Context) {
     fun deleteFilesForJob(jobId: String) {
         val db = dbHelper.writableDatabase
         db.delete(TABLE_NAME, "$COLUMN_JOB_ID = ?", arrayOf(jobId))
+    }
+
+    fun pruneStaleJobs(maxAgeMs: Long) {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        val db = dbHelper.writableDatabase
+        db.delete(TABLE_NAME, "$COLUMN_CREATED_AT < ?", arrayOf(cutoff.toString()))
     }
 }

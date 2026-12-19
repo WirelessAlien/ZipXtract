@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -82,7 +83,9 @@ import java.nio.file.Files
 
 class ExtractCsArchiveService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.e("ExtractCsArchiveService", "Unhandled coroutine exception", throwable)
+    })
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -90,11 +93,13 @@ class ExtractCsArchiveService : Service() {
         const val NOTIFICATION_ID = NotificationIds.EXTRACT_CS_BASE
     }
 
-    private var extractionJob: Job? = null
-    private var currentTaskId: Long? = null
-    private var conflictTaskId: Long = 0L
+    private val jobLock = Any()
     @Volatile
-    private var latestStartId = -1
+    private var extractionJob: Job? = null
+    @Volatile
+    private var currentTaskId: Long? = null
+    @Volatile
+    private var conflictTaskId: Long = 0L
     @Volatile
     private var isForeground = false
     private val progressReporter = ExtractionProgressReporter(
@@ -131,31 +136,45 @@ class ExtractCsArchiveService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    private fun startForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0))
+    private fun startForegroundCompat(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification(0))
+            }
+            isForeground = true
+            true
+        } catch (e: Exception) {
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            if (isNotAllowed || e is SecurityException) {
+                Log.w("ExtractCsArchiveService", "Failed to start foreground service", e)
+                isForeground = false
+                false
+            } else {
+                throw e
+            }
         }
-        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-        if (extractionJob?.isActive == true) {
-            if (!isForeground) {
-                startForegroundCompat()
-            }
-            if (jobId != null) {
-                serviceScope.launch {
-                    try {
-                        fileOperationsDao.deleteFilesForJob(jobId)
-                    } catch (_: Exception) {
+        synchronized(jobLock) {
+            if (extractionJob?.isCompleted == false) {
+                if (!isForeground) {
+                    startForegroundCompat()
+                }
+                if (jobId != null) {
+                    serviceScope.launch {
+                        try {
+                            fileOperationsDao.deleteFilesForJob(jobId)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
+                return START_NOT_STICKY
             }
-            return START_NOT_STICKY
         }
         val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
@@ -166,9 +185,10 @@ class ExtractCsArchiveService : Service() {
         var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null && directFilePath.isNullOrEmpty()) {
-            startForegroundCompat()
-            stopForegroundService()
-            stopSelf(latestStartId)
+            if (startForegroundCompat()) {
+                stopForegroundService()
+            }
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
@@ -179,9 +199,10 @@ class ExtractCsArchiveService : Service() {
                 destinationPath
             )
             if (retryTaskId == null) {
-                startForegroundCompat()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                if (startForegroundCompat()) {
+                    stopForegroundService()
+                }
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
             resolvedTaskId = retryTaskId
@@ -194,9 +215,14 @@ class ExtractCsArchiveService : Service() {
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID + 2)
 
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            EventBus.emit(AppEvent.ExtractionError(getString(R.string.fgs_start_not_allowed), resolvedTaskId))
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
 
-        extractionJob = serviceScope.launch {
+        var launchedJob: Job? = null
+        launchedJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:ExtractCsArchiveWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
@@ -207,7 +233,7 @@ class ExtractCsArchiveService : Service() {
                     listOf(directFilePath!!)
                 }
                 if (filesToExtract.isEmpty()) {
-                    EventBus.emit(AppEvent.ExtractionError(getString(R.string.no_file_selected), currentTaskId))
+                    EventBus.emit(AppEvent.ExtractionError(getString(R.string.no_file_selected), resolvedTaskId))
                     return@launch
                 }
                 if (filesToExtract.size > 1) {
@@ -216,6 +242,13 @@ class ExtractCsArchiveService : Service() {
                 val filePath = filesToExtract[0]
 
                 extractArchive(filePath, useAppNameDir, destinationPath, bypassZipLimits, createSubfolder)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ExtractCsArchiveService", "Error extracting archive", e)
+                val msg = e.message ?: getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, resolvedTaskId))
             } finally {
                 if (jobId != null) {
                     try {
@@ -224,10 +257,24 @@ class ExtractCsArchiveService : Service() {
                     }
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                val shouldStop = synchronized(jobLock) {
+                    if (extractionJob === launchedJob) {
+                        extractionJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldStop) {
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
             }
         }
+        synchronized(jobLock) {
+            extractionJob = launchedJob
+        }
+        launchedJob.start()
 
         return START_NOT_STICKY
     }
@@ -339,7 +386,7 @@ class ExtractCsArchiveService : Service() {
             }
         }
 
-        if (!ExtractionSupport.isWritableDirectory(parentDir)) {
+        if (!ExtractionSupport.isWritableDirectory(parentDir) || FileUtils.isInsideDataDir(this, parentDir)) {
             val errorMessage = getString(R.string.destination_not_writable)
             showErrorNotification(errorMessage)
             EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
@@ -395,16 +442,32 @@ class ExtractCsArchiveService : Service() {
                     super.skip(n).also { if (it > 0) compressedBytesRead += it }
             }
             val bi = BufferedInputStream(countingFi)
+            val memoryLimitInKb = minOf(
+                64 * 1024,
+                (Runtime.getRuntime().maxMemory() / 4L / 1024L).coerceAtLeast(16 * 1024L).toInt()
+            )
             val compressorInputStream = try {
-                when (file.extension.lowercase()) {
-                    "lzma" -> LZMACompressorInputStream(bi)
-                    else -> CompressorStreamFactory().createCompressorInputStream(bi)
+                when (file.extension.lowercase(java.util.Locale.ROOT)) {
+                    "lzma" -> LZMACompressorInputStream(bi, memoryLimitInKb)
+                    else -> CompressorStreamFactory(false, memoryLimitInKb).createCompressorInputStream(bi)
                 }
+            } catch (e: org.tukaani.xz.MemoryLimitException) {
+                try { bi.close() } catch (_: Exception) {}
+                session.discardOnFailure()
+                val msg = getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, currentTaskId))
+                return
             } catch (e: CompressorException) {
                 try { bi.close() } catch (_: Exception) {}
                 session.discardOnFailure()
-                showErrorNotification(getString(R.string.unsupported_compression_format))
-                EventBus.emit(AppEvent.ExtractionError(getString(R.string.unsupported_compression_format), currentTaskId))
+                val msg = if (e.cause is org.tukaani.xz.MemoryLimitException) {
+                    getString(R.string.general_error_msg)
+                } else {
+                    getString(R.string.unsupported_compression_format)
+                }
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, currentTaskId))
                 return
             } catch (t: Throwable) {
                 try { bi.close() } catch (_: Exception) {}
@@ -507,7 +570,7 @@ class ExtractCsArchiveService : Service() {
             if (!limitExceeded) {
                 stopForegroundService()
             }
-            if (useAppNameDir && !limitExceeded) {
+            if (!limitExceeded) {
                 FileUtils.deleteInternalFileIfNeeded(this, file)
             }
         }
@@ -526,7 +589,7 @@ class ExtractCsArchiveService : Service() {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             MainActivity.attachInternalNonce(this@ExtractCsArchiveService, this)
         }
-        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pendingIntent = PendingIntent.getActivity(this, NOTIFICATION_ID + 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
 
         val notification = NotificationCompat.Builder(this, EXTRACTION_NOTIFICATION_CHANNEL_ID)

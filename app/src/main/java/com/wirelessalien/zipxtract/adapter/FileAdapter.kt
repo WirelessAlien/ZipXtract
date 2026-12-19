@@ -62,7 +62,7 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
     private var onItemClickListener: OnItemClickListener? = null
     private var onFileLongClickListener: OnFileLongClickListener? = null
 
-    private val selectedItems = SparseBooleanArray()
+    private val selectedPaths = mutableSetOf<String>()
     private var highlightedFile: File? = null
 
     fun highlightFile(file: File) {
@@ -87,50 +87,26 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
     }
 
     fun toggleSelection(position: Int) {
-        val fileItem = filteredFiles[position]
-
-        if (fileItem.isDirectory) {
-            toggleDirectorySelection(position)
-        } else {
-            if (selectedItems.get(position, false)) {
-                selectedItems.delete(position)
-            } else {
-                selectedItems.put(position, true)
-            }
+        val fileItem = filteredFiles.getOrNull(position) ?: return
+        val path = fileItem.file.absolutePath
+        if (!selectedPaths.remove(path)) {
+            selectedPaths.add(path)
         }
         notifyItemChanged(position)
     }
 
-    private fun toggleDirectorySelection(position: Int) {
-        val directory = filteredFiles[position].file
-
-        if (selectedItems.get(position, false)) {
-            selectedItems.delete(position)
-        } else {
-            selectedItems.put(position, true)
-        }
-
-        for ((index, item) in filteredFiles.withIndex()) {
-            if (item.file.parentFile?.absolutePath == directory.absolutePath) {
-                toggleSelection(index)
-            }
-        }
-    }
-
     suspend fun getSelectedFilesPaths(): List<String> {
-        val selectedItemsSnapshot = (0 until selectedItems.size).mapNotNull { i ->
-            val key = selectedItems.keyAt(i)
-            filteredFiles.getOrNull(key)
-        }
+        val selectedPathsSnapshot = selectedPaths.toList()
         return withContext(Dispatchers.IO) {
-            val selectedPaths = mutableListOf<String>()
-            for (fileItem in selectedItemsSnapshot) {
-                selectedPaths.add(fileItem.file.absolutePath)
-                if (fileItem.isDirectory) {
-                    selectedPaths.addAll(getFilesPathsInsideDirectory(fileItem.file))
+            val selectedResult = mutableListOf<String>()
+            for (path in selectedPathsSnapshot) {
+                val file = File(path)
+                selectedResult.add(file.absolutePath)
+                if (file.isDirectory) {
+                    selectedResult.addAll(getFilesPathsInsideDirectory(file))
                 }
             }
-            selectedPaths
+            selectedResult
         }
     }
 
@@ -227,7 +203,7 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
             file = file
         )
 
-        if (selectedItems.get(position, false)) {
+        if (selectedPaths.contains(file.absolutePath)) {
             binding.checkIcon.visibility = View.VISIBLE
 
             val typedValue = TypedValue()
@@ -274,8 +250,16 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
 
     @SuppressLint("NotifyDataSetChanged")
     fun clearSelection() {
-        selectedItems.clear()
+        selectedPaths.clear()
         notifyDataSetChanged()
+    }
+
+    fun indexOfFile(file: File): Int {
+        return filteredFiles.indexOfFirst { it.file == file }
+    }
+
+    fun indexOfFilePath(filePath: String): Int {
+        return filteredFiles.indexOfFirst { it.file.absolutePath == filePath }
     }
 
     fun removeItem(position: Int) {
@@ -284,6 +268,7 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
     }
 
     fun removeFileItem(fileItem: FileItem) {
+        selectedPaths.remove(fileItem.file.absolutePath)
         val indexInFiltered = filteredFiles.indexOf(fileItem)
         if (indexInFiltered != -1) {
             val newList = filteredFiles.toMutableList()
@@ -296,7 +281,7 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
 
     fun updateFilesAndFilter(newFiles: List<FileItem>, query: String? = null) {
         val newFilteredFiles = if (!query.isNullOrBlank()) {
-            newFiles.filter { it.file.name.contains(query, true) || it.isDirectory }
+            newFiles.filter { it.file.name.contains(query, true) }
         } else {
             newFiles.toList()
         }

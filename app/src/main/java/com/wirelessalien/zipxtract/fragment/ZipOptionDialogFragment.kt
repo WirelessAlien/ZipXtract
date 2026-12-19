@@ -197,8 +197,6 @@ class ZipOptionDialogFragment : DialogFragment() {
             if (position != -1) {
                 selectedFilePaths.removeAt(position)
                 filePathAdapter.removeFilePath(filePath)
-                filePathAdapter.notifyItemRemoved(position)
-                filePathAdapter.notifyItemRangeChanged(position, selectedFilePaths.size)
 
                 if (selectedFilePaths.isEmpty()) {
                     Toast.makeText(
@@ -379,10 +377,12 @@ class ZipOptionDialogFragment : DialogFragment() {
                 .start()
         }
 
+        val compressionMethodIdToEnum = mutableMapOf<Int, CompressionMethod>()
+        val compressionMethodEnumToId = mutableMapOf<CompressionMethod, Int>()
         compressionMethodChipGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             val checkedId = checkedIds.firstOrNull()
-            if (checkedId != null && checkedId < compressionMethods.size) {
-                val method = compressionMethods[checkedId]
+            val method = checkedId?.let { compressionMethodIdToEnum[it] }
+            if (method != null) {
                 val isStore = method == CompressionMethod.STORE
                 binding.compressionLevelSlider.isEnabled = !isStore
                 binding.compressionLevelDescription.alpha = if (isStore) 0.5f else 1.0f
@@ -395,11 +395,15 @@ class ZipOptionDialogFragment : DialogFragment() {
             }
         }
 
-        compressionMethods.forEachIndexed { index, method ->
+        compressionMethods.forEach { method ->
             val chip = com.google.android.material.chip.Chip(requireContext())
+            val chipId = View.generateViewId()
             chip.text = method.name
             chip.isCheckable = true
-            chip.id = index
+            chip.id = chipId
+            chip.tag = method
+            compressionMethodIdToEnum[chipId] = method
+            compressionMethodEnumToId[method] = chipId
             if (method == CompressionMethod.DEFLATE) {
                 chip.isChecked = true
             }
@@ -409,12 +413,8 @@ class ZipOptionDialogFragment : DialogFragment() {
         binding.compressionLevelSlider.addOnChangeListener { _, value, _ ->
             val level = value.toInt()
             updateCompressionLevelDescription(level)
-            val checkedId = compressionMethodChipGroup.checkedChipId
-            val method = if (checkedId in compressionMethods.indices) {
-                compressionMethods[checkedId]
-            } else {
-                CompressionMethod.DEFLATE
-            }
+            val method = compressionMethodIdToEnum[compressionMethodChipGroup.checkedChipId]
+                ?: CompressionMethod.DEFLATE
             syncPresetSelection(method, level)
         }
         updateCompressionLevelDescription(5)
@@ -423,12 +423,8 @@ class ZipOptionDialogFragment : DialogFragment() {
             val checkedId = checkedIds.firstOrNull()
             if (checkedId == null) {
                 if (!isClearingPreset) {
-                    val methodId = compressionMethodChipGroup.checkedChipId
-                    val method = if (methodId in compressionMethods.indices) {
-                        compressionMethods[methodId]
-                    } else {
-                        CompressionMethod.DEFLATE
-                    }
+                    val method = compressionMethodIdToEnum[compressionMethodChipGroup.checkedChipId]
+                        ?: CompressionMethod.DEFLATE
                     syncPresetSelection(method, binding.compressionLevelSlider.value.toInt())
                 }
                 return@setOnCheckedStateChangeListener
@@ -437,19 +433,19 @@ class ZipOptionDialogFragment : DialogFragment() {
             try {
                 when (checkedId) {
                     com.wirelessalien.zipxtract.R.id.chipPresetFast -> {
-                        compressionMethodChipGroup.check(compressionMethods.indexOf(CompressionMethod.DEFLATE))
+                        compressionMethodEnumToId[CompressionMethod.DEFLATE]?.let { compressionMethodChipGroup.check(it) }
                         binding.compressionLevelSlider.value = 2f
                     }
                     com.wirelessalien.zipxtract.R.id.chipPresetBalanced -> {
-                        compressionMethodChipGroup.check(compressionMethods.indexOf(CompressionMethod.DEFLATE))
+                        compressionMethodEnumToId[CompressionMethod.DEFLATE]?.let { compressionMethodChipGroup.check(it) }
                         binding.compressionLevelSlider.value = 5f
                     }
                     com.wirelessalien.zipxtract.R.id.chipPresetMaximum -> {
-                        compressionMethodChipGroup.check(compressionMethods.indexOf(CompressionMethod.DEFLATE))
+                        compressionMethodEnumToId[CompressionMethod.DEFLATE]?.let { compressionMethodChipGroup.check(it) }
                         binding.compressionLevelSlider.value = 9f
                     }
                     com.wirelessalien.zipxtract.R.id.chipPresetStore -> {
-                        compressionMethodChipGroup.check(compressionMethods.indexOf(CompressionMethod.STORE))
+                        compressionMethodEnumToId[CompressionMethod.STORE]?.let { compressionMethodChipGroup.check(it) }
                     }
                 }
             } finally {
@@ -465,14 +461,12 @@ class ZipOptionDialogFragment : DialogFragment() {
             "ZIP STANDARD STRONG" to EncryptionMethod.ZIP_STANDARD_VARIANT_STRONG,
             "AES" to EncryptionMethod.AES
         )
-        val encryptionMethodKeys = encryptionMethodsMap.keys.toList()
+        val encryptionMethodIdToEnum = mutableMapOf<Int, EncryptionMethod>()
 
         encryptionMethodChipGroup.setOnCheckedStateChangeListener { _, checkedIds ->
             val checkedId = checkedIds.firstOrNull()
-            if (checkedId != null && checkedId < encryptionMethodKeys.size) {
-                val methodKey = encryptionMethodKeys[checkedId]
-                val method = encryptionMethodsMap[methodKey]
-
+            val method = checkedId?.let { encryptionMethodIdToEnum[it] }
+            if (method != null) {
                 if (method == EncryptionMethod.AES) {
                     binding.encryptionStrengthContainer.visibility = View.VISIBLE
                 } else {
@@ -481,11 +475,14 @@ class ZipOptionDialogFragment : DialogFragment() {
             }
         }
 
-        encryptionMethodKeys.forEachIndexed { index, name ->
+        encryptionMethodsMap.forEach { (name, method) ->
             val chip = com.google.android.material.chip.Chip(requireContext())
+            val chipId = View.generateViewId()
             chip.text = name
             chip.isCheckable = true
-            chip.id = index
+            chip.id = chipId
+            chip.tag = method
+            encryptionMethodIdToEnum[chipId] = method
             if (name == "NONE") {
                 chip.isChecked = true
             }
@@ -497,17 +494,24 @@ class ZipOptionDialogFragment : DialogFragment() {
             "AES 128" to AesKeyStrength.KEY_STRENGTH_128,
             "AES 256" to AesKeyStrength.KEY_STRENGTH_256
         )
-        val encryptionStrengthKeys = encryptionStrengthsMap.keys.toList()
+        val encryptionStrengthIdToEnum = mutableMapOf<Int, AesKeyStrength>()
 
-        encryptionStrengthKeys.forEachIndexed { index, name ->
+        encryptionStrengthsMap.forEach { (name, strength) ->
             val chip = com.google.android.material.chip.Chip(requireContext())
+            val chipId = View.generateViewId()
             chip.text = name
             chip.isCheckable = true
-            chip.id = index
+            chip.id = chipId
+            chip.tag = strength
+            encryptionStrengthIdToEnum[chipId] = strength
             if (name == "AES 256") {
                 chip.isChecked = true
             }
             encryptionStrengthChipGroup.addView(chip)
+        }
+
+        binding.cancelButton.setOnClickListener {
+            dismiss()
         }
 
         val mainFragment =
@@ -526,12 +530,8 @@ class ZipOptionDialogFragment : DialogFragment() {
             }
             val isEncryptionEnabled = password.isNotEmpty()
 
-            val selectedMethodChipId = binding.compressionMethodChipGroup.checkedChipId
-            val selectedCompressionMethod = if (selectedMethodChipId != -1 && selectedMethodChipId < compressionMethods.size) {
-                compressionMethods[selectedMethodChipId]
-            } else {
-                CompressionMethod.DEFLATE
-            }
+            val selectedCompressionMethod = compressionMethodIdToEnum[binding.compressionMethodChipGroup.checkedChipId]
+                ?: CompressionMethod.DEFLATE
 
             val selectedCompressionLevel = if (selectedCompressionMethod == CompressionMethod.STORE) {
                 CompressionLevel.NO_COMPRESSION // Or NO_COMPRESSION if available, but Store method overrides level usually
@@ -539,26 +539,17 @@ class ZipOptionDialogFragment : DialogFragment() {
                 getCompressionLevelFromInt(binding.compressionLevelSlider.value.toInt())
             }
 
-            val selectedEncMethodChipId = binding.encryptionMethodChipGroup.checkedChipId
-            val rawEncryptionMethod = if (selectedEncMethodChipId != -1 && selectedEncMethodChipId < encryptionMethodKeys.size) {
-                encryptionMethodsMap[encryptionMethodKeys[selectedEncMethodChipId]]
-            } else {
-                null
-            }
+            val rawEncryptionMethod = encryptionMethodIdToEnum[binding.encryptionMethodChipGroup.checkedChipId]
             val selectedEncryptionMethod = if (isEncryptionEnabled && (rawEncryptionMethod == null || rawEncryptionMethod == EncryptionMethod.NONE)) {
                 EncryptionMethod.AES
             } else {
                 rawEncryptionMethod
             }
 
-            val selectedEncStrengthChipId = binding.encryptionStrengthChipGroup.checkedChipId
             val selectedEncryptionStrength =
                 if (isEncryptionEnabled && selectedEncryptionMethod == EncryptionMethod.AES) {
-                    if (selectedEncStrengthChipId != -1 && selectedEncStrengthChipId < encryptionStrengthKeys.size) {
-                        encryptionStrengthsMap[encryptionStrengthKeys[selectedEncStrengthChipId]]
-                    } else {
-                        AesKeyStrength.KEY_STRENGTH_256
-                    }
+                    encryptionStrengthIdToEnum[binding.encryptionStrengthChipGroup.checkedChipId]
+                        ?: AesKeyStrength.KEY_STRENGTH_256
                 } else {
                     null
                 }
@@ -628,10 +619,6 @@ class ZipOptionDialogFragment : DialogFragment() {
                 )
                 dismiss()
             }
-        }
-
-        binding.cancelButton.setOnClickListener {
-            dismiss()
         }
     }
 

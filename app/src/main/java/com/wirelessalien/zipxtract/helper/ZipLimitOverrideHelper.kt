@@ -75,7 +75,9 @@ object ZipLimitOverrideHelper {
                         }
                         val intent = Intent(appContext, targetService).apply {
                             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                            putExtra(ServiceConstants.EXTRA_PASSWORD, event.password)
+                            event.password?.takeIf { it.isNotEmpty() }?.let {
+                                putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, PendingRetryPasswordStore.store(it))
+                            }
                             putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
                             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
                             putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, event.createSubfolder)

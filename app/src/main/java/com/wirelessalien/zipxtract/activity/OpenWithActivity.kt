@@ -731,8 +731,11 @@ class OpenWithActivity : AppCompatActivity() {
 
     private fun getRealPathFromURI(uri: Uri, context: Context): String? {
         val displayName = queryDisplayName(uri, context)
-        val file = FileUtils.resolveSafeFileInDir(context.filesDir, displayName)
-        val availableBytes = com.wirelessalien.zipxtract.helper.ZipSecurityHelper.getAvailableBytes(context.filesDir)
+        val stagingDir = File(File(context.cacheDir, "open_with_staging"), java.util.UUID.randomUUID().toString())
+        stagingDir.mkdirs()
+        val initialFile = FileUtils.resolveSafeFileInDir(stagingDir, displayName)
+        val file = FileUtils.getUniqueDestinationFile(stagingDir, initialFile.name)
+        val availableBytes = com.wirelessalien.zipxtract.helper.ZipSecurityHelper.getAvailableBytes(stagingDir)
         val maxAllowedBytes = if (availableBytes != null) {
             minOf(4L * 1024 * 1024 * 1024, (availableBytes * 0.9).toLong())
         } else {
@@ -758,11 +761,13 @@ class OpenWithActivity : AppCompatActivity() {
                 }
                 file.path
             } else {
+                stagingDir.deleteRecursively()
                 Log.e("OpenWithActivity", "Failed to open input stream for URI: $uri")
                 null
             }
         } catch (e: Exception) {
             file.delete()
+            stagingDir.deleteRecursively()
             e.printStackTrace()
             null
         }
@@ -823,7 +828,7 @@ class OpenWithActivity : AppCompatActivity() {
                 val intent = Intent(appContext, serviceClass).apply {
                     putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
                     if (includePassword) {
-                        putExtra(ServiceConstants.EXTRA_PASSWORD, password?.takeIf { it.isNotBlank() })
+                        password?.takeIf { it.isNotBlank() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                     }
                     putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, useAppNameDir)
                     putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, selectedCreateSubfolder)

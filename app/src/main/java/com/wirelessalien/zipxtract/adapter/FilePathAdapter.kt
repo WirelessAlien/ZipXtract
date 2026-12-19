@@ -25,10 +25,12 @@ import com.wirelessalien.zipxtract.databinding.ListItemFileBinding
 import java.io.File
 
 class FilePathAdapter(
-    private val filePaths: MutableList<String>,
+    filePaths: List<String>,
     private val directoryPaths: Set<String> = emptySet(),
     private val onDeleteClick: (String) -> Unit
 ) : RecyclerView.Adapter<FilePathAdapter.ViewHolder>() {
+
+    private val filePaths: MutableList<String> = filePaths.toMutableList()
 
     inner class ViewHolder(private val binding: ListItemFileBinding) : RecyclerView.ViewHolder(binding.root) {
 
@@ -72,7 +74,7 @@ class FilePathAdapter(
         if (position != -1) {
             filePaths.removeAt(position)
             notifyItemRemoved(position)
-            notifyItemRangeChanged(position, filePaths.size)
+            notifyItemRangeChanged(position, filePaths.size - position)
         }
     }
 }

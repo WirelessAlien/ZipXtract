@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -31,6 +32,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
@@ -47,6 +49,8 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.FileUtils.getAllFiles
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,7 +70,10 @@ import java.io.File
 
 class ArchiveZipService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("ArchiveZipService", "Unhandled coroutine exception", throwable)
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -74,11 +81,12 @@ class ArchiveZipService : Service() {
         const val NOTIFICATION_ID = NotificationIds.ARCHIVE_ZIP_BASE
     }
 
+    private val jobLock = Any()
+    @Volatile
     private var archiveJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
-    private var currentTaskId: Long? = null
     @Volatile
-    private var latestStartId = -1
+    private var currentTaskId: Long? = null
     @Volatile
     private var isForeground = false
 
@@ -103,40 +111,62 @@ class ArchiveZipService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    private fun startForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0))
+    private fun startForegroundCompat(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification(0))
+            }
+            isForeground = true
+            true
+        } catch (e: Exception) {
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            if (isNotAllowed || e is SecurityException) {
+                Log.w("ArchiveZipService", "Failed to start foreground service", e)
+                isForeground = false
+                false
+            } else {
+                throw e
+            }
         }
-        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
-        if (archiveJob?.isActive == true) {
-            if (!isForeground) {
-                startForegroundCompat()
-            }
-            val rejectedJobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-            if (rejectedJobId != null) {
-                serviceScope.launch {
-                    try {
-                        fileOperationsDao.deleteFilesForJob(rejectedJobId)
-                    } catch (_: Exception) {
+        val taskIdExtra = intent?.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L) ?: -1L
+        val taskId = if (taskIdExtra > 0L) taskIdExtra else null
+        synchronized(jobLock) {
+            if (archiveJob?.isCompleted == false) {
+                if (!isForeground) {
+                    startForegroundCompat()
+                }
+                val rejectedJobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
+                if (rejectedJobId != null) {
+                    serviceScope.launch {
+                        try {
+                            fileOperationsDao.deleteFilesForJob(rejectedJobId)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
+                return START_NOT_STICKY
             }
+        }
+        if (!startForegroundCompat()) {
+            EventBus.emit(AppEvent.ArchiveError(getString(R.string.fgs_start_not_allowed), taskId))
+            stopSelf(startId)
             return START_NOT_STICKY
         }
-        startForegroundCompat()
         val rawArchiveName = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_NAME) ?: run {
             stopForegroundService()
-            stopSelf(latestStartId)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val archiveName = FileUtils.sanitizeArchiveName(rawArchiveName)
-        val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
+        val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.consume(it) }
         val compressionMethod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getSerializableExtra(ServiceConstants.EXTRA_COMPRESSION_METHOD, CompressionMethod::class.java)
         } else {
@@ -169,33 +199,54 @@ class ArchiveZipService : Service() {
 
         val jobId = intent.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
         val destinationPath = intent.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
-        val taskIdExtra = intent.getLongExtra(ServiceConstants.EXTRA_TASK_ID, -1L)
 
         if (jobId == null) {
-            EventBus.emit(AppEvent.ArchiveError(getString(R.string.general_error_msg), taskIdExtra.takeIf { it > 0L }))
+            EventBus.emit(AppEvent.ArchiveError(getString(R.string.general_error_msg), taskId))
             stopForegroundService()
-            stopSelf(latestStartId)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
-        currentTaskId = if (taskIdExtra > 0L) taskIdExtra else null
+        currentTaskId = taskId
 
-        archiveJob = serviceScope.launch {
+        var launchedJob: Job? = null
+        launchedJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:ArchiveZipWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
                 val filesToArchive = fileOperationsDao.getFilesForJob(jobId)
                 createZipFile(archiveName, password, compressionMethod, compressionLevel, isEncrypted, encryptionMethod, aesStrength, filesToArchive, destinationPath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ArchiveZipService", "Error creating zip archive", e)
+                val msg = e.message ?: getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ArchiveError(msg, taskId))
             } finally {
                 try {
                     fileOperationsDao.deleteFilesForJob(jobId)
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                val shouldStop = synchronized(jobLock) {
+                    if (archiveJob === launchedJob) {
+                        archiveJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldStop) {
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
             }
         }
+        synchronized(jobLock) {
+            archiveJob = launchedJob
+        }
+        launchedJob.start()
         return START_NOT_STICKY
     }
 
@@ -435,7 +486,7 @@ class ArchiveZipService : Service() {
             MainActivity.attachInternalNonce(this@ArchiveZipService, this)
         }
 
-        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pendingIntent = PendingIntent.getActivity(this, NOTIFICATION_ID + 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         val notification = NotificationCompat.Builder(this, ARCHIVE_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.archive_created))

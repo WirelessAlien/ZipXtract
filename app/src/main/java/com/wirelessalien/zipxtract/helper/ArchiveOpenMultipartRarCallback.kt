@@ -25,9 +25,17 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
 
-class ArchiveOpenMultipartRarCallback(private val parentDir: File) : IArchiveOpenVolumeCallback, IArchiveOpenCallback {
+class ArchiveOpenMultipartRarCallback(
+    private val parentDir: File,
+    private val passwordProvider: (() -> CharArray?)? = null
+) : IArchiveOpenVolumeCallback, IArchiveOpenCallback, ICryptoGetTextPassword {
     private val openedRandomAccessFileList = HashMap<String, RandomAccessFile>()
     private var name: String? = null
+
+    override fun cryptoGetTextPassword(): String {
+        val chars = passwordProvider?.invoke() ?: return ""
+        return String(chars)
+    }
 
     @Throws(SevenZipException::class)
     override fun getProperty(propID: PropID): Any? {

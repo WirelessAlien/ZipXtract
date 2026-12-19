@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,6 +28,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.COPY_MOVE_NOTIFICATION_CHANNEL_ID
@@ -34,6 +36,8 @@ import com.wirelessalien.zipxtract.constant.NotificationIds
 import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,7 +52,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class CopyMoveService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("CopyMoveService", "Unhandled coroutine exception", throwable)
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
     private val activeJobs = AtomicInteger(0)
     private val stopLock = Any()
     @Volatile
@@ -69,14 +76,27 @@ class CopyMoveService : Service() {
         fileOperationsDao = FileOperationsDao(this)
     }
 
-    private fun startForegroundCompat(isCopyAction: Boolean) {
-        createNotificationChannel()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction))
+    private fun startForegroundCompat(isCopyAction: Boolean): Boolean {
+        return try {
+            createNotificationChannel()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification(0, 0, isCopyAction))
+            }
+            isForeground = true
+            true
+        } catch (e: Exception) {
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            if (isNotAllowed || e is SecurityException) {
+                Log.w("CopyMoveService", "Failed to start foreground service", e)
+                isForeground = false
+                false
+            } else {
+                throw e
+            }
         }
-        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -90,7 +110,12 @@ class CopyMoveService : Service() {
         synchronized(stopLock) {
             latestStartId = startId
             if (!isForeground || activeJobs.get() <= 0) {
-                startForegroundCompat(isCopyAction ?: true)
+                if (!startForegroundCompat(isCopyAction ?: true)) {
+                    if (activeJobs.get() <= 0) {
+                        stopSelf(startId)
+                    }
+                    return START_NOT_STICKY
+                }
             }
             if (jobId == null || destinationPath == null || isCopyAction == null) {
                 if (activeJobs.get() <= 0) {
@@ -112,6 +137,10 @@ class CopyMoveService : Service() {
             try {
                 val filePairs = fileOperationsDao.getFilePairsForJob(safeJobId)
                 copyMoveFiles(filePairs, safeDestinationPath, safeIsCopyAction)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("CopyMoveService", "Copy/move operation failed", e)
             } finally {
                 try {
                     fileOperationsDao.deleteFilesForJob(safeJobId)
@@ -233,10 +262,13 @@ class CopyMoveService : Service() {
     private fun updateNotification(progress: Int, total: Int, isCopyAction: Boolean) {
         val currentTime = System.currentTimeMillis()
         if (currentTime - lastNotifyTime >= 500 || progress == total || progress == 0) {
-            lastNotifyTime = currentTime
-            val notification = createNotification(progress, total, isCopyAction)
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager.notify(NOTIFICATION_ID, notification)
+            synchronized(stopLock) {
+                if (!isForeground) return
+                lastNotifyTime = currentTime
+                val notification = createNotification(progress, total, isCopyAction)
+                val notificationManager = getSystemService(NotificationManager::class.java)
+                notificationManager.notify(NOTIFICATION_ID, notification)
+            }
         }
     }
 

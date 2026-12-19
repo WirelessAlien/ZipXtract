@@ -26,13 +26,14 @@ class FileDbHelper private constructor(context: Context) :
 
     companion object {
         const val DATABASE_NAME = "FileOperations.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         const val TABLE_NAME = "file_operations"
         const val COLUMN_ID = "_id"
         const val COLUMN_JOB_ID = "job_id"
         const val COLUMN_FILE_PATH = "file_path"
         const val COLUMN_ITEM_NAME = "item_name"
+        const val COLUMN_CREATED_AT = "created_at"
         const val INDEX_JOB_ID = "idx_file_operations_job_id"
 
         @Volatile
@@ -50,7 +51,8 @@ class FileDbHelper private constructor(context: Context) :
                 "$COLUMN_ID INTEGER PRIMARY KEY AUTOINCREMENT," +
                 "$COLUMN_JOB_ID TEXT NOT NULL," +
                 "$COLUMN_FILE_PATH TEXT NOT NULL," +
-                "$COLUMN_ITEM_NAME TEXT" +
+                "$COLUMN_ITEM_NAME TEXT," +
+                "$COLUMN_CREATED_AT INTEGER NOT NULL DEFAULT 0" +
                 ")"
         db.execSQL(createTable)
         db.execSQL("CREATE INDEX IF NOT EXISTS $INDEX_JOB_ID ON $TABLE_NAME ($COLUMN_JOB_ID)")
@@ -62,6 +64,9 @@ class FileDbHelper private constructor(context: Context) :
         }
         if (oldVersion < 3) {
             db.execSQL("CREATE INDEX IF NOT EXISTS $INDEX_JOB_ID ON $TABLE_NAME ($COLUMN_JOB_ID)")
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN $COLUMN_CREATED_AT INTEGER NOT NULL DEFAULT 0")
         }
     }
 }

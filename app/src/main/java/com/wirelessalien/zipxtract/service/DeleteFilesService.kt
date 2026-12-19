@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,6 +28,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.constant.BroadcastConstants.DELETE_NOTIFICATION_CHANNEL_ID
@@ -35,6 +37,7 @@ import com.wirelessalien.zipxtract.constant.ServiceConstants
 import com.wirelessalien.zipxtract.helper.DeletionSafetyHelper
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.FileUtils
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,7 +53,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class DeleteFilesService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("DeleteFilesService", "Unhandled coroutine exception", throwable)
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
     private val activeJobs = AtomicInteger(0)
     private val stopLock = Any()
     @Volatile
@@ -71,14 +77,27 @@ class DeleteFilesService : Service() {
         fileOperationsDao = FileOperationsDao(this)
     }
 
-    private fun startForegroundCompat() {
-        createNotificationChannel()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0, 0))
+    private fun startForegroundCompat(): Boolean {
+        return try {
+            createNotificationChannel()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, createNotification(0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification(0, 0))
+            }
+            isForeground = true
+            true
+        } catch (e: Exception) {
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            if (isNotAllowed || e is SecurityException) {
+                Log.w("DeleteFilesService", "Failed to start foreground service", e)
+                isForeground = false
+                false
+            } else {
+                throw e
+            }
         }
-        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,7 +106,12 @@ class DeleteFilesService : Service() {
         synchronized(stopLock) {
             latestStartId = startId
             if (!isForeground || activeJobs.get() <= 0) {
-                startForegroundCompat()
+                if (!startForegroundCompat()) {
+                    if (activeJobs.get() <= 0) {
+                        stopSelf(startId)
+                    }
+                    return START_NOT_STICKY
+                }
             }
             if (jobId == null) {
                 if (activeJobs.get() <= 0) {
@@ -230,10 +254,13 @@ class DeleteFilesService : Service() {
     private fun updateNotification(progress: Int, total: Int, force: Boolean = false) {
         val currentTime = System.currentTimeMillis()
         if (force || currentTime - lastNotifyTime >= 500 || progress == total) {
-            lastNotifyTime = currentTime
-            val notification = createNotification(progress, total)
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager.notify(NOTIFICATION_ID, notification)
+            synchronized(stopLock) {
+                if (!isForeground) return
+                lastNotifyTime = currentTime
+                val notification = createNotification(progress, total)
+                val notificationManager = getSystemService(NotificationManager::class.java)
+                notificationManager.notify(NOTIFICATION_ID, notification)
+            }
         }
     }
 

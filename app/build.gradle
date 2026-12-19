@@ -39,6 +39,9 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             debuggable = false
+            ndk {
+                debugSymbolLevel = 'SYMBOL_TABLE'
+            }
         }
         debug {
             debuggable = true
@@ -74,11 +77,6 @@ android {
         }
         jniLibs {
             useLegacyPackaging = false
-            keepDebugSymbols += [
-                    '**/lib7-Zip-JBinding.so',
-                    '**/libarchive-jni.so',
-                    '**/libzstd-jni-*.so'
-            ]
         }
     }
 }

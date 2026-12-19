@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -111,7 +112,9 @@ import java.util.Date
 
 class ExtractArchiveService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.e("ExtractArchiveService", "Unhandled coroutine exception", throwable)
+    })
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -151,12 +154,14 @@ class ExtractArchiveService : Service() {
     }
 
     private var archiveFormat: ArchiveFormat? = null
+    private val jobLock = Any()
+    @Volatile
     private var extractionJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
-    private var currentTaskId: Long? = null
-    private var conflictTaskId: Long = 0L
     @Volatile
-    private var latestStartId = -1
+    private var currentTaskId: Long? = null
+    @Volatile
+    private var conflictTaskId: Long = 0L
     @Volatile
     private var isForeground = false
     private var sevenZipFailure: ExtractFailure? = null
@@ -195,34 +200,47 @@ class ExtractArchiveService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    private fun startForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0))
+    private fun startForegroundCompat(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification(0))
+            }
+            isForeground = true
+            true
+        } catch (e: Exception) {
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            if (isNotAllowed || e is SecurityException) {
+                Log.w("ExtractArchiveService", "Failed to start foreground service", e)
+                isForeground = false
+                false
+            } else {
+                throw e
+            }
         }
-        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-        if (extractionJob?.isActive == true) {
-            if (!isForeground) {
-                startForegroundCompat()
-            }
-            if (jobId != null) {
-                serviceScope.launch {
-                    try {
-                        fileOperationsDao.deleteFilesForJob(jobId)
-                    } catch (_: Exception) {
+        synchronized(jobLock) {
+            if (extractionJob?.isCompleted == false) {
+                if (!isForeground) {
+                    startForegroundCompat()
+                }
+                if (jobId != null) {
+                    serviceScope.launch {
+                        try {
+                            fileOperationsDao.deleteFilesForJob(jobId)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
+                return START_NOT_STICKY
             }
-            return START_NOT_STICKY
         }
         val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
-        val rawPasswordExtra = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val passwordToken = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN)
         val useAppNameDir = intent?.getBooleanExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, false) ?: false
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
@@ -233,9 +251,10 @@ class ExtractArchiveService : Service() {
         var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId == null && directFilePath.isNullOrEmpty()) {
-            startForegroundCompat()
-            stopForegroundService()
-            stopSelf(latestStartId)
+            if (startForegroundCompat()) {
+                stopForegroundService()
+            }
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
@@ -246,9 +265,10 @@ class ExtractArchiveService : Service() {
                 destinationPath
             )
             if (retryTaskId == null) {
-                startForegroundCompat()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                if (startForegroundCompat()) {
+                    stopForegroundService()
+                }
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
             resolvedTaskId = retryTaskId
@@ -257,16 +277,17 @@ class ExtractArchiveService : Service() {
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID + 2)
 
-        val password = if (rawPasswordExtra != null) {
-            rawPasswordExtra
-        } else if (!passwordToken.isNullOrBlank()) {
+        val password = if (!passwordToken.isNullOrBlank()) {
             PendingRetryPasswordStore.consume(passwordToken) ?: run {
                 val errorMsg = getString(R.string.general_error_msg)
-                startForegroundCompat()
-                showErrorNotification(errorMsg)
-                EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
-                stopForegroundService()
-                stopSelf(latestStartId)
+                if (startForegroundCompat()) {
+                    showErrorNotification(errorMsg)
+                    EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
+                    stopForegroundService()
+                } else {
+                    EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
+                }
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
         } else {
@@ -277,9 +298,14 @@ class ExtractArchiveService : Service() {
         conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
 
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            EventBus.emit(AppEvent.ExtractionError(getString(R.string.fgs_start_not_allowed), resolvedTaskId))
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
 
-        extractionJob = serviceScope.launch {
+        var launchedJob: Job? = null
+        launchedJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:ExtractArchiveWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
@@ -287,7 +313,7 @@ class ExtractArchiveService : Service() {
                 val filePath = if (jobId != null) {
                     val filesToExtract = fileOperationsDao.getFilesForJob(jobId)
                     if (filesToExtract.isEmpty()) {
-                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.no_file_selected), currentTaskId))
+                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.no_file_selected), resolvedTaskId))
                         return@launch
                     }
                     if (filesToExtract.size > 1) {
@@ -299,6 +325,13 @@ class ExtractArchiveService : Service() {
                 }
 
                 extractArchive(filePath, password, useAppNameDir, destinationPath, itemsToExtract, bypassZipLimits, createSubfolder)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("ExtractArchiveService", "Error extracting archive", e)
+                val msg = e.message ?: getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, resolvedTaskId))
             } finally {
                 if (jobId != null) {
                     try {
@@ -307,10 +340,24 @@ class ExtractArchiveService : Service() {
                     }
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                val shouldStop = synchronized(jobLock) {
+                    if (extractionJob === launchedJob) {
+                        extractionJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldStop) {
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
             }
         }
+        synchronized(jobLock) {
+            extractionJob = launchedJob
+        }
+        launchedJob.start()
 
         return START_NOT_STICKY
     }
@@ -462,7 +509,7 @@ class ExtractArchiveService : Service() {
         var session: TrackedExtractionSession? = null
         try {
             val parentDir = resolveParentDir(file, useAppNameDir, destinationPath)
-            if (!ExtractionSupport.isWritableDirectory(parentDir)) {
+            if (!ExtractionSupport.isWritableDirectory(parentDir) || FileUtils.isInsideDataDir(this, parentDir)) {
                 val errorMessage = getString(R.string.destination_not_writable)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
@@ -484,9 +531,7 @@ class ExtractArchiveService : Service() {
 
             var success = trySevenZip(file, destinationDir, password, itemsToExtract, session, conflictState, protectedSourcePaths, guard)
             if (success) {
-                if (useAppNameDir) {
-                    FileUtils.deleteInternalFileIfNeeded(this, file)
-                }
+                FileUtils.deleteInternalFileIfNeeded(this, file)
                 return
             }
 
@@ -500,9 +545,7 @@ class ExtractArchiveService : Service() {
                 createExtractionGuard(file, destinationDir, bypassZipLimits)
             )
             if (success) {
-                if (useAppNameDir) {
-                    FileUtils.deleteInternalFileIfNeeded(this, file)
-                }
+                FileUtils.deleteInternalFileIfNeeded(this, file)
                 return
             }
 
@@ -516,9 +559,7 @@ class ExtractArchiveService : Service() {
                 createExtractionGuard(file, destinationDir, bypassZipLimits)
             )
             if (success) {
-                if (useAppNameDir) {
-                    FileUtils.deleteInternalFileIfNeeded(this, file)
-                }
+                FileUtils.deleteInternalFileIfNeeded(this, file)
                 return
             }
 
@@ -530,9 +571,7 @@ class ExtractArchiveService : Service() {
             }
             showErrorNotification(failureMessage)
             EventBus.emit(AppEvent.ExtractionError(failureMessage, currentTaskId))
-            if (useAppNameDir) {
-                FileUtils.deleteInternalFileIfNeeded(this, file)
-            }
+            FileUtils.deleteInternalFileIfNeeded(this, file)
 
         } catch (e: ZipLimitExceededException) {
             session?.discardOnFailure()
@@ -761,8 +800,8 @@ class ExtractArchiveService : Service() {
                                         throw e
                                     } catch (e: Exception) {
                                         Log.e("ExtractArchiveService", "Read error", e)
+                                        throw e
                                     }
-                                    return null
                                 }
 
                             })
@@ -823,6 +862,9 @@ class ExtractArchiveService : Service() {
                         var extractedAny = false
                         var entry = Archive.readNextHeader(archive)
                         while (entry != 0L) {
+                            if (extractionJob?.isActive == false) {
+                                throw ExtractionCancelledException()
+                            }
                             val entryPath = getEntryPath(entry)
                             if (entryPath.isBlank() || !shouldExtractEntry(entryPath, itemsSet)) {
                                 entry = Archive.readNextHeader(archive)
@@ -869,6 +911,9 @@ class ExtractArchiveService : Service() {
                                         session.recordCreatedFile(outputFile)
                                     }
                                     while (true) {
+                                        if (extractionJob?.isActive == false) {
+                                            throw ExtractionCancelledException()
+                                        }
                                         readBuffer.clear()
                                         Archive.readData(archive, readBuffer)
                                         val bytesRead = readBuffer.position()
@@ -1053,7 +1098,7 @@ class ExtractArchiveService : Service() {
         createSubfolder: Boolean = true
     ) {
         val parentDir = resolveParentDir(file, useAppNameDir, destinationPath)
-        if (!ExtractionSupport.isWritableDirectory(parentDir)) {
+        if (!ExtractionSupport.isWritableDirectory(parentDir) || FileUtils.isInsideDataDir(this, parentDir)) {
             val errorMessage = getString(R.string.destination_not_writable)
             showErrorNotification(errorMessage)
             EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
@@ -1231,7 +1276,7 @@ class ExtractArchiveService : Service() {
         var session: TrackedExtractionSession? = null
         try {
             val parentDir = resolveParentDir(file, useAppNameDir, destinationPath)
-            if (!ExtractionSupport.isWritableDirectory(parentDir)) {
+            if (!ExtractionSupport.isWritableDirectory(parentDir) || FileUtils.isInsideDataDir(this, parentDir)) {
                 val errorMessage = getString(R.string.destination_not_writable)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
@@ -1253,9 +1298,7 @@ class ExtractArchiveService : Service() {
 
             val success = trySevenZip(file, destinationDir, password, itemsToExtract, session, conflictState, protectedSourcePaths, guard)
             if (success) {
-                if (useAppNameDir) {
-                    FileUtils.deleteInternalFileIfNeeded(this, file)
-                }
+                FileUtils.deleteInternalFileIfNeeded(this, file)
                 return true
             }
             session.discardOnFailure()
@@ -1315,7 +1358,7 @@ class ExtractArchiveService : Service() {
             }
 
             val parentDir = resolveParentDir(file, useAppNameDir, destinationPath)
-            if (!ExtractionSupport.isWritableDirectory(parentDir)) {
+            if (!ExtractionSupport.isWritableDirectory(parentDir) || FileUtils.isInsideDataDir(this, parentDir)) {
                 val errorMessage = getString(R.string.destination_not_writable)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
@@ -1415,9 +1458,7 @@ class ExtractArchiveService : Service() {
                 scanForNewFiles(finalDestinationDir)
                 showCompletionNotification(finalDestinationDir)
                 EventBus.emit(AppEvent.ExtractionComplete(finalDestinationDir.absolutePath, currentTaskId))
-                if (useAppNameDir) {
-                    FileUtils.deleteInternalFileIfNeeded(this, file)
-                }
+                FileUtils.deleteInternalFileIfNeeded(this, file)
                 return
         } catch (e: ExtractionCancelledException) {
             session?.discardOnFailure()
@@ -1715,6 +1756,7 @@ class ExtractArchiveService : Service() {
                         session.recordCreatedFile(targetFile)
                     }
                     targetFile.createNewFile()
+                    closeStream()
                     uos = BufferedOutputStream(FileOutputStream(targetFile), 64 * 1024)
                 } catch (e: IOException) {
                     currentItemFailed = true
@@ -1777,7 +1819,7 @@ class ExtractArchiveService : Service() {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             MainActivity.attachInternalNonce(this@ExtractArchiveService, this)
         }
-        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pendingIntent = PendingIntent.getActivity(this, NOTIFICATION_ID + 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
 
         val notification = NotificationCompat.Builder(this, EXTRACTION_NOTIFICATION_CHANNEL_ID)

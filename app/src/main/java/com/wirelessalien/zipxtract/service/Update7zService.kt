@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -29,6 +30,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.wirelessalien.zipxtract.R
@@ -40,6 +42,7 @@ import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.helper.LazyRandomAccessFileInStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,7 +70,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 class Update7zService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("Update7zService", "Unhandled coroutine exception", throwable)
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -75,9 +81,9 @@ class Update7zService : Service() {
         const val NOTIFICATION_ID = NotificationIds.UPDATE_7Z_BASE
     }
 
-    private var updateJob: Job? = null
+    private val jobLock = Any()
     @Volatile
-    private var latestStartId = -1
+    private var updateJob: Job? = null
     @Volatile
     private var isForeground = false
     private lateinit var notificationManager: NotificationManager
@@ -110,50 +116,72 @@ class Update7zService : Service() {
         )
     }
 
-    private fun startForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notificationBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notificationBuilder.build())
+    private fun startForegroundCompat(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, notificationBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notificationBuilder.build())
+            }
+            isForeground = true
+            true
+        } catch (e: Exception) {
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            if (isNotAllowed || e is SecurityException) {
+                Log.w("Update7zService", "Failed to start foreground service", e)
+                isForeground = false
+                false
+            } else {
+                throw e
+            }
         }
-        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
-        if (updateJob?.isActive == true) {
-            if (!isForeground) {
-                notificationBuilder = createNotificationBuilder()
-                startForegroundCompat()
-            }
-            val rejectedAddJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
-            val rejectedRemoveJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID)
-            if (rejectedAddJobId != null || rejectedRemoveJobId != null) {
-                serviceScope.launch {
-                    try {
-                        rejectedAddJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
-                        rejectedRemoveJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
-                    } catch (_: Exception) {
+        synchronized(jobLock) {
+            if (updateJob?.isCompleted == false) {
+                if (!isForeground) {
+                    notificationBuilder = createNotificationBuilder()
+                    startForegroundCompat()
+                }
+                val rejectedAddJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
+                val rejectedRemoveJobId = intent?.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID)
+                if (rejectedAddJobId != null || rejectedRemoveJobId != null) {
+                    serviceScope.launch {
+                        try {
+                            rejectedAddJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
+                            rejectedRemoveJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
+                        } catch (_: Exception) {
+                        }
                     }
                 }
+                return START_NOT_STICKY
             }
-            return START_NOT_STICKY
         }
         lastProgress = -1
         notificationBuilder = createNotificationBuilder()
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            EventBus.emit(AppEvent.ArchiveError(getString(R.string.fgs_start_not_allowed)))
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
 
         val archivePath = intent?.getStringExtra(ServiceConstants.EXTRA_ARCHIVE_PATH) ?: run {
             stopForegroundService()
-            stopSelf(latestStartId)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val itemsToAddJobId = intent.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_ADD_JOB_ID)
         val itemsToRemoveJobId = intent.getStringExtra(ServiceConstants.EXTRA_ITEMS_TO_REMOVE_JOB_ID)
         val updateMode = SevenZUpdateMode.fromName(intent.getStringExtra(ServiceConstants.EXTRA_UPDATE_MODE))
-        val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD)?.takeIf { it.isNotEmpty() }
+        val password = intent.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.consume(it) }
+            ?.takeIf { it.isNotEmpty() }
 
-        updateJob = serviceScope.launch {
+        var launchedJob: Job? = null
+        launchedJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:Update7zWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
@@ -162,6 +190,11 @@ class Update7zService : Service() {
                 val itemsToRemovePaths = itemsToRemoveJobId?.let { fileOperationsDao.getFilesForJob(it) }
 
                 update7zFile(archivePath, itemsToAdd, itemsToRemovePaths, updateMode, password)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Update7zService", "Error updating 7z archive", e)
+                EventBus.emit(AppEvent.ArchiveError(e.message ?: getString(R.string.error_updating_archive)))
             } finally {
                 try {
                     itemsToAddJobId?.let { fileOperationsDao.deleteFilesForJob(it) }
@@ -169,10 +202,24 @@ class Update7zService : Service() {
                 } catch (_: Exception) {
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                val shouldStop = synchronized(jobLock) {
+                    if (updateJob === launchedJob) {
+                        updateJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldStop) {
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
             }
         }
+        synchronized(jobLock) {
+            updateJob = launchedJob
+        }
+        launchedJob.start()
         return START_NOT_STICKY
     }
 
@@ -346,7 +393,7 @@ class Update7zService : Service() {
                     if (index >= inArchive.numberOfItems - itemsToRemoveIndices.size) {
                         val addItemIndex = index - (inArchive.numberOfItems - itemsToRemoveIndices.size)
                         val (file, _) = filesToAdd[addItemIndex]
-                        if (file.isDirectory) return null
+                        if (file.isDirectory || com.wirelessalien.zipxtract.helper.FileUtils.isSymbolicLink(file)) return null
                         if (file.isFile) {
                             return try {
                                 val stream = LazyRandomAccessFileInStream(file)
@@ -450,14 +497,28 @@ class Update7zService : Service() {
         val paths = HashSet<String>()
         for ((path, name) in itemsToAdd) {
             if (name == null) continue
+            val baseName = name.replace("\\", "/").trim('/')
+            if (baseName.isEmpty()) continue
             val file = File(path)
-            paths.add(name)
+            if (!file.exists() || com.wirelessalien.zipxtract.helper.FileUtils.isSymbolicLink(file)) continue
+            paths.add(baseName)
             if (file.isDirectory) {
-                file.walkTopDown().forEach {
-                    val relativePath = it.absolutePath.substring(file.absolutePath.length)
+                val rootPathLen = file.absolutePath.length
+                val stack = ArrayDeque<File>()
+                stack.addLast(file)
+                while (stack.isNotEmpty()) {
+                    val entry = stack.removeLast()
+                    if (com.wirelessalien.zipxtract.helper.FileUtils.isSymbolicLink(entry)) continue
+                    val relativePath = entry.absolutePath.substring(rootPathLen)
                         .removePrefix(File.separator)
                         .replace("\\", "/")
-                    if (relativePath.isNotEmpty()) paths.add("$name/$relativePath")
+                    if (relativePath.isNotEmpty()) paths.add("$baseName/$relativePath")
+                    if (entry.isDirectory) {
+                        val children = entry.listFiles() ?: continue
+                        for (i in children.indices.reversed()) {
+                            stack.addLast(children[i])
+                        }
+                    }
                 }
             }
         }

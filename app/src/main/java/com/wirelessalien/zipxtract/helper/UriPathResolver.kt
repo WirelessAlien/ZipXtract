@@ -225,10 +225,10 @@ object UriPathResolver {
         return try {
             val dir = File(path)
             if (dir.isDirectory &&
-                !FileUtils.isInternalPath(context, dir.absolutePath) &&
+                !FileUtils.isInsideDataDir(context, dir) &&
                 dir.canWrite()
             ) {
-                dir.absolutePath
+                dir.canonicalPath
             } else {
                 null
             }
@@ -292,9 +292,22 @@ object UriPathResolver {
     }
 
     internal fun extractStoragePathFromUriPath(decodedUriPath: String): String? {
+        if (decodedUriPath.contains('\u0000') || decodedUriPath.contains('\\')) {
+            return null
+        }
         val storageIndex = decodedUriPath.indexOf("/storage/")
         if (storageIndex >= 0) {
-            return decodedUriPath.substring(storageIndex)
+            val candidate = decodedUriPath.substring(storageIndex)
+            val segments = candidate.split('/')
+            if (segments.any { it == ".." }) {
+                return null
+            }
+            val normalized = "/" + segments.filter { it.isNotEmpty() && it != "." }.joinToString("/")
+            return if (normalized == "/storage" || normalized.startsWith("/storage/")) {
+                normalized
+            } else {
+                null
+            }
         }
         return null
     }

@@ -17,6 +17,7 @@
 
 package com.wirelessalien.zipxtract.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -95,7 +96,9 @@ import java.util.Date
 
 class ExtractMultipartZipService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.e("ExtractMultipartZipService", "Unhandled coroutine exception", throwable)
+    })
 
     private lateinit var fileOperationsDao: FileOperationsDao
 
@@ -103,12 +106,14 @@ class ExtractMultipartZipService : Service() {
         const val NOTIFICATION_ID = NotificationIds.EXTRACT_MULTIPART_ZIP_BASE
     }
 
+    private val jobLock = Any()
+    @Volatile
     private var extractionJob: Job? = null
     private var progressMonitor: ProgressMonitor? = null
-    private var currentTaskId: Long? = null
-    private var conflictTaskId: Long = 0L
     @Volatile
-    private var latestStartId = -1
+    private var currentTaskId: Long? = null
+    @Volatile
+    private var conflictTaskId: Long = 0L
     @Volatile
     private var isForeground = false
     private val progressReporter = ExtractionProgressReporter(
@@ -146,34 +151,47 @@ class ExtractMultipartZipService : Service() {
         ContextCompat.registerReceiver(this, cancelReceiver, IntentFilter(ACTION_CANCEL_OPERATION), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
-    private fun startForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification(0))
+    private fun startForegroundCompat(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, createNotification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification(0))
+            }
+            isForeground = true
+            true
+        } catch (e: Exception) {
+            val isNotAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            if (isNotAllowed || e is SecurityException) {
+                android.util.Log.w("ExtractMultipartZipService", "Failed to start foreground service", e)
+                isForeground = false
+                false
+            } else {
+                throw e
+            }
         }
-        isForeground = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         val jobId = intent?.getStringExtra(ServiceConstants.EXTRA_JOB_ID)
-        if (extractionJob?.isActive == true) {
-            if (!isForeground) {
-                startForegroundCompat()
-            }
-            if (!jobId.isNullOrEmpty()) {
-                serviceScope.launch {
-                    try {
-                        fileOperationsDao.deleteFilesForJob(jobId)
-                    } catch (_: Exception) {
+        synchronized(jobLock) {
+            if (extractionJob?.isCompleted == false) {
+                if (!isForeground) {
+                    startForegroundCompat()
+                }
+                if (!jobId.isNullOrEmpty()) {
+                    serviceScope.launch {
+                        try {
+                            fileOperationsDao.deleteFilesForJob(jobId)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
+                return START_NOT_STICKY
             }
-            return START_NOT_STICKY
         }
         val directFilePath = intent?.getStringExtra(ServiceConstants.EXTRA_FILE_PATH)
-        val rawPasswordExtra = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD)
         val passwordToken = intent?.getStringExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN)
         val destinationPath = intent?.getStringExtra(ServiceConstants.EXTRA_DESTINATION_PATH)
         val bypassZipLimits = intent?.getBooleanExtra(ServiceConstants.EXTRA_BYPASS_ZIP_LIMITS, false) ?: false
@@ -182,9 +200,10 @@ class ExtractMultipartZipService : Service() {
         var resolvedTaskId: Long? = if (taskIdExtra > 0L) taskIdExtra else null
 
         if (jobId.isNullOrEmpty() && directFilePath.isNullOrEmpty()) {
-            startForegroundCompat()
-            stopForegroundService()
-            stopSelf(latestStartId)
+            if (startForegroundCompat()) {
+                stopForegroundService()
+            }
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
@@ -195,9 +214,10 @@ class ExtractMultipartZipService : Service() {
                 destinationPath
             )
             if (retryTaskId == null) {
-                startForegroundCompat()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                if (startForegroundCompat()) {
+                    stopForegroundService()
+                }
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
             resolvedTaskId = retryTaskId
@@ -206,16 +226,17 @@ class ExtractMultipartZipService : Service() {
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.cancel(NOTIFICATION_ID + 2)
 
-        val password = if (rawPasswordExtra != null) {
-            rawPasswordExtra
-        } else if (!passwordToken.isNullOrBlank()) {
+        val password = if (!passwordToken.isNullOrBlank()) {
             PendingRetryPasswordStore.consume(passwordToken) ?: run {
                 val errorMsg = getString(R.string.general_error_msg)
-                startForegroundCompat()
-                showErrorNotification(errorMsg)
-                EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
-                stopForegroundService()
-                stopSelf(latestStartId)
+                if (startForegroundCompat()) {
+                    showErrorNotification(errorMsg)
+                    EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
+                    stopForegroundService()
+                } else {
+                    EventBus.emit(AppEvent.ExtractionError(errorMsg, resolvedTaskId))
+                }
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
         } else {
@@ -226,9 +247,14 @@ class ExtractMultipartZipService : Service() {
         conflictTaskId = ExtractionConflictBridge.resolveConflictTaskId(resolvedTaskId)
         progressReporter.reset()
 
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            EventBus.emit(AppEvent.ExtractionError(getString(R.string.fgs_start_not_allowed), resolvedTaskId))
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
 
-        extractionJob = serviceScope.launch {
+        var launchedJob: Job? = null
+        launchedJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipXtract:ExtractMultipartZipWakeLock")
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
@@ -236,7 +262,7 @@ class ExtractMultipartZipService : Service() {
                 val fileToExtract = if (!jobId.isNullOrEmpty()) {
                     val filesToExtract = fileOperationsDao.getFileForJob(jobId)
                     if (filesToExtract.isNullOrEmpty()) {
-                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.no_file_selected), currentTaskId))
+                        EventBus.emit(AppEvent.ExtractionError(getString(R.string.no_file_selected), resolvedTaskId))
                         return@launch
                     }
                     filesToExtract
@@ -244,6 +270,13 @@ class ExtractMultipartZipService : Service() {
                     directFilePath!!
                 }
                 extractArchive(fileToExtract, password, destinationPath, bypassZipLimits, createSubfolder)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("ExtractMultipartZipService", "Error extracting multipart zip", e)
+                val msg = e.message ?: getString(R.string.general_error_msg)
+                showErrorNotification(msg)
+                EventBus.emit(AppEvent.ExtractionError(msg, resolvedTaskId))
             } finally {
                 if (!jobId.isNullOrEmpty()) {
                     try {
@@ -252,10 +285,24 @@ class ExtractMultipartZipService : Service() {
                     }
                 }
                 if (wakeLock.isHeld) wakeLock.release()
-                stopForegroundService()
-                stopSelf(latestStartId)
+                val shouldStop = synchronized(jobLock) {
+                    if (extractionJob === launchedJob) {
+                        extractionJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldStop) {
+                    stopForegroundService()
+                    stopSelf(startId)
+                }
             }
         }
+        synchronized(jobLock) {
+            extractionJob = launchedJob
+        }
+        launchedJob.start()
         return START_NOT_STICKY
     }
 
@@ -371,7 +418,7 @@ class ExtractMultipartZipService : Service() {
                 }
             }
 
-            if (!ExtractionSupport.isWritableDirectory(parentDir)) {
+            if (!ExtractionSupport.isWritableDirectory(parentDir) || FileUtils.isInsideDataDir(this, parentDir)) {
                 val errorMessage = getString(R.string.destination_not_writable)
                 showErrorNotification(errorMessage)
                 EventBus.emit(AppEvent.ExtractionError(errorMessage, currentTaskId))
@@ -815,6 +862,7 @@ class ExtractMultipartZipService : Service() {
                         session.recordCreatedFile(targetFile)
                     }
                     targetFile.createNewFile()
+                    closeStream()
                     uos = BufferedOutputStream(FileOutputStream(targetFile), 64 * 1024)
                 } catch (e: IOException) {
                     currentItemFailed = true
@@ -873,7 +921,7 @@ class ExtractMultipartZipService : Service() {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             MainActivity.attachInternalNonce(this@ExtractMultipartZipService, this)
         }
-        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pendingIntent = PendingIntent.getActivity(this, NOTIFICATION_ID + 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
 
         val notification = NotificationCompat.Builder(this, EXTRACTION_NOTIFICATION_CHANNEL_ID)

@@ -117,7 +117,18 @@ object FileUtils {
 
     fun deleteInternalFileIfNeeded(context: Context, file: File) {
         if (isInternalPath(context, file.absolutePath) && file.exists()) {
+            val parent = file.parentFile
             file.delete()
+            // Clean up empty per-URI staging directory created under cacheDir/open_with_staging/<uuid>/
+            try {
+                val stagingRoot = File(context.cacheDir, "open_with_staging")
+                if (parent != null && parent.parentFile?.canonicalPath == stagingRoot.canonicalPath) {
+                    if (parent.list().isNullOrEmpty()) {
+                        parent.delete()
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -155,6 +166,7 @@ object FileUtils {
     /**
      * Moves a file or directory to a destination.
      * Tries to use renameTo first (fast move), and falls back to copy-delete (slow move).
+     * Never deletes an existing destination before verifying the source is valid.
      */
     fun smartMove(
         source: File,
@@ -165,28 +177,42 @@ object FileUtils {
         isCancelled: () -> Boolean = { false }
     ): Boolean {
         if (isCancelled()) return false
-        if (overwrite && (destination.exists() || isSymbolicLink(destination))) {
-            deleteRecursivelySafe(destination)
+        if (!source.exists() || isSymbolicLink(source)) {
+            return false
+        }
+        if (isSelfOrSubdirectory(source, destination)) {
+            return false
+        }
+        val destExists = destination.exists() || isSymbolicLink(destination)
+        if (destExists && !overwrite) {
+            return false
         }
 
-        // Try fast move (rename)
-        if (source.renameTo(destination)) {
-            if (!isSymbolicLink(destination) && destination.isDirectory) {
-                // If it was a directory, we need to traverse it to count files and report paths
-                walkDirectoryAfterMove(source, destination, destination, progressCallback, scanCallback)
-            } else {
+        // For regular files, try renameTo first (atomic replace on POSIX when same filesystem).
+        if (!source.isDirectory) {
+            val destIsDir = !isSymbolicLink(destination) && destination.isDirectory
+            if (!destIsDir && source.renameTo(destination)) {
                 progressCallback(1)
                 scanCallback?.invoke(source, destination)
+                return true
             }
+            return moveRecursively(source, destination, overwrite, progressCallback, scanCallback, isCancelled)
+        }
+
+        // For directories, only attempt fast rename when destination does not already exist
+        // so we never delete an existing directory before verifying the move can succeed.
+        if (!destExists && source.renameTo(destination)) {
+            walkDirectoryAfterMove(source, destination, destination, progressCallback, scanCallback)
             return true
         }
 
-        // Fallback to copy + delete
-        return moveRecursively(source, destination, progressCallback, scanCallback, isCancelled)
+        // Fallback to copy + verify + delete
+        return moveRecursively(source, destination, overwrite, progressCallback, scanCallback, isCancelled)
     }
 
     /**
      * Copies a file or directory recursively using a larger buffer.
+     * Validates source before touching destination and writes files atomically via a temp sibling.
      */
     fun copyRecursively(
         source: File,
@@ -197,14 +223,20 @@ object FileUtils {
         isCancelled: () -> Boolean = { false }
     ): Boolean {
         if (isCancelled()) return false
-        if (overwrite && (destination.exists() || isSymbolicLink(destination))) {
-            deleteRecursivelySafe(destination)
+        if (!source.exists() || isSymbolicLink(source)) {
+            return false
         }
-
-        if (isSymbolicLink(source)) {
+        if (isSelfOrSubdirectory(source, destination)) {
             return false
         }
         if (source.isDirectory) {
+            if (!source.canRead()) {
+                return false
+            }
+            if ((destination.exists() || isSymbolicLink(destination)) && (!destination.isDirectory || isSymbolicLink(destination))) {
+                if (!overwrite) return false
+                deleteRecursivelySafe(destination)
+            }
             if (!destination.exists() && !destination.mkdirs()) {
                 return false
             }
@@ -212,21 +244,94 @@ object FileUtils {
             source.listFiles()?.forEach { child ->
                 if (isCancelled()) return false
                 val destChild = File(destination, child.name)
-                if (!copyRecursively(child, destChild, false, progressCallback, scanCallback, isCancelled)) {
+                if (!copyRecursively(child, destChild, overwrite, progressCallback, scanCallback, isCancelled)) {
                     success = false
                 }
             }
             return success
         } else {
-            try {
-                fastCopy(source, destination)
+            return try {
+                if (!copyFileSafely(source, destination, overwrite, isCancelled)) {
+                    return false
+                }
                 scanCallback?.invoke(destination)
                 progressCallback(1)
-                return true
+                true
             } catch (e: Exception) {
                 Log.e("FileUtils", "Copy failed", e)
+                false
+            }
+        }
+    }
+
+    private fun copyFileSafely(
+        source: File,
+        destination: File,
+        overwrite: Boolean,
+        isCancelled: () -> Boolean
+    ): Boolean {
+        if (isCancelled() || !source.exists() || !source.isFile || isSymbolicLink(source) || !source.canRead()) {
+            return false
+        }
+        val destExists = destination.exists() || isSymbolicLink(destination)
+        if (destExists && !overwrite) {
+            return false
+        }
+        val parent = destination.parentFile ?: return false
+        if (!parent.exists() && !parent.mkdirs()) {
+            return false
+        }
+        val tempFile = File(parent, ".zipxtract_tmp_${java.util.UUID.randomUUID().toString().replace("-", "").take(16)}")
+        try {
+            val copiedBytes = fastCopy(source, tempFile, isCancelled)
+            if (isCancelled() || copiedBytes != source.length()) {
+                tempFile.delete()
                 return false
             }
+            if (!isSymbolicLink(destination) && destination.isDirectory) {
+                if (!overwrite) {
+                    tempFile.delete()
+                    return false
+                }
+                deleteRecursivelySafe(destination)
+            }
+            if (overwrite) {
+                if (!tempFile.renameTo(destination)) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        java.nio.file.Files.move(
+                            tempFile.toPath(),
+                            destination.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                    } else {
+                        if (destination.exists() || isSymbolicLink(destination)) {
+                            destination.delete()
+                        }
+                        if (!tempFile.renameTo(destination)) {
+                            tempFile.delete()
+                            return false
+                        }
+                    }
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        java.nio.file.Files.move(tempFile.toPath(), destination.toPath())
+                    } catch (_: java.nio.file.FileAlreadyExistsException) {
+                        tempFile.delete()
+                        return false
+                    }
+                } else {
+                    if (destination.exists() || isSymbolicLink(destination) || !tempFile.renameTo(destination)) {
+                        tempFile.delete()
+                        return false
+                    }
+                }
+            }
+            return true
+        } catch (e: Exception) {
+            tempFile.delete()
+            throw e
         }
     }
 
@@ -257,15 +362,26 @@ object FileUtils {
     private fun moveRecursively(
         source: File,
         destination: File,
+        overwrite: Boolean,
         progressCallback: (Int) -> Unit,
         scanCallback: ((File, File) -> Unit)?,
         isCancelled: () -> Boolean = { false }
     ): Boolean {
         if (isCancelled()) return false
-        if (isSymbolicLink(source)) {
+        if (!source.exists() || isSymbolicLink(source)) {
+            return false
+        }
+        if (isSelfOrSubdirectory(source, destination)) {
             return false
         }
         if (source.isDirectory) {
+            if (!source.canRead()) {
+                return false
+            }
+            if ((destination.exists() || isSymbolicLink(destination)) && (!destination.isDirectory || isSymbolicLink(destination))) {
+                if (!overwrite) return false
+                deleteRecursivelySafe(destination)
+            }
             if (!destination.exists() && !destination.mkdirs()) {
                 return false
             }
@@ -273,43 +389,61 @@ object FileUtils {
             source.listFiles()?.forEach { child ->
                 if (isCancelled()) return false
                 val destChild = File(destination, child.name)
-                if (!moveRecursively(child, destChild, progressCallback, scanCallback, isCancelled)) {
+                if (!moveRecursively(child, destChild, overwrite, progressCallback, scanCallback, isCancelled)) {
                     success = false
                 }
             }
-            if (success) {
+            if (success && !isCancelled()) {
                 source.delete()
             }
             return success
         } else {
-            try {
-                // Use optimized copy
-                fastCopy(source, destination)
+            return try {
+                if (!copyFileSafely(source, destination, overwrite, isCancelled)) {
+                    return false
+                }
+                if (destination.length() != source.length()) {
+                    return false
+                }
+                if (!source.delete()) {
+                    Log.w("FileUtils", "Copied destination successfully but failed to delete source: ${source.absolutePath}")
+                    return false
+                }
                 scanCallback?.invoke(source, destination)
-                source.delete()
                 progressCallback(1)
-                return true
+                true
             } catch (e: Exception) {
                 Log.e("FileUtils", "Move failed", e)
-                return false
+                false
             }
         }
     }
 
-    fun fastCopy(source: File, destination: File) {
+    fun fastCopy(source: File, destination: File, isCancelled: () -> Boolean = { false }): Long {
         source.inputStream().use { input ->
             destination.outputStream().use { output ->
-                copyStream(input, output)
+                return copyStream(input, output, isCancelled)
             }
         }
     }
 
-    fun copyStream(input: InputStream, output: OutputStream) {
-        input.copyTo(output, bufferSize = 64 * 1024)
+    fun copyStream(input: InputStream, output: OutputStream, isCancelled: () -> Boolean = { false }): Long {
+        val buffer = ByteArray(64 * 1024)
+        var totalBytes = 0L
+        while (true) {
+            if (isCancelled()) {
+                throw java.io.InterruptedIOException("Copy cancelled")
+            }
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            totalBytes += read
+        }
+        return totalBytes
     }
 
     fun countTotalFiles(file: File): Int {
-        if (isSymbolicLink(file)) return 1
+        if (isSymbolicLink(file)) return 0
         if (file.isDirectory) {
             var count = 0
             file.listFiles()?.forEach { count += countTotalFiles(it) }
@@ -322,7 +456,6 @@ object FileUtils {
         val allFiles = ArrayList<File>()
         fun collectSafe(current: File) {
             if (isSymbolicLink(current)) {
-                allFiles.add(current)
                 return
             }
             if (current.isDirectory) {
@@ -336,6 +469,54 @@ object FileUtils {
             collectSafe(file)
         }
         return allFiles.distinct()
+    }
+
+    /**
+     * Computes the longest common parent directory path across [files], or "" if none exists.
+     */
+    fun computeCommonParentDirectory(files: List<File>): String {
+        if (files.isEmpty()) return ""
+        val parentPaths = files.mapNotNull { file ->
+            val parent = file.parentFile
+            try {
+                parent?.canonicalPath
+            } catch (_: Exception) {
+                parent?.absolutePath
+            }
+        }
+        if (parentPaths.isEmpty()) return ""
+        var commonSegments = parentPaths.first().split(File.separatorChar).filter { it.isNotEmpty() }
+        for (i in 1 until parentPaths.size) {
+            val segments = parentPaths[i].split(File.separatorChar).filter { it.isNotEmpty() }
+            val minLen = minOf(commonSegments.size, segments.size)
+            var matchLen = 0
+            while (matchLen < minLen && commonSegments[matchLen] == segments[matchLen]) {
+                matchLen++
+            }
+            commonSegments = commonSegments.take(matchLen)
+            if (commonSegments.isEmpty()) return ""
+        }
+        return if (commonSegments.isEmpty()) "" else File.separator + commonSegments.joinToString(File.separator)
+    }
+
+    /**
+     * Converts [file] into a relative archive entry path stripped against [baseDirectory]
+     * on a directory separator boundary, falling back to the filename if outside [baseDirectory].
+     */
+    fun toSafeRelativeArchivePath(file: File, baseDirectory: String): String {
+        if (baseDirectory.isEmpty()) return file.name
+        val candidate = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            file.absolutePath
+        }
+        val prefix = if (baseDirectory.endsWith(File.separator)) baseDirectory else baseDirectory + File.separator
+        val rel = if (candidate.startsWith(prefix)) {
+            candidate.substring(prefix.length)
+        } else {
+            file.name
+        }
+        return rel.replace('\\', '/').trimStart('/').ifEmpty { file.name }
     }
 
     fun scanFiles(context: Context, paths: Collection<String>) {

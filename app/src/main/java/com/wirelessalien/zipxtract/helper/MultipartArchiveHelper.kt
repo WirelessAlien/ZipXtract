@@ -34,22 +34,22 @@ object MultipartArchiveHelper {
             }
         }
 
-        val fileName = file.name.lowercase()
+        val fileName = file.name.lowercase(java.util.Locale.ROOT)
         return isNonPkwareMultipartZip(file) ||
                 fileName.matches(Regex(".*\\.z\\d{2}"))
     }
 
     fun isNonPkwareMultipartZip(file: File): Boolean {
-        return file.name.lowercase().matches(Regex(".*\\.zip\\.\\d{3}"))
+        return file.name.lowercase(java.util.Locale.ROOT).matches(Regex(".*\\.zip\\.\\d{3}"))
     }
 
     fun isMultipart7z(file: File): Boolean {
-        val fileName = file.name.lowercase()
+        val fileName = file.name.lowercase(java.util.Locale.ROOT)
         return fileName.matches(Regex(".*\\.7z\\.\\d{3}"))
     }
 
     fun isMultipartRar(file: File): Boolean {
-        val fileName = file.name.lowercase()
+        val fileName = file.name.lowercase(java.util.Locale.ROOT)
         val rarPartRegex = Regex("^(.*)\\.part\\d+\\.rar$")
         val rPartRegex = Regex("^(.*)\\.r\\d{2}$")
         val numPartRegex = Regex("^(.*)\\.\\d{3}$")

@@ -26,6 +26,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.DialogFileInfoBinding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -42,8 +43,8 @@ object ChecksumUtils {
         binding: DialogFileInfoBinding,
         lifecycleScope: LifecycleCoroutineScope,
         context: Context
-    ) {
-        lifecycleScope.launch {
+    ): Job {
+        val job = lifecycleScope.launch {
             calculateChecksums(file, binding.md5Progress, binding.sha1Progress, binding.sha256Progress)
                 .flowOn(Dispatchers.IO)
                 .collect { result ->
@@ -95,6 +96,7 @@ object ChecksumUtils {
                 binding.compareChecksumLayout.error = null
             }
         }
+        return job
     }
 
     private fun calculateChecksums(

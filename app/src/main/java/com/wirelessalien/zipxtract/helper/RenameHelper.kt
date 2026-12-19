@@ -414,11 +414,11 @@ object RenameHelper {
         }
     }
 
-    private fun createTempSibling(parent: File, baseName: String): File {
+    private fun createTempSibling(parent: File, @Suppress("UNUSED_PARAMETER") baseName: String): File {
         var candidate: File
         do {
-            val token = UUID.randomUUID().toString().take(8)
-            candidate = File(parent, ".zipxtract_rename_${token}_$baseName")
+            val token = UUID.randomUUID().toString().replace("-", "").take(12)
+            candidate = File(parent, ".zipxtract_r_$token")
         } while (candidate.exists())
         return candidate
     }

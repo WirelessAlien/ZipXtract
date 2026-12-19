@@ -1028,7 +1028,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     override fun onFileLongClick(file: File, view: View) {
-        val position = adapter.files.indexOfFirst { it.file == file }
+        val position = adapter.indexOfFile(file)
         if (position != -1) {
             startActionMode(position)
         }
@@ -1036,7 +1036,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
     override fun onItemClick(file: File, filePath: String) {
         if (actionMode != null) {
-            val position = adapter.files.indexOfFirst { it.file == file }
+            val position = adapter.indexOfFile(file)
             if (position != -1) {
                 toggleSelection(position)
                 if (getSelectedItemCount() == 0) {
@@ -2100,7 +2100,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
             Intent(ctx, ExtractArchiveService::class.java).apply {
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 putExtra(EXTRA_DESTINATION_PATH, destinationPath)
                 putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
                 putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
@@ -2125,7 +2125,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
             Intent(ctx, ExtractRarService::class.java).apply {
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 putExtra(EXTRA_DESTINATION_PATH, destinationPath)
                 putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
                 putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
@@ -2138,7 +2138,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
             Intent(ctx, ExtractMultipart7zService::class.java).apply {
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 putExtra(EXTRA_DESTINATION_PATH, destinationPath)
                 putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
                 putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
@@ -2151,7 +2151,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         launchServiceWithJob(listOf(file), taskId = taskId, showExtractDialog = true) { ctx, jobId ->
             Intent(ctx, ExtractMultipartZipService::class.java).apply {
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 putExtra(EXTRA_DESTINATION_PATH, destinationPath)
                 putExtra(ServiceConstants.EXTRA_CREATE_SUBFOLDER, createSubfolder)
                 putExtra(ServiceConstants.EXTRA_TASK_ID, taskId)
@@ -2222,7 +2222,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             bottomSheetDialog.dismiss()
         }
 
-        ChecksumUtils.calculateChecksums(file, binding, lifecycleScope, requireContext())
+        val checksumJob = ChecksumUtils.calculateChecksums(file, binding, viewLifecycleOwner.lifecycleScope, requireContext())
+        bottomSheetDialog.setOnDismissListener {
+            checksumJob.cancel()
+        }
 
         bottomSheetDialog.show()
     }
@@ -2297,7 +2300,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             Intent(ctx, ArchiveZipService::class.java).apply {
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
                 putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 putExtra(ServiceConstants.EXTRA_COMPRESSION_METHOD, compressionMethod)
                 putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
                 putExtra(ServiceConstants.EXTRA_IS_ENCRYPTED, isEncrypted)
@@ -2315,7 +2318,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             Intent(ctx, ArchiveSplitZipService::class.java).apply {
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
                 putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 putExtra(ServiceConstants.EXTRA_COMPRESSION_METHOD, compressionMethod)
                 putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
                 putExtra(ServiceConstants.EXTRA_IS_ENCRYPTED, isEncrypted)
@@ -2353,7 +2356,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             Intent(ctx, Archive7zService::class.java).apply {
                 putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
                 putExtra(ServiceConstants.EXTRA_ARCHIVE_NAME, archiveName)
-                putExtra(ServiceConstants.EXTRA_PASSWORD, password)
+                password?.takeIf { it.isNotEmpty() }?.let { putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, com.wirelessalien.zipxtract.helper.PendingRetryPasswordStore.store(it)) }
                 putExtra(ServiceConstants.EXTRA_COMPRESSION_LEVEL, compressionLevel)
                 putExtra(ServiceConstants.EXTRA_SOLID, solid)
                 putExtra(ServiceConstants.EXTRA_VOLUME_SIZE_BYTES, volumeSizeBytes)
@@ -2786,7 +2789,8 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }.distinctUntilChanged { old, new -> old.size == new.size }
 
     fun navigateToPathAndHighlight(directoryPath: String, highlightFilePath: String) {
-        if (directoryPath == currentPath) {
+        val effectiveCurrentPath = currentPath ?: Environment.getExternalStorageDirectory().absolutePath
+        if (directoryPath == effectiveCurrentPath) {
             arguments?.putString(ARG_HIGHLIGHT_FILE_PATH, highlightFilePath)
             onSearch("")
         } else {
@@ -2804,16 +2808,18 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private fun highlightFile(filePath: String) {
-        val position = adapter.files.indexOfFirst { it.file.absolutePath == filePath }
+        val position = adapter.indexOfFilePath(filePath)
         if (position != -1) {
             (binding.recyclerView.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(position, 0)
-            val fileItem = adapter.files[position]
+            val fileItem = adapter.getItem(position) ?: return
             adapter.highlightFile(fileItem.file)
         }
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        actionMode?.finish()
+        actionMode = null
         stopFileObserver()
         fileObserver = null
         fileLoadingJob?.cancel()

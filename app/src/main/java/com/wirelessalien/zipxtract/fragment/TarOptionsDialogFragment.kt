@@ -188,8 +188,6 @@ class TarOptionsDialogFragment : DialogFragment() {
             if (position != -1) {
                 selectedFilePaths.removeAt(position)
                 filePathAdapter.removeFilePath(filePath)
-                filePathAdapter.notifyItemRemoved(position)
-                filePathAdapter.notifyItemRangeChanged(position, selectedFilePaths.size)
 
                 if (selectedFilePaths.isEmpty()) {
                     Toast.makeText(
