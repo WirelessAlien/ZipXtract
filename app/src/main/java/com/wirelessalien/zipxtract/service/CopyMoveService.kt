@@ -48,15 +48,23 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class CopyMoveService : Service() {
+
+    private data class JobProgress(
+        val processed: Int = 0,
+        val total: Int = 0,
+        val isCopyAction: Boolean = true
+    )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e("CopyMoveService", "Unhandled coroutine exception", throwable)
     }
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
     private val activeJobs = AtomicInteger(0)
+    private val jobProgressMap = ConcurrentHashMap<String, JobProgress>()
     private val stopLock = Any()
     @Volatile
     private var latestStartId = -1
@@ -136,12 +144,13 @@ class CopyMoveService : Service() {
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
                 val filePairs = fileOperationsDao.getFilePairsForJob(safeJobId)
-                copyMoveFiles(filePairs, safeDestinationPath, safeIsCopyAction)
+                copyMoveFiles(safeJobId, filePairs, safeDestinationPath, safeIsCopyAction)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("CopyMoveService", "Copy/move operation failed", e)
             } finally {
+                jobProgressMap.remove(safeJobId)
                 try {
                     fileOperationsDao.deleteFilesForJob(safeJobId)
                 } catch (_: Exception) {
@@ -153,6 +162,8 @@ class CopyMoveService : Service() {
                         if (latestStartId != -1) {
                             stopSelf(latestStartId)
                         }
+                    } else {
+                        updateAggregatedNotification(force = true)
                     }
                 }
             }
@@ -169,7 +180,7 @@ class CopyMoveService : Service() {
         }
     }
 
-    private suspend fun copyMoveFiles(filePairs: List<Pair<String, String?>>, destinationPath: String, isCopyAction: Boolean) {
+    private suspend fun copyMoveFiles(jobId: String, filePairs: List<Pair<String, String?>>, destinationPath: String, isCopyAction: Boolean) {
         val coroutineCtx = currentCoroutineContext()
         val files = filePairs.map { (path, destName) -> File(path) to destName }
         var totalFilesCount = 0
@@ -180,10 +191,15 @@ class CopyMoveService : Service() {
 
         var processedFilesCount = 0
         val pathsToScan = mutableSetOf<String>()
+        var hadFailure = false
+
+        jobProgressMap[jobId] = JobProgress(0, totalFilesCount, isCopyAction)
+        updateAggregatedNotification(force = true)
 
         val progressCallback: (Int) -> Unit = { count ->
             processedFilesCount += count
-            updateNotification(processedFilesCount, totalFilesCount, isCopyAction)
+            jobProgressMap[jobId] = JobProgress(processedFilesCount, totalFilesCount, isCopyAction)
+            updateAggregatedNotification()
         }
 
         for ((file, customName) in files) {
@@ -195,7 +211,7 @@ class CopyMoveService : Service() {
             }
 
             if (isCopyAction) {
-                FileUtils.copyRecursively(
+                val ok = FileUtils.copyRecursively(
                     source = file,
                     destination = destinationFile,
                     overwrite = true,
@@ -205,8 +221,12 @@ class CopyMoveService : Service() {
                     },
                     isCancelled = { !coroutineCtx.isActive }
                 )
+                if (!ok && coroutineCtx.isActive) {
+                    hadFailure = true
+                    Log.w("CopyMoveService", "Failed to copy: ${file.absolutePath}")
+                }
             } else {
-                FileUtils.smartMove(
+                val ok = FileUtils.smartMove(
                     source = file,
                     destination = destinationFile,
                     overwrite = true,
@@ -217,7 +237,22 @@ class CopyMoveService : Service() {
                     },
                     isCancelled = { !coroutineCtx.isActive }
                 )
+                if (!ok && coroutineCtx.isActive) {
+                    hadFailure = true
+                    Log.w("CopyMoveService", "Failed or partially failed to move: ${file.absolutePath}")
+                }
             }
+        }
+
+        if (hadFailure && coroutineCtx.isActive) {
+            val errorNotification = NotificationCompat.Builder(this, COPY_MOVE_NOTIFICATION_CHANNEL_ID)
+                .setContentTitle(getString(R.string.general_error_msg))
+                .setContentText(if (isCopyAction) getString(R.string.copying_files) else getString(R.string.moving_files))
+                .setSmallIcon(R.drawable.ic_notification_icon)
+                .setAutoCancel(true)
+                .build()
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.notify(NOTIFICATION_ID + 1, errorNotification)
         }
 
         FileUtils.scanFiles(this, pathsToScan)
@@ -259,20 +294,38 @@ class CopyMoveService : Service() {
     @Volatile
     private var lastNotifyTime = 0L
 
-    private fun updateNotification(progress: Int, total: Int, isCopyAction: Boolean) {
+    private fun updateAggregatedNotification(force: Boolean = false) {
         val currentTime = System.currentTimeMillis()
-        if (currentTime - lastNotifyTime >= 500 || progress == total || progress == 0) {
-            synchronized(stopLock) {
-                if (!isForeground) return
-                lastNotifyTime = currentTime
-                val notification = createNotification(progress, total, isCopyAction)
-                val notificationManager = getSystemService(NotificationManager::class.java)
-                notificationManager.notify(NOTIFICATION_ID, notification)
+        synchronized(stopLock) {
+            if (!isForeground) return
+            val snapshot = jobProgressMap.values.toList()
+            if (snapshot.isEmpty()) return
+            val total = snapshot.sumOf { it.total }
+            val processed = snapshot.sumOf { it.processed }
+            if (!force && currentTime - lastNotifyTime < 500 && processed < total && processed != 0) {
+                return
             }
+            lastNotifyTime = currentTime
+            val allCopy = snapshot.all { it.isCopyAction }
+            val allMove = snapshot.none { it.isCopyAction }
+            val notification = if (allCopy || allMove) {
+                createNotification(processed, total, allCopy)
+            } else {
+                NotificationCompat.Builder(this, COPY_MOVE_NOTIFICATION_CHANNEL_ID)
+                    .setContentTitle("${getString(R.string.copying_files)} / ${getString(R.string.moving_files)}")
+                    .setContentText("$processed / $total")
+                    .setSmallIcon(R.drawable.ic_notification_icon)
+                    .setProgress(total, processed, false)
+                    .setOngoing(true)
+                    .build()
+            }
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.notify(NOTIFICATION_ID, notification)
         }
     }
 
     private fun stopForegroundService() {
+        if (!isForeground) return
         isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)

@@ -294,8 +294,8 @@ class Archive7zService : Service() {
         headerEncryption: Boolean,
         volumeSize: Long = 0L
     ) {
-
-        if (filesToArchive.isEmpty()) {
+        val safeFilesToArchive = filesToArchive.filterNot { FileUtils.isSymbolicLink(File(it)) }
+        if (safeFilesToArchive.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
             EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
@@ -308,8 +308,8 @@ class Archive7zService : Service() {
         var volumedOutStream: VolumedOutStream? = null
         var completed = false
         try {
-            val firstFile = File(filesToArchive.first())
-            val baseDirectory = FileUtils.computeCommonParentDirectory(filesToArchive.map { File(it) })
+            val firstFile = File(safeFilesToArchive.first())
+            val baseDirectory = FileUtils.computeCommonParentDirectory(safeFilesToArchive.map { File(it) })
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
             val archivePath = sharedPreferences.getString(PREFERENCE_ARCHIVE_DIR_PATH, null)
             val parentDir: File
@@ -339,7 +339,7 @@ class Archive7zService : Service() {
             val storedOnly = compressionLevel == 0 && solid && !(!password.isNullOrEmpty() && headerEncryption)
             if (volumeSize > 0 && storedOnly) {
                 val count = SevenZVolumeSplitter.volumeCount(
-                    filesToArchive.sumOf { val f = File(it); if (f.isDirectory) 0L else f.length() },
+                    safeFilesToArchive.sumOf { val f = File(it); if (f.isDirectory) 0L else f.length() },
                     volumeSize
                 )
                 if (count > SevenZVolumeSplitter.MAX_VOLUMES) throw TooManyVolumesException(count, SevenZVolumeSplitter.MAX_VOLUMES)
@@ -375,7 +375,7 @@ class Archive7zService : Service() {
                 outArchive.setSolid(solid)
                 outArchive.setThreadCount(threadCount)
 
-                val totalSize = filesToArchive.sumOf {
+                val totalSize = safeFilesToArchive.sumOf {
                     val file = File(it)
                     if (file.isDirectory) 0L else file.length()
                 }
@@ -384,7 +384,7 @@ class Archive7zService : Service() {
 
                 try {
                     outArchive.createArchive(
-                        outStream, filesToArchive.size,
+                        outStream, safeFilesToArchive.size,
                         object : IOutCreateCallback<IOutItem7z>, ICryptoGetTextPassword {
                             override fun cryptoGetTextPassword(): String? {
                                 return password
@@ -416,7 +416,7 @@ class Archive7zService : Service() {
 
                             override fun getItemInformation(index: Int, outItemFactory: OutItemFactory<IOutItem7z>): IOutItem7z {
                                 val item = outItemFactory.createOutItem()
-                                val file = File(filesToArchive[index])
+                                val file = File(safeFilesToArchive[index])
                                 val relativePath = FileUtils.toSafeRelativeArchivePath(file, baseDirectory)
 
                                 item.dataSize = if (file.isDirectory) 0L else file.length()
@@ -429,7 +429,7 @@ class Archive7zService : Service() {
                             }
 
                             override fun getStream(i: Int): ISequentialInStream? {
-                                val file = File(filesToArchive[i])
+                                val file = File(safeFilesToArchive[i])
                                 if (file.isDirectory || FileUtils.isSymbolicLink(file)) return null
                                 return try {
                                     val stream = LazyRandomAccessFileInStream(file)
@@ -571,10 +571,13 @@ class Archive7zService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun scanForNewFile(file: File) {

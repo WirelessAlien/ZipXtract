@@ -192,6 +192,11 @@ class ZipOptionDialogFragment : DialogFragment() {
             return
         }
 
+        val defaultColor = binding.okButton.backgroundTintList
+        val defaultTextColor = binding.okButton.textColors
+        var totalSize = 0L
+        var storageCheckJob: Job? = null
+
         filePathAdapter = FilePathAdapter(selectedFilePaths, directoryPaths) { filePath ->
             val position = selectedFilePaths.indexOf(filePath)
             if (position != -1) {
@@ -205,6 +210,20 @@ class ZipOptionDialogFragment : DialogFragment() {
                         Toast.LENGTH_SHORT
                     ).show()
                     dismiss()
+                } else {
+                    storageCheckJob?.cancel()
+                    val currentPaths = selectedFilePaths.toList()
+                    val currentPath = binding.outputPathInput.text.toString().ifBlank {
+                        defaultOutputDirPath?.takeIf { it.isNotBlank() }
+                            ?: Environment.getExternalStorageDirectory().absolutePath
+                    }
+                    storageCheckJob = viewLifecycleOwner.lifecycleScope.launch {
+                        totalSize = withContext(Dispatchers.IO) {
+                            currentPaths.sumOf { File(it).length() }
+                        }
+                        if (_binding == null) return@launch
+                        checkStorageForArchive(binding.lowStorageWarning, currentPath, totalSize, binding.okButton, defaultColor, defaultTextColor)
+                    }
                 }
             }
         }
@@ -250,18 +269,14 @@ class ZipOptionDialogFragment : DialogFragment() {
                 ?: Environment.getExternalStorageDirectory().absolutePath
         }
 
-        val defaultColor = binding.okButton.backgroundTintList
-        val defaultTextColor = binding.okButton.textColors
-        var totalSize = 0L
-
         viewLifecycleOwner.lifecycleScope.launch {
             totalSize = withContext(Dispatchers.IO) {
                 selectedFilePaths.sumOf { File(it).length() }
             }
+            if (_binding == null) return@launch
             checkStorageForArchive(binding.lowStorageWarning, parentPath, totalSize, binding.okButton, defaultColor, defaultTextColor)
         }
 
-        var storageCheckJob: Job? = null
         binding.outputPathInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}

@@ -263,6 +263,21 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         if (savedInstanceState != null) {
             pendingCopyMovePaths = savedInstanceState.getStringArrayList("pending_copy_move_paths")
             pendingIsCopyAction = savedInstanceState.getBoolean("pending_is_copy_action", false)
+            pendingArchiveType = savedInstanceState.getString("pending_archive_type")
+        }
+
+        parentFragmentManager.setFragmentResultListener(REQUEST_KEY_FILE_PICKER, viewLifecycleOwner) { _, bundle ->
+            val paths = bundle.getStringArrayList(FilePickerFragment.RESULT_PATHS).orEmpty()
+            val archiveType = pendingArchiveType
+            pendingArchiveType = null
+            if (paths.isNotEmpty() && archiveType != null) {
+                val createFragment: (String) -> Fragment = when (archiveType) {
+                    "7Z" -> { jobId -> SevenZOptionDialogFragment.newInstance(jobId) }
+                    "TAR" -> { jobId -> TarOptionsDialogFragment.newInstance(jobId) }
+                    else -> { jobId -> ZipOptionDialogFragment.newInstance(jobId) }
+                }
+                launchArchiveWithJob(paths, createFragment)
+            }
         }
 
         parentFragmentManager.setFragmentResultListener("main_copy_move_path_picker", viewLifecycleOwner) { _, bundle ->
@@ -362,6 +377,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                         putString("path", targetPath)
                     }
                 }
+                if (!isAdded || parentFragmentManager.isStateSaved) return@setOnClickListener
                 parentFragmentManager.beginTransaction()
                     .replace(R.id.container, fragment)
                     .commit()
@@ -581,8 +597,10 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 }
 
                 newFragment?.let {
-                    transaction.add(android.R.id.content, it).addToBackStack(null)
-                    transaction.commit()
+                    if (isAdded && !fragmentManager.isStateSaved) {
+                        transaction.add(android.R.id.content, it).addToBackStack(null)
+                        transaction.commit()
+                    }
                 } ?: Toast.makeText(requireContext(),
                     getString(R.string.invalid_archive_type), Toast.LENGTH_SHORT).show()
 
@@ -763,6 +781,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     private fun navigateToPath(path: String) {
+        if (!isAdded || parentFragmentManager.isStateSaved) return
         val fragment = MainFragment().apply {
             arguments = Bundle().apply {
                 putString("path", path)
@@ -887,28 +906,24 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             .show()
     }
 
+    private var pendingArchiveType: String? = null
+
     private fun show7zOptionsDialog() {
-        prepareArchiveAndShowDialog { jobId -> SevenZOptionDialogFragment.newInstance(jobId) }
+        prepareArchiveAndShowDialog("7Z") { jobId -> SevenZOptionDialogFragment.newInstance(jobId) }
     }
 
     private fun showTarOptionsDialog() {
-        prepareArchiveAndShowDialog { jobId -> TarOptionsDialogFragment.newInstance(jobId) }
+        prepareArchiveAndShowDialog("TAR") { jobId -> TarOptionsDialogFragment.newInstance(jobId) }
     }
 
     private fun showZipOptionsDialog() {
-        prepareArchiveAndShowDialog { jobId -> ZipOptionDialogFragment.newInstance(jobId) }
+        prepareArchiveAndShowDialog("ZIP") { jobId -> ZipOptionDialogFragment.newInstance(jobId) }
     }
 
-    private fun prepareArchiveAndShowDialog(createFragment: (String) -> Fragment) {
+    private fun prepareArchiveAndShowDialog(archiveType: String, createFragment: (String) -> Fragment) {
         if (getSelectedItemCount() == 0) {
-            val filePicker = FilePickerFragment.newInstance()
-            filePicker.setFilePickerListener(object : FilePickerFragment.FilePickerListener {
-                override fun onFilesSelected(files: List<File>) {
-                    if (files.isNotEmpty()) {
-                        launchArchiveWithJob(files.map { it.absolutePath }, createFragment)
-                    }
-                }
-            })
+            pendingArchiveType = archiveType
+            val filePicker = FilePickerFragment.newInstance(REQUEST_KEY_FILE_PICKER)
             filePicker.show(parentFragmentManager, "filePicker")
         } else {
             launchArchiveWithSelectedFiles(createFragment)
@@ -933,7 +948,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                     fileOperationsDao.addFilesForJob(selectedFiles)
                 }
 
-                if (!isAdded) return@launch
+                if (!isAdded || parentFragmentManager.isStateSaved) return@launch
 
                 val fragmentManager = parentFragmentManager
                 val newFragment = createFragment(jobId)
@@ -968,7 +983,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                     fileOperationsDao.addFilesForJob(filePaths)
                 }
 
-                if (!isAdded) return@launch
+                if (!isAdded || parentFragmentManager.isStateSaved) return@launch
 
                 val fragmentManager = parentFragmentManager
                 val newFragment = createFragment(jobId)
@@ -1150,6 +1165,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             outState.putStringArrayList("pending_copy_move_paths", it)
             outState.putBoolean("pending_is_copy_action", pendingIsCopyAction)
         }
+        outState.putString("pending_archive_type", pendingArchiveType)
     }
 
     private fun startCopyMoveAction(isCopy: Boolean) {
@@ -1397,7 +1413,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
             copy
         }
 
-        if (events.isEmpty()) return
+        if (events.isEmpty() || isSearchActive) return
 
         // Capture snapshot on Main thread
         val snapshotFiles = ArrayList(adapter.files)
@@ -1451,7 +1467,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
 
         withContext(Dispatchers.Main) {
             val b = _binding ?: return@withContext
-            if (updatedFiles.isEmpty()) {
+            if (adapter.itemCount == 0) {
                 b.emptyFolderLayout.visibility = View.VISIBLE
                 b.recyclerView.visibility = View.GONE
             } else {
@@ -2486,7 +2502,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         sortAscending = sharedPreferences.getBoolean("sortAscending", true)
 
         if (!isSearchActive) {
-            adapter.updateFilesAndFilter(ArrayList(), currentQuery)
+            adapter.updateFilesAndFilter(ArrayList(), currentQuery, pruneSelection = false)
             fileLoadingJob?.cancel()
 
             binding.shimmerViewContainer.startShimmer()
@@ -2500,19 +2516,22 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                     val fullFileList = getFiles()
 
                     withContext(Dispatchers.Main) {
-                        binding.shimmerViewContainer.stopShimmer()
-                        binding.shimmerViewContainer.visibility = View.GONE
+                        val b = _binding ?: return@withContext
+                        b.shimmerViewContainer.stopShimmer()
+                        b.shimmerViewContainer.visibility = View.GONE
                         if (fullFileList != null) {
-                            if (fullFileList.isEmpty()) {
-                                binding.emptyFolderLayout.visibility = View.VISIBLE
-                            } else {
-                                binding.recyclerView.visibility = View.VISIBLE
-                            }
                             adapter.updateFilesAndFilter(fullFileList, currentQuery)
+                            if (adapter.itemCount == 0) {
+                                b.emptyFolderLayout.visibility = View.VISIBLE
+                                b.recyclerView.visibility = View.GONE
+                            } else {
+                                b.emptyFolderLayout.visibility = View.GONE
+                                b.recyclerView.visibility = View.VISIBLE
+                            }
                         } else {
                             adapter.updateFilesAndFilter(ArrayList(), currentQuery)
                         }
-                        binding.swipeRefreshLayout.isRefreshing = false
+                        b.swipeRefreshLayout.isRefreshing = false
 
                         val highlightFilePath = arguments?.getString(ARG_HIGHLIGHT_FILE_PATH)
                         if (highlightFilePath != null) {
@@ -2525,15 +2544,38 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     withContext(Dispatchers.Main) {
-                        binding.shimmerViewContainer.stopShimmer()
-                        binding.shimmerViewContainer.visibility = View.GONE
-                        binding.statusTextView.apply {
+                        val b = _binding ?: return@withContext
+                        b.shimmerViewContainer.stopShimmer()
+                        b.shimmerViewContainer.visibility = View.GONE
+                        b.statusTextView.apply {
                             text = getString(R.string.general_error_msg)
                             visibility = View.VISIBLE
                         }
-                        binding.swipeRefreshLayout.isRefreshing = false
+                        b.swipeRefreshLayout.isRefreshing = false
                     }
                 }
+            }
+        } else {
+            val snapshotFiles = ArrayList(adapter.files)
+            val currentSortBy = sortBy
+            val currentSortAscending = sortAscending
+            viewLifecycleOwner.lifecycleScope.launch {
+                val sortedFiles = withContext(Dispatchers.IO) {
+                    val comparator = when (currentSortBy) {
+                        SortBy.SORT_BY_NAME -> compareBy { it.file.name }
+                        SortBy.SORT_BY_SIZE -> compareBy { it.size }
+                        SortBy.SORT_BY_MODIFIED -> compareBy { it.lastModified }
+                        SortBy.SORT_BY_EXTENSION -> compareBy<FileItem> { it.file.extension }
+                    }
+                    val finalComparator = if (currentSortAscending) {
+                        compareBy<FileItem> { !it.isDirectory }.then(comparator)
+                    } else {
+                        compareBy<FileItem> { !it.isDirectory }.then(comparator.reversed())
+                    }
+                    snapshotFiles.sortedWith(finalComparator)
+                }
+                if (!isAdded || _binding == null || !isSearchActive) return@launch
+                adapter.updateFilesAndFilter(sortedFiles, currentQuery)
             }
         }
     }
@@ -2622,7 +2664,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
         binding.emptyFolderLayout.visibility = View.GONE
         binding.statusTextView.visibility = View.GONE
 
-        adapter.updateFilesAndFilter(ArrayList(), currentQuery)
+        adapter.updateFilesAndFilter(ArrayList(), currentQuery, pruneSelection = false)
 
         val fastSearchEnabled = sharedPreferences.getBoolean("fast_search", false)
         val context = requireContext()
@@ -2648,29 +2690,31 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                 .flowOn(Dispatchers.IO)
                 .catch { e ->
                     withContext(Dispatchers.Main) {
-                        binding.shimmerViewContainer.stopShimmer()
-                        binding.shimmerViewContainer.visibility = View.GONE
-                        binding.statusTextView.apply {
+                        val b = _binding ?: return@withContext
+                        b.shimmerViewContainer.stopShimmer()
+                        b.shimmerViewContainer.visibility = View.GONE
+                        b.statusTextView.apply {
                             text = e.message ?: getString(R.string.general_error_msg)
                             visibility = View.VISIBLE
                         }
-                        binding.swipeRefreshLayout.isRefreshing = false
+                        b.swipeRefreshLayout.isRefreshing = false
                     }
                 }
                 .collect { files ->
                     withContext(Dispatchers.Main) {
+                        val b = _binding ?: return@withContext
                         adapter.updateFilesAndFilter(ArrayList(files), currentQuery)
-                        binding.shimmerViewContainer.stopShimmer()
-                        binding.shimmerViewContainer.visibility = View.GONE
+                        b.shimmerViewContainer.stopShimmer()
+                        b.shimmerViewContainer.visibility = View.GONE
                         if (files.isEmpty()) {
-                            binding.recyclerView.visibility = View.GONE
-                            binding.emptyFolderLayout.visibility = View.VISIBLE
+                            b.recyclerView.visibility = View.GONE
+                            b.emptyFolderLayout.visibility = View.VISIBLE
                         } else {
-                            binding.recyclerView.visibility = View.VISIBLE
-                            binding.emptyFolderLayout.visibility = View.GONE
+                            b.recyclerView.visibility = View.VISIBLE
+                            b.emptyFolderLayout.visibility = View.GONE
                         }
-                        binding.statusTextView.visibility = View.GONE
-                        binding.swipeRefreshLayout.isRefreshing = false
+                        b.statusTextView.visibility = View.GONE
+                        b.swipeRefreshLayout.isRefreshing = false
                     }
                 }
         }
@@ -2800,6 +2844,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
                     putString(ARG_HIGHLIGHT_FILE_PATH, highlightFilePath)
                 }
             }
+            if (!isAdded || parentFragmentManager.isStateSaved) return
             parentFragmentManager.beginTransaction()
                 .replace(R.id.container, fragment)
                 .addToBackStack(null)
@@ -2838,6 +2883,7 @@ class MainFragment : Fragment(), FileAdapter.OnItemClickListener, FileAdapter.On
     }
 
     companion object {
+        private const val REQUEST_KEY_FILE_PICKER = "main_file_picker_result"
         const val ARG_JOB_ID = "com.wirelessalien.zipxtract.ARG_JOB_ID"
         const val ARG_ARCHIVE_TYPE = "com.wirelessalien.zipxtract.ARG_ARCHIVE_TYPE"
         const val ARG_OUTPUT_DIR_PATH = "com.wirelessalien.zipxtract.ARG_OUTPUT_DIR_PATH"

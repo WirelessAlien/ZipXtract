@@ -25,6 +25,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.Locale
 
 /** Thrown when the requested volume size would need more than [SevenZVolumeSplitter.MAX_VOLUMES] volumes. */
 class TooManyVolumesException(val count: Long, val limit: Int) :
@@ -48,7 +49,7 @@ object SevenZVolumeSplitter {
     fun parseSize(input: String?): Long? {
         val match = Regex("^\\s*(\\d+)\\s*([bBkKmMgG])?\\s*$").matchEntire(input ?: return null) ?: return null
         val number = match.groupValues[1].toLongOrNull() ?: return null
-        val multiplier = when (match.groupValues[2].lowercase()) {
+        val multiplier = when (match.groupValues[2].lowercase(Locale.ROOT)) {
             "k" -> 1L shl 10
             "m" -> 1L shl 20
             "g" -> 1L shl 30

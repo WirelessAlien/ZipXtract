@@ -49,15 +49,22 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class DeleteFilesService : Service() {
+
+    private data class JobProgress(
+        val processed: Int = 0,
+        val total: Int = 0
+    )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e("DeleteFilesService", "Unhandled coroutine exception", throwable)
     }
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler)
     private val activeJobs = AtomicInteger(0)
+    private val jobProgressMap = ConcurrentHashMap<String, JobProgress>()
     private val stopLock = Any()
     @Volatile
     private var latestStartId = -1
@@ -130,11 +137,12 @@ class DeleteFilesService : Service() {
             wakeLock.acquire(60 * 60 * 1000L /*1 hour*/)
             try {
                 val filesToDelete = fileOperationsDao.getFilesForJob(safeJobId).map { File(it) }
-                deleteFiles(filesToDelete)
+                deleteFiles(safeJobId, filesToDelete)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 e.printStackTrace()
             } finally {
+                jobProgressMap.remove(safeJobId)
                 try {
                     fileOperationsDao.deleteFilesForJob(safeJobId)
                 } catch (_: Exception) {
@@ -146,6 +154,8 @@ class DeleteFilesService : Service() {
                         if (latestStartId != -1) {
                             stopSelf(latestStartId)
                         }
+                    } else {
+                        updateAggregatedNotification(force = true)
                     }
                 }
             }
@@ -162,7 +172,7 @@ class DeleteFilesService : Service() {
         }
     }
 
-    private suspend fun deleteFiles(files: List<File>) {
+    private suspend fun deleteFiles(jobId: String, files: List<File>) {
         val coroutineCtx = currentCoroutineContext()
         val isProtected = DeletionSafetyHelper.createProtectedPathChecker(this)
         val safeRoots = files.filter { file ->
@@ -182,14 +192,16 @@ class DeleteFilesService : Service() {
             val current = countStack.removeLast()
             if (isProtected(current)) continue
             totalFilesCount++
-            updateNotification(0, totalFilesCount)
+            jobProgressMap[jobId] = JobProgress(0, totalFilesCount)
+            updateAggregatedNotification()
             if (!FileUtils.isSymbolicLink(current) && current.isDirectory) {
                 current.listFiles()?.forEach { child ->
                     countStack.addLast(child)
                 }
             }
         }
-        updateNotification(0, totalFilesCount, true)
+        jobProgressMap[jobId] = JobProgress(0, totalFilesCount)
+        updateAggregatedNotification(force = true)
 
         var deletedFilesCount = 0
         val pathsToScan = mutableSetOf<String>()
@@ -218,7 +230,8 @@ class DeleteFilesService : Service() {
                 pathsToScan.add(currentFile.absolutePath)
                 if (currentFile.delete()) {
                     deletedFilesCount++
-                    updateNotification(deletedFilesCount, totalFilesCount)
+                    jobProgressMap[jobId] = JobProgress(deletedFilesCount, totalFilesCount)
+                    updateAggregatedNotification()
                 }
             }
         }
@@ -251,20 +264,26 @@ class DeleteFilesService : Service() {
     @Volatile
     private var lastNotifyTime = 0L
 
-    private fun updateNotification(progress: Int, total: Int, force: Boolean = false) {
+    private fun updateAggregatedNotification(force: Boolean = false) {
         val currentTime = System.currentTimeMillis()
-        if (force || currentTime - lastNotifyTime >= 500 || progress == total) {
-            synchronized(stopLock) {
-                if (!isForeground) return
-                lastNotifyTime = currentTime
-                val notification = createNotification(progress, total)
-                val notificationManager = getSystemService(NotificationManager::class.java)
-                notificationManager.notify(NOTIFICATION_ID, notification)
+        synchronized(stopLock) {
+            if (!isForeground) return
+            val snapshot = jobProgressMap.values.toList()
+            if (snapshot.isEmpty()) return
+            val total = snapshot.sumOf { it.total }
+            val processed = snapshot.sumOf { it.processed }
+            if (!force && currentTime - lastNotifyTime < 500 && processed < total) {
+                return
             }
+            lastNotifyTime = currentTime
+            val notification = createNotification(processed, total)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.notify(NOTIFICATION_ID, notification)
         }
     }
 
     private fun stopForegroundService() {
+        if (!isForeground) return
         isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notificationManager = getSystemService(NotificationManager::class.java)

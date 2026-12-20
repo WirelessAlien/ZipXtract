@@ -233,6 +233,7 @@ object FileUtils {
             if (!source.canRead()) {
                 return false
             }
+            val children = source.listFiles() ?: return false
             if ((destination.exists() || isSymbolicLink(destination)) && (!destination.isDirectory || isSymbolicLink(destination))) {
                 if (!overwrite) return false
                 deleteRecursivelySafe(destination)
@@ -241,7 +242,7 @@ object FileUtils {
                 return false
             }
             var success = true
-            source.listFiles()?.forEach { child ->
+            children.forEach { child ->
                 if (isCancelled()) return false
                 val destChild = File(destination, child.name)
                 if (!copyRecursively(child, destChild, overwrite, progressCallback, scanCallback, isCancelled)) {
@@ -378,6 +379,7 @@ object FileUtils {
             if (!source.canRead()) {
                 return false
             }
+            val children = source.listFiles() ?: return false
             if ((destination.exists() || isSymbolicLink(destination)) && (!destination.isDirectory || isSymbolicLink(destination))) {
                 if (!overwrite) return false
                 deleteRecursivelySafe(destination)
@@ -386,7 +388,7 @@ object FileUtils {
                 return false
             }
             var success = true
-            source.listFiles()?.forEach { child ->
+            children.forEach { child ->
                 if (isCancelled()) return false
                 val destChild = File(destination, child.name)
                 if (!moveRecursively(child, destChild, overwrite, progressCallback, scanCallback, isCancelled)) {

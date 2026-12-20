@@ -541,7 +541,7 @@ class ExtractCsArchiveService : Service() {
             val event = AppEvent.ExtractionLimitExceeded(
                 errorMessage = errorMessage,
                 filePath = filePath,
-                password = null,
+                passwordToken = null,
                 destinationPath = destinationPath,
                 itemsToExtract = null,
                 isMultipartZip = false,
@@ -564,8 +564,13 @@ class ExtractCsArchiveService : Service() {
             if (e is kotlinx.coroutines.CancellationException) throw e
             session.discardOnFailure()
             e.printStackTrace()
-            showErrorNotification(e.message ?: getString(R.string.general_error_msg))
-            EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
+            val errorMsg = if (e is org.tukaani.xz.MemoryLimitException || e.cause is org.tukaani.xz.MemoryLimitException) {
+                getString(R.string.memory_limit_exceeded)
+            } else {
+                e.message ?: getString(R.string.general_error_msg)
+            }
+            showErrorNotification(errorMsg)
+            EventBus.emit(AppEvent.ExtractionError(errorMsg, currentTaskId))
         } finally {
             if (!limitExceeded) {
                 stopForegroundService()
@@ -649,10 +654,13 @@ class ExtractCsArchiveService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun scanForNewFiles(directory: File) {

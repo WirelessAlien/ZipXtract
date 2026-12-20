@@ -40,6 +40,7 @@ import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.databinding.ItemFileBinding
 import com.wirelessalien.zipxtract.fragment.MainFragment
 import com.wirelessalien.zipxtract.helper.FileIconHelper
+import com.wirelessalien.zipxtract.helper.FileUtils
 import com.wirelessalien.zipxtract.helper.HapticHelper
 import com.wirelessalien.zipxtract.model.FileItem
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +103,7 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
             for (path in selectedPathsSnapshot) {
                 val file = File(path)
                 selectedResult.add(file.absolutePath)
-                if (file.isDirectory) {
+                if (file.isDirectory && !FileUtils.isSymbolicLink(file)) {
                     selectedResult.addAll(getFilesPathsInsideDirectory(file))
                 }
             }
@@ -115,7 +116,7 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
         val innerPaths = mutableListOf<String>()
         for (file in directory.listFiles() ?: emptyArray()) {
             innerPaths.add(file.absolutePath)
-            if (file.isDirectory) {
+            if (file.isDirectory && !FileUtils.isSymbolicLink(file)) {
                 innerPaths.addAll(getFilesPathsInsideDirectory(file))
             }
         }
@@ -263,7 +264,12 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
     }
 
     fun removeItem(position: Int) {
-        files.removeAt(position)
+        val fileItem = filteredFiles.getOrNull(position) ?: return
+        selectedPaths.remove(fileItem.file.absolutePath)
+        val newList = filteredFiles.toMutableList()
+        newList.removeAt(position)
+        filteredFiles = newList
+        files.remove(fileItem)
         notifyItemRemoved(position)
     }
 
@@ -279,11 +285,16 @@ class FileAdapter(private val context: Context, private val mainFragment: MainFr
         files.remove(fileItem)
     }
 
-    fun updateFilesAndFilter(newFiles: List<FileItem>, query: String? = null) {
+    fun updateFilesAndFilter(newFiles: List<FileItem>, query: String? = null, pruneSelection: Boolean = true) {
         val newFilteredFiles = if (!query.isNullOrBlank()) {
             newFiles.filter { it.file.name.contains(query, true) }
         } else {
             newFiles.toList()
+        }
+
+        if (pruneSelection) {
+            val validPaths = newFiles.mapTo(HashSet()) { it.file.absolutePath }
+            selectedPaths.retainAll(validPaths)
         }
 
         val diffCallback = FileDiffCallback(filteredFiles, newFilteredFiles)

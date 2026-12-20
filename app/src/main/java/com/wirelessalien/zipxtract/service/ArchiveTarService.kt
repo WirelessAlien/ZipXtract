@@ -285,8 +285,8 @@ class ArchiveTarService : Service() {
     }
 
     private fun createTarFile(archiveName: String, filesToArchive: List<String>, compressionFormat: String, compressionLevel: Int, destinationPath: String?) {
-
-        if (filesToArchive.isEmpty()) {
+        val safeFilesToArchive = filesToArchive.filterNot { FileUtils.isSymbolicLink(File(it)) }
+        if (safeFilesToArchive.isEmpty()) {
             val errorMessage = getString(R.string.no_files_to_archive)
             showErrorNotification(errorMessage)
             EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
@@ -298,8 +298,8 @@ class ArchiveTarService : Service() {
         val safeLevel = compressionLevel.coerceIn(0, 22)
 
         try {
-            val firstFile = File(filesToArchive.first())
-            val baseDirectory = FileUtils.computeCommonParentDirectory(filesToArchive.map { File(it) })
+            val firstFile = File(safeFilesToArchive.first())
+            val baseDirectory = FileUtils.computeCommonParentDirectory(safeFilesToArchive.map { File(it) })
             val archivePath = sharedPreferences.getString(PREFERENCE_ARCHIVE_DIR_PATH, null)
             val parentDir: File
 
@@ -344,8 +344,8 @@ class ArchiveTarService : Service() {
                     RandomAccessFile(finalTarFile, "rw").use { raf ->
                         SevenZip.openOutArchiveTar().use { outArchive ->
                             outArchive.createArchive(
-                                RandomAccessFileOutStream(raf), filesToArchive.size,
-                                createArchiveCallback(filesToArchive, baseDirectory, compressionActive, openedRafs)
+                                RandomAccessFileOutStream(raf), safeFilesToArchive.size,
+                                createArchiveCallback(safeFilesToArchive, baseDirectory, compressionActive, openedRafs)
                             )
                         }
                     }
@@ -355,8 +355,8 @@ class ArchiveTarService : Service() {
                     RandomAccessFile(tempTarFile, "rw").use { tempRaf ->
                         SevenZip.openOutArchiveTar().use { outArchive ->
                             outArchive.createArchive(
-                                RandomAccessFileOutStream(tempRaf), filesToArchive.size,
-                                createArchiveCallback(filesToArchive, baseDirectory, compressionActive, openedRafs)
+                                RandomAccessFileOutStream(tempRaf), safeFilesToArchive.size,
+                                createArchiveCallback(safeFilesToArchive, baseDirectory, compressionActive, openedRafs)
                             )
                         }
                     }
@@ -573,10 +573,13 @@ class ArchiveTarService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun scanForNewFile(file: File) {

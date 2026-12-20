@@ -43,7 +43,7 @@ sealed class AppEvent {
     data class ExtractionLimitExceeded(
         val errorMessage: String,
         val filePath: String,
-        val password: String?,
+        val passwordToken: String?,
         val destinationPath: String?,
         val itemsToExtract: ArrayList<String>?,
         val isMultipartZip: Boolean,

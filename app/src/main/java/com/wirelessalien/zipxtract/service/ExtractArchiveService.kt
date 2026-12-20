@@ -626,7 +626,7 @@ class ExtractArchiveService : Service() {
         val event = AppEvent.ExtractionLimitExceeded(
             errorMessage = errorMessage,
             filePath = file.absolutePath,
-            password = password,
+            passwordToken = password?.takeIf { it.isNotEmpty() }?.let { PendingRetryPasswordStore.store(it) },
             destinationPath = destinationPath,
             itemsToExtract = itemsToExtract,
             isMultipartZip = false,
@@ -635,7 +635,7 @@ class ExtractArchiveService : Service() {
             taskId = currentTaskId,
             targetServiceClass = ExtractArchiveService::class.java
         )
-        showLimitExceededNotification(event)
+        showLimitExceededNotification(event, password)
         EventBus.emit(event)
     }
 
@@ -1118,6 +1118,7 @@ class ExtractArchiveService : Service() {
         val guard = createExtractionGuard(file, destinationDir, bypassZipLimits)
 
         var completed = false
+        var limitExceeded = false
         try {
             val totalBytes = file.length()
             var bytesRead = 0L
@@ -1186,6 +1187,7 @@ class ExtractArchiveService : Service() {
             showCompletionNotification(destinationDir)
             EventBus.emit(AppEvent.ExtractionComplete(destinationDir.absolutePath, currentTaskId))
         } catch (e: ZipLimitExceededException) {
+            limitExceeded = true
             session.discardOnFailure()
             emitLimitExceeded(
                 errorMessage = e.message ?: getString(R.string.general_error_msg),
@@ -1236,6 +1238,7 @@ class ExtractArchiveService : Service() {
                     return
                 }
             } catch (e: ZipLimitExceededException) {
+                limitExceeded = true
                 session.discardOnFailure()
                 emitLimitExceeded(
                     errorMessage = e.message ?: getString(R.string.general_error_msg),
@@ -1258,7 +1261,7 @@ class ExtractArchiveService : Service() {
             showErrorNotification(e.message ?: getString(R.string.general_error_msg))
             EventBus.emit(AppEvent.ExtractionError(e.message ?: getString(R.string.general_error_msg), currentTaskId))
         } finally {
-            if (useAppNameDir && completed) {
+            if (!limitExceeded) {
                 FileUtils.deleteInternalFileIfNeeded(this, file)
             }
         }
@@ -1348,6 +1351,7 @@ class ExtractArchiveService : Service() {
     ) {
         var session: TrackedExtractionSession? = null
         var completed = false
+        var limitExceeded = false
         var openedZipFile: ZipFile? = null
         try {
             val zipFile = ZipFile(file)
@@ -1465,6 +1469,7 @@ class ExtractArchiveService : Service() {
             EventBus.emit(AppEvent.ExtractionCancelled(currentTaskId))
             stopForegroundService()
         } catch (e: ZipLimitExceededException) {
+            limitExceeded = true
             session?.discardOnFailure()
             emitLimitExceeded(
                 errorMessage = e.message ?: getString(R.string.general_error_msg),
@@ -1512,6 +1517,7 @@ class ExtractArchiveService : Service() {
                         return
                     }
                 } catch (limitEx: ZipLimitExceededException) {
+                    limitExceeded = true
                     session.discardOnFailure()
                     emitLimitExceeded(
                         errorMessage = limitEx.message ?: getString(R.string.general_error_msg),
@@ -1572,7 +1578,7 @@ class ExtractArchiveService : Service() {
                 openedZipFile?.close()
             } catch (_: Exception) {
             }
-            if (useAppNameDir && completed) {
+            if (!limitExceeded) {
                 FileUtils.deleteInternalFileIfNeeded(this, file)
             }
             if (!completed) {
@@ -1849,9 +1855,9 @@ class ExtractArchiveService : Service() {
         throw ZipLimitExceededException(limitError)
     }
 
-    private fun showLimitExceededNotification(event: AppEvent.ExtractionLimitExceeded) {
+    private fun showLimitExceededNotification(event: AppEvent.ExtractionLimitExceeded, password: String?) {
         stopForegroundService()
-        val passwordToken = event.password?.takeIf { it.isNotEmpty() }?.let { PendingRetryPasswordStore.store(it) }
+        val passwordToken = password?.takeIf { it.isNotEmpty() }?.let { PendingRetryPasswordStore.store(it) }
         val retryIntent = Intent(this, ExtractArchiveService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_FILE_PATH, event.filePath)
             if (passwordToken != null) {
@@ -1900,10 +1906,13 @@ class ExtractArchiveService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun scanForNewFiles(directory: File) {

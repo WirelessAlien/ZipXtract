@@ -75,8 +75,8 @@ object ZipLimitOverrideHelper {
                         }
                         val intent = Intent(appContext, targetService).apply {
                             putExtra(ServiceConstants.EXTRA_JOB_ID, jobId)
-                            event.password?.takeIf { it.isNotEmpty() }?.let {
-                                putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, PendingRetryPasswordStore.store(it))
+                            event.passwordToken?.takeIf { it.isNotEmpty() }?.let {
+                                putExtra(ServiceConstants.EXTRA_PASSWORD_TOKEN, it)
                             }
                             putExtra(ServiceConstants.EXTRA_DESTINATION_PATH, event.destinationPath)
                             putExtra(ServiceConstants.EXTRA_USE_APP_NAME_DIR, event.useAppNameDir)
@@ -97,6 +97,7 @@ object ZipLimitOverrideHelper {
                         }
                     } finally {
                         if (!started) {
+                            event.passwordToken?.let { PendingRetryPasswordStore.consume(it) }
                             val failedJobId = jobId
                             if (failedJobId != null) {
                                 withContext(Dispatchers.IO + NonCancellable) {

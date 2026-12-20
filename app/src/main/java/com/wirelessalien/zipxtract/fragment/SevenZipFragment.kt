@@ -116,7 +116,17 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
     private var randomAccessFile: RandomAccessFile? = null
     private var inStream: RandomAccessFileInStream? = null
     private var inArchive: IInArchive? = null
-    private var archivePassword: String? = null
+    class SevenZipStateViewModel : androidx.lifecycle.ViewModel() {
+        @Volatile
+        var archivePassword: String? = null
+    }
+
+    private lateinit var stateViewModel: SevenZipStateViewModel
+    private var archivePassword: String?
+        get() = if (::stateViewModel.isInitialized) stateViewModel.archivePassword else null
+        set(value) {
+            if (::stateViewModel.isInitialized) stateViewModel.archivePassword = value
+        }
     private var passwordPromptedForUpdate = false
     private var activeOutputPathSetter: ((String) -> Unit)? = null
     private var cachedEntries: List<RawEntry> = emptyList()
@@ -125,9 +135,20 @@ class SevenZipFragment : Fragment(), ArchiveItemAdapter.OnItemClickListener, Fil
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        stateViewModel = androidx.lifecycle.ViewModelProvider(this)[SevenZipStateViewModel::class.java]
         arguments?.let {
             archivePath = it.getString(ARG_ARCHIVE_PATH)
         }
+        savedInstanceState?.let {
+            currentPath = it.getString("state_current_path", "")
+            currentSearchQuery = it.getString("state_current_search_query", "")
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("state_current_path", currentPath)
+        outState.putString("state_current_search_query", currentSearchQuery)
     }
 
     override fun onCreateView(

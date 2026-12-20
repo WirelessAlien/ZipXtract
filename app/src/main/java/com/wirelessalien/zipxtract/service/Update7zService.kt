@@ -527,6 +527,9 @@ class Update7zService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (updateJob?.isActive == true) {
+            EventBus.emit(AppEvent.ArchiveCancelled(null))
+        }
         updateJob?.cancel()
         serviceScope.cancel()
         try {
@@ -581,9 +584,12 @@ class Update7zService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun showCompletionNotification(file: File) {

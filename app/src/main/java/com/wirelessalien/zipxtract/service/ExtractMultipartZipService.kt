@@ -551,7 +551,7 @@ class ExtractMultipartZipService : Service() {
             val event = AppEvent.ExtractionLimitExceeded(
                 errorMessage = errorMessage,
                 filePath = filePath,
-                password = password,
+                passwordToken = password?.takeIf { it.isNotEmpty() }?.let { PendingRetryPasswordStore.store(it) },
                 destinationPath = destinationPath,
                 itemsToExtract = null,
                 isMultipartZip = true,
@@ -560,7 +560,7 @@ class ExtractMultipartZipService : Service() {
                 taskId = currentTaskId,
                 targetServiceClass = ExtractMultipartZipService::class.java
             )
-            showLimitExceededNotification(event)
+            showLimitExceededNotification(event, password)
             EventBus.emit(event)
         } catch (e: ZipException) {
             session?.discardOnFailure()
@@ -937,9 +937,9 @@ class ExtractMultipartZipService : Service() {
         notificationManager.notify(NOTIFICATION_ID + 1, notification)
     }
 
-    private fun showLimitExceededNotification(event: AppEvent.ExtractionLimitExceeded) {
+    private fun showLimitExceededNotification(event: AppEvent.ExtractionLimitExceeded, password: String?) {
         stopForegroundService()
-        val passwordToken = event.password?.takeIf { it.isNotEmpty() }?.let { PendingRetryPasswordStore.store(it) }
+        val passwordToken = password?.takeIf { it.isNotEmpty() }?.let { PendingRetryPasswordStore.store(it) }
         val retryIntent = Intent(this, ExtractMultipartZipService::class.java).apply {
             putExtra(ServiceConstants.EXTRA_FILE_PATH, event.filePath)
             if (passwordToken != null) {
@@ -984,10 +984,13 @@ class ExtractMultipartZipService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun scanForNewFiles(directory: File) {

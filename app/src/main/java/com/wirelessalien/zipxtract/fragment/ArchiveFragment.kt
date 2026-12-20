@@ -172,6 +172,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
                 putString(MainFragment.ARG_DIRECTORY_PATH, parentDir.absolutePath)
             }
         }
+        if (!isAdded || parentFragmentManager.isStateSaved) return
         parentFragmentManager.beginTransaction()
             .replace(R.id.container, fragment)
             .commit()
@@ -483,10 +484,10 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
 
                     loadArchiveFiles(null, false)
 
-                    binding.shimmerViewContainer.stopShimmer()
-                    binding.shimmerViewContainer.visibility = View.GONE
-                    binding.recyclerView.visibility = View.VISIBLE
-                    binding.swipeRefreshLayout.isRefreshing = false
+                    val b = _binding ?: return@launch
+                    b.shimmerViewContainer.stopShimmer()
+                    b.shimmerViewContainer.visibility = View.GONE
+                    b.swipeRefreshLayout.isRefreshing = false
                 }
             }
         }
@@ -731,6 +732,7 @@ class ArchiveFragment : Fragment(), FileAdapter.OnItemClickListener, Searchable 
         if (file.extension.lowercase() in previewExtensions) {
             binding.btnPreviewArchive.visibility = View.VISIBLE
             binding.btnPreviewArchive.setOnClickListener {
+                if (!isAdded || parentFragmentManager.isStateSaved) return@setOnClickListener
                 val fragment = SevenZipFragment.newInstance(file.absolutePath)
                 parentFragmentManager.beginTransaction()
                     .replace(R.id.container, fragment)

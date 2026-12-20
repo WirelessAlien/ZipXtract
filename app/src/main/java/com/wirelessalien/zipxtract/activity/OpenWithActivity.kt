@@ -123,7 +123,10 @@ class OpenWithActivity : AppCompatActivity() {
         }
 
         if (savedInstanceState != null) {
-            if (supportFragmentManager.findFragmentByTag(OPEN_WITH_PATH_PICKER_TAG) == null) {
+            if (supportFragmentManager.findFragmentByTag(OPEN_WITH_PATH_PICKER_TAG) == null &&
+                pendingExtractFilePath.isNullOrEmpty() &&
+                supportFragmentManager.fragments.isEmpty()
+            ) {
                 finish()
             }
             return

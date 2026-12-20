@@ -419,6 +419,12 @@ class ArchiveSplitZipService : Service() {
                 }
 
                 val filesToAdd = getAllFiles(selectedFiles.map { File(it) })
+                if (filesToAdd.isEmpty()) {
+                    val errorMessage = getString(R.string.no_files_to_archive)
+                    showErrorNotification(errorMessage)
+                    EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
+                    return
+                }
                 zipFile.createSplitZipFile(filesToAdd, zipParameters, true, splitSize)
 
                 var lastProgress = -1
@@ -530,10 +536,13 @@ class ArchiveSplitZipService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun scanForNewFile(file: File) {

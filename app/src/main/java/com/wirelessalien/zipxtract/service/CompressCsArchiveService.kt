@@ -311,12 +311,28 @@ class CompressCsArchiveService : Service() {
                 parentDir.mkdirs()
             }
         } else {
-            val isInternalDir = file.absolutePath.startsWith(filesDir.absolutePath)
+            val isInternalDir = FileUtils.isInsideDataDir(this, file)
             if (isInternalDir) {
                 parentDir = Environment.getExternalStorageDirectory()
             } else {
                 parentDir = file.parentFile ?: Environment.getExternalStorageDirectory()
             }
+        }
+
+        if (FileUtils.isInsideDataDir(this, parentDir)) {
+            val errorMessage = getString(R.string.destination_not_writable)
+            showErrorNotification(errorMessage)
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
+            stopForegroundService()
+            return
+        }
+
+        if (FileUtils.isSymbolicLink(file)) {
+            val errorMessage = getString(R.string.no_files_to_archive)
+            showErrorNotification(errorMessage)
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
+            stopForegroundService()
+            return
         }
 
         var outputFile = if (format == CompressorStreamFactory.BZIP2) {
@@ -429,12 +445,28 @@ class CompressCsArchiveService : Service() {
                 parentDir.mkdirs()
             }
         } else {
-            val isInternalDir = file.absolutePath.startsWith(filesDir.absolutePath)
+            val isInternalDir = FileUtils.isInsideDataDir(this, file)
             if (isInternalDir) {
                 parentDir = Environment.getExternalStorageDirectory()
             } else {
                 parentDir = file.parentFile ?: Environment.getExternalStorageDirectory()
             }
+        }
+
+        if (FileUtils.isInsideDataDir(this, parentDir)) {
+            val errorMessage = getString(R.string.destination_not_writable)
+            showErrorNotification(errorMessage)
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
+            stopForegroundService()
+            return
+        }
+
+        if (FileUtils.isSymbolicLink(file)) {
+            val errorMessage = getString(R.string.no_files_to_archive)
+            showErrorNotification(errorMessage)
+            EventBus.emit(AppEvent.ArchiveError(errorMessage, currentTaskId))
+            stopForegroundService()
+            return
         }
 
         var outputFile = File(parentDir, "${file.name}.$format")
@@ -546,10 +578,13 @@ class CompressCsArchiveService : Service() {
     }
 
     private fun stopForegroundService() {
-        isForeground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.cancel(NOTIFICATION_ID)
+        synchronized(this) {
+            if (!isForeground) return
+            isForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun scanForNewFile(file: File) {
