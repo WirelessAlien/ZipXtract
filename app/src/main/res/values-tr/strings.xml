@@ -299,4 +299,7 @@
     <string name="seven_z_too_many_volumes">Çok fazla hacim ([X18X). Sınır %2$d. Daha büyük bir hacim boyutunu kullanın.</string>
     <string name="password_cannot_be_empty">Bir şifre girin</string>
     <string name="multi_rename_result_partial">Renamed %1$d, başarısız oldu %2$d</string>
+    <string name="task_completed">Tamamlandı: %1$s</string>
+    <string name="invert_selection">Invert seçimi</string>
+    <string name="compression_preset">Komset Preset</string>
 </resources>
