@@ -302,4 +302,5 @@
     <string name="task_completed">Concluído: %1$s</string>
     <string name="conflict_dialog_title">Arquivo já existe</string>
     <string name="extract_action">Extrair</string>
+    <string name="multi_rename_keep_extension">Manter a extensão do arquivo</string>
 </resources>
